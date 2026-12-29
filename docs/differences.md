@@ -15,6 +15,15 @@ differs is a bug.
   between two reads, it counts one word too many. This `wc` does not.
 - `--debug` is accepted and prints nothing.
 
+## sort
+
+- `--debug` is refused with a message.
+- `--compress-program` is accepted and does nothing: what does not fit in memory goes to temporary
+  files as it is.
+- `-R` mixes the lines in another way, and `--random-source` gives another order than GNU does with
+  the same source.
+- `--batch-size` is accepted and does nothing. All parts are merged at once.
+
 ## Not possible yet
 
 - Choosing AVX2 code when the program starts. The compiler can build for processors that have it, with

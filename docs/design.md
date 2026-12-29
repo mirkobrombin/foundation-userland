@@ -34,6 +34,12 @@ Names of files, words and contents are bytes, since Linux allows any of them. `k
 bytes, checks every index and grows as needed. Text of the type `String` is always valid UTF-8 and is
 used only for what the source itself contains.
 
+## Threads
+
+`sort` orders large inputs with several threads, one for each processor up to 8, and `--parallel`
+changes the number. `kernel.Together` starts them and waits for all of them, so none is left when a
+command returns. Below 512 kB there is only the thread that called.
+
 ## Unsafe code
 
 All of it is in `kernel`, in functions whose arguments are checked before the unsafe part. The other

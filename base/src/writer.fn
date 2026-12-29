@@ -9,11 +9,14 @@ struct Writer {
     Held kernel.Block
     // The number of the first error, or 0.
     Failed i32
+    // How many bytes were passed on.
+    Total u64
 
     // Writes what is held once there is enough of it.
     fn Pass(&self) void { if len(self.Held) >= 65536 { self.Flush() } }
 
     fn Flush(&self) void {
+        self.Total += u64.From(len(self.Held))
         if self.Failed == 0 {
             match kernel.Write(self.file, self.Held, 0, len(self.Held)) {
                 Ok: {}
@@ -24,4 +27,4 @@ struct Writer {
     }
 }
 
-fn NewWriter(file i32) Writer { Writer { file = file Held = kernel.New() Failed = 0 } }
+fn NewWriter(file i32) Writer { Writer { file = file Held = kernel.New() Failed = 0 Total = 0 } }

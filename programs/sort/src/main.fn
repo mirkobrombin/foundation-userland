@@ -1,0 +1,10 @@
+package userland.program.sort
+
+import userland.base
+import userland.core
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("sort")
+    const code = core.Sort(&call, words)
+    base.Finish(&call, code, 2)
+}

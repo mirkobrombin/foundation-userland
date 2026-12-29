@@ -109,3 +109,18 @@ test "an error of the system comes back as its number" {
     }
     expect(Message(NoEntry) == "No such file or directory")
 }
+
+struct Tripler implements Worker {
+    done Block
+
+    fn Work(&self, share usize) void {
+        const value = u8.From(share * 3) else 0
+        self.done[share] = value
+    }
+}
+
+test "a crew does every share once" {
+    const job = Together<Tripler>(9, $Tripler { done = Zeros(9) })
+    for index in none..9 { expect(usize.From(job.done[index]) == index * 3) }
+    expect(Cores() > 0)
+}

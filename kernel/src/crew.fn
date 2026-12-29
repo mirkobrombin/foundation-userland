@@ -1,0 +1,77 @@
+package userland.kernel
+
+import std.array
+
+// Work that several threads can share.
+contract Worker {
+    // Does one share. The shares must not write to the same places.
+    fn Work(&self, share usize) void
+}
+
+extern c fn startThread(
+    thread *u64, attributes *const void, work extern c fn(*void) *void, data *void
+) i32 as pthread_create
+extern c fn joinThread(thread u64, result *void) i32 as pthread_join
+extern c fn coresOf(process i32, size usize, set *u8) i32 as sched_getaffinity
+
+// Does all shares below `hands` at the same time, waits for the end, and gives the work back. A
+// share that fails ends the whole process.
+fn Together<T Worker>(hands usize, $job T) T {
+    var held = array.New<T>()
+    held.Push($job)
+    if hands < 2 {
+        doShare(&held[0], 0)
+        return held.Remove(0)
+    }
+    var calls = array.New<own CCallback<extern c fn(*void) *void>>()
+    var threads = array.New<u64>()
+    calls.Reserve(hands)
+    threads.Reserve(hands)
+    // SAFETY: lifetime: the work stays in its place until all threads are done.
+    unsafe {
+        const place = placeOf(&held)
+        for index in 1..hands {
+            const call = cCallback<extern c fn(*void) *void>(fn() *void capture(place, index) {
+                // SAFETY: lifetime: Together waits for this thread before the work goes away.
+                unsafe {
+                    doShare(&*place, index)
+                    return null<*void>()
+                }
+            })
+            var thread u64 = 0
+            if startThread(addressOf(thread), null<*const void>(), call.Function, call.Data) == 0 {
+                threads.Push(thread)
+            } else {
+                // Without a thread the share is done here.
+                doShare(&*place, index)
+            }
+            calls.Push($call)
+        }
+        doShare(&*place, 0)
+        for thread in threads { discard joinThread(thread, null<*void>()) }
+    }
+    held.Remove(0)
+}
+
+fn doShare<T Worker>(&job T, index usize) void { job.Work(index) }
+
+fn placeOf<T>(&values [T]) *T {
+    // SAFETY: lifetime: the caller keeps the list as it is while it uses the pointer.
+    unsafe { return values.pointer }
+}
+
+// How many processors this process may use.
+fn Cores() usize {
+    var set = Zeros(128)
+    var count usize = 0
+    // SAFETY: bounds: the set has room for 1024 processors.
+    unsafe { if coresOf(0, 128, set.items) < 0 return 1 }
+    for byte in set {
+        var left = byte
+        while left != 0 {
+            left = left & (left - 1)
+            count += 1
+        }
+    }
+    count if count > 0 else 1
+}

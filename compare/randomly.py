@@ -75,8 +75,12 @@ def put(folder, name, data):
         file.write(data)
 
 
+# More languages can be added by compare.py. The computer must have them.
+LANGUAGES = ["C.UTF-8", "C.UTF-8", "C"]
+
+
 def language(source):
-    return source.choice(["C.UTF-8", "C.UTF-8", "C"])
+    return source.choice(LANGUAGES)
 
 
 def over_files(source, sets, folder, environment, name, letters):
@@ -95,3 +99,48 @@ def make_cat(source, sets, folder, environment):
 
 def make_wc(source, sets, folder, environment):
     return over_files(source, sets, folder, environment, "wc", "cmlLw")
+
+
+WORDS = [
+    b"a", b"B", b"b", b"ab", b"aB", b"A", b"z", b"-", b"_", b".", b"..", b"~", b"a~", b"a.b", b".a", b"#", b"1", b"2",
+    b"10", b"9", b"09", b"010", b"1.5", b"1.50", b"-1", b"-10", b"+2", b"1e2", b"1K", b"2M", b"1.5G", b"-1K", b"0",
+    b"-0", b"0.0", b".5", b"-.5", b"1,000", b"inf", b"nan", b"0x1F", b"jan", b"Feb", b"MAR", b"december", b"a1", b"a01",
+    b"a10", b"a2", b"a-1.2.tar.gz", b"a-1.10.tar.gz", b"\x00", b"\x01", b"\xff", "\u00e8".encode(), "\u20ac".encode(),
+    b"\t", b" ", b"  ", b":", b":", b"same", b"same", b"same",
+]
+
+
+def lines(source):
+    some = source.sample(WORDS, source.randrange(2, 14))
+    joint = source.choice([b" ", b"", b":", b"  ", b"\t"])
+    made = [joint.join(source.choice(some) for _ in range(source.randrange(5))) for _ in range(source.randrange(40))]
+    end = source.choice([b"\n", b"\n", b"\n", b""])
+    return b"\n".join(made) + end if made else b""
+
+
+def key(source):
+    place = lambda least: str(source.randrange(least, 4)) + (
+        "." + str(source.randrange(least, 4)) if source.random() < 0.3 else "")
+    letters = lambda: source.choice(["", "", "", "n", "r", "b", "f", "d", "i", "g", "h", "M", "V", "nr", "bf", "Vr"])
+    text = place(1) + letters()
+    if source.random() < 0.6:
+        text += "," + str(source.randrange(1, 4)) + ("." + str(source.randrange(4)) if source.random() < 0.3 else "")
+        text += letters()
+    return "-k" + text
+
+
+def make_sort(source, sets, folder, environment):
+    names = []
+    for index in range(source.randrange(1, 4)):
+        put(folder, f"f{index}", lines(source))
+        names.append(f"f{index}")
+    words = []
+    for _ in range(source.randrange(3)):
+        words.append(source.choice(["-r", "-s", "-u", "-f", "-n", "-g", "-h", "-M", "-V", "-d", "-i", "-b", "-c", "-m", "-z"]))
+    if source.random() < 0.3:
+        words.append("-t" + source.choice([":", " ", "a", "."]))
+    for _ in range(source.choice([0, 0, 1, 1, 2, 3])):
+        words.append(key(source))
+    if "-c" in words:
+        names = names[:1]
+    return both(sets, folder, environment, "sort", words + names, language(source), b"")

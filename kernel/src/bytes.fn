@@ -85,6 +85,15 @@ struct Block {
         }
     }
 
+    // Adds a number as eight bytes, the highest first.
+    fn AddWide(&self, value u64) void {
+        for step in 0..8 {
+            const shift = u64.From(56 - step * 8) else { panic("shift") }
+            const byte = u8.From(value >> shift & 255) else { panic("byte") }
+            self.Push(byte)
+        }
+    }
+
     // Drops the bytes past a length. A longer length changes nothing.
     fn Truncate(&self, length usize) void { if length < self.count { self.count = length } }
 
@@ -174,19 +183,28 @@ fn FindLast(values Block, from usize, to usize, value u8) usize {
 }
 
 // Orders two ranges byte by byte. A range that starts another one comes before it.
-fn Compare(a Block, from usize, to usize, b Block, start usize, end usize) i32 {
-    requireRange(a.count, from, to)
-    requireRange(b.count, start, end)
+fn Compare(a [u8], from usize, to usize, b [u8], start usize, end usize) i32 {
+    requireRange(len(a), from, to)
+    requireRange(len(b), start, end)
     const left = to - from
     const right = end - start
     const size = left if left < right else right
     if size > 0 {
         // SAFETY: bounds: both ranges were checked above.
         unsafe {
-            const order = compareBytes(a.items + from, b.items + start, size)
+            const order = compareBytes(a.pointer + from, b.pointer + start, size)
             if order != 0 return order
         }
     }
     if left == right return 0
     - 1 if left < right else 1
+}
+
+// A block of zeros.
+fn Zeros(size usize) Block {
+    var made = WithRoom(size)
+    // SAFETY: bounds: the block has room for that many bytes.
+    unsafe { if size > 0 { setMemory(made.items, 0, size) } }
+    made.count = size
+    made
 }

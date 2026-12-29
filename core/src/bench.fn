@@ -1,0 +1,278 @@
+package userland.core
+
+import std.array
+import userland.kernel
+
+// Ranges that start from it count in usize.
+const none usize = 0
+
+// What the hands do now.
+const counting i32 = 0
+const preparing i32 = 1
+const shifting i32 = 2
+const settling i32 = 3
+const gathering i32 = 4
+
+// Lines on their way into order, and what several threads need to work on them. Each hand writes
+// only to its own part of the lists.
+struct Bench implements kernel.Worker {
+    rules Rules
+    text kernel.Block
+    end u8
+    hands usize
+    step i32
+    inPlace bool
+    // Without keys an entry is the line, and nothing else has to be kept.
+    alone bool
+    // Where the text of each hand starts, and at the end where the last one stops.
+    cuts array.Array<usize>
+    // The number of the first line of each hand, and later where its keys start.
+    starts array.Array<usize>
+    count usize
+    lines array.Array<kernel.Entry>
+    // The whole lines, for entries that hold a key.
+    spans array.Array<Span>
+    // The groups of equal lines of each hand.
+    groups array.Array<usize>
+    keys array.Array<kernel.Block>
+    // The text that is ready to be written, in chunks.
+    outs array.Array<kernel.Block>
+    chunk usize
+    chunks usize
+
+    fn Work(&self, hand usize) void {
+        if self.step == counting { self.starts[hand] = self.countLines(hand) }
+        if self.step == preparing { self.prepareLines(hand) }
+        if self.step == shifting { self.shiftKeys(hand) }
+        if self.step == settling { self.settle(self.groups[hand], self.groups[hand + 1]) }
+        if self.step == gathering { self.gather(hand) }
+    }
+
+    fn countLines(self, hand usize) usize {
+        usize.From(kernel.Count(self.text, self.cuts[hand], self.cuts[hand + 1], self.end))
+    }
+
+    // Turns the count of each hand into the number of its first line.
+    fn addCounts(&self) void {
+        var total usize = 0
+        for hand in 0..self.hands {
+            const mine = self.starts[hand]
+            self.starts[hand] = total
+            total += mine
+        }
+        if total > 4294967295 { panic("too many lines for one part") }
+        self.count = total
+    }
+
+    fn prepareLines(&self, hand usize) void {
+        var keys = kernel.New()
+        var room = newRoom()
+        const end = self.end
+        const size = self.cuts[hand + 1]
+        var at = self.cuts[hand]
+        var place = self.starts[hand]
+        while at < size {
+            const stop = kernel.Find(self.text, at, size, end)
+            var span = Span { From = at To = stop }
+            if !self.alone {
+                self.spans[place] = span
+                if self.inPlace {
+                    span = self.rules.placeOf(self.text, at, stop)
+                } else {
+                    const from = len(keys)
+                    self.rules.addKeys(&room, &keys, self.text, at, stop)
+                    span = Span { From = from To = len(keys) }
+                }
+            }
+            self.lines[place] = entryOf(span, place)
+            place += 1
+            at = stop + 1
+        }
+        self.keys[hand] = $keys
+        // The end of the part, for the step that moves the keys.
+        self.groups[hand] = place
+    }
+
+    fn shiftKeys(&self, hand usize) void {
+        const from usize = 0 if hand == 0 else self.groups[hand - 1]
+        const more = self.starts[hand]
+        for index in from..self.groups[hand] { self.lines[index].At += more }
+    }
+
+    // Whether lines with equal keys still have to be compared.
+    fn mustSettle(self) bool {
+        if !self.rules.collation.Plain return true
+        !self.alone && !self.rules.stable && !self.rules.unique
+    }
+
+    fn same(self, one usize, other usize) bool {
+        const a = self.lines[one]
+        const b = self.lines[other]
+        if a.Size != b.Size return false
+        const size = usize.From(a.Size)
+        if self.inPlace return kernel.Compare(self.text, a.At, a.At + size, self.text, b.At, b.At + size) == 0
+        kernel.Compare(self.keys[0], a.At, a.At + size, self.keys[0], b.At, b.At + size) == 0
+    }
+
+    // Gives each hand a part of the entries that starts with a new group.
+    fn cutGroups(&self) void {
+        const count = self.count
+        for hand in 0..self.hands {
+            var from = count / self.hands * hand
+            while from > 0 && from < count && self.same(from - 1, from) { from += 1 }
+            self.groups[hand] = from
+        }
+        self.groups[self.hands] = count
+    }
+
+    // Puts lines with equal keys in the order of the whole lines.
+    fn settle(&self, first usize, last usize) void {
+        const inLanguage = !self.rules.collation.Plain
+        const reverse = self.rules.reverse
+        var room = newRoom()
+        var from = first
+        while from < last {
+            var to = from + 1
+            while to < last && self.same(from, to) { to += 1 }
+            const size = to - from
+            if size > 1 && inLanguage { self.settleInLanguage(&room, from, to) }
+            if size > 1 && !inLanguage {
+                var group = array.New<kernel.Entry>()
+                group.Reserve(size)
+                for index in from..to {
+                    const place = usize.From(self.lines[index].Line)
+                    group.Push(entryOf(self.spans[place], place))
+                }
+                kernel.Order(&group, self.text, 1)
+                for index in 0..size {
+                    self.lines[from + index].Line = group[size - 1 - index if reverse else index].Line
+                }
+            }
+            from = to
+        }
+    }
+
+    fn spanOf(self, entry kernel.Entry) Span {
+        if self.alone return Span { From = entry.At To = entry.At + usize.From(entry.Size) }
+        self.spans[usize.From(entry.Line)]
+    }
+
+    fn compareWhole(self, &room Room, one kernel.Entry, other kernel.Entry, keysOnly bool) i32 {
+        const a = self.spanOf(one)
+        const b = self.spanOf(other)
+        self.rules.compareLines(&room, self.text, a.From, a.To, self.text, b.From, b.To, keysOnly)
+    }
+
+    // Puts entries in order by comparing their lines, in runs that grow. Equal ones keep their place.
+    fn settleInLanguage(&self, &room Room, from usize, to usize) void {
+        const count = to - from
+        var held = array.New<kernel.Entry>()
+        held.Reserve(count)
+        for index in from..to { held.Push(self.lines[index]) }
+        var size usize = 1
+        while size < count {
+            var start usize = 0
+            while start < count {
+                const half = start + size if count - start > size else count
+                const end = half + size if count - half > size else count
+                var left = start
+                var right = half
+                for place in start..end {
+                    var takeLeft = left < half
+                    if takeLeft && right < end {
+                        takeLeft = self.compareWhole(&room, held[left], held[right], false) <= 0
+                    }
+                    if takeLeft {
+                        self.lines[from + place] = held[left]
+                        left += 1
+                    } else {
+                        self.lines[from + place] = held[right]
+                        right += 1
+                    }
+                }
+                start = end
+            }
+            for index in 0..count { held[index] = self.lines[from + index] }
+            size = size * 2
+        }
+    }
+
+    // Collects the text of one chunk of the lines.
+    fn gather(&self, hand usize) void {
+        var out = replace self.outs[hand] with kernel.New()
+        out.Clear()
+        const chunk = self.chunk + hand
+        if chunk < self.chunks {
+            var room = newRoom()
+            const count = self.count
+            const share = count / self.chunks + 1
+            const from = share * chunk if share * chunk < count else count
+            const to = from + share if count - from > share else count
+            const backwards = self.alone && self.rules.reverse
+            const unique = self.rules.unique
+            for index in from..to {
+                const place = count - 1 - index if backwards else index
+                const entry = self.lines[place]
+                if unique && index > 0 {
+                    const before = place + 1 if backwards else place - 1
+                    if self.same(place, before) {
+                        if self.rules.collation.Plain { continue }
+                        if self.compareWhole(&room, entry, self.lines[before], true) == 0 { continue }
+                    }
+                }
+                const span = self.spanOf(entry)
+                // The byte that ends the line stands behind it.
+                out.AddPart(self.text, span.From, span.To + 1)
+            }
+        }
+        self.outs[hand] = $out
+    }
+}
+
+// Lets all hands do one step.
+fn go($given Bench, step i32) Bench {
+    var bench = $given
+    bench.step = step
+    const hands = bench.hands
+    var done = kernel.Together<Bench>(hands, $bench)
+    if step == counting { done.addCounts() }
+    done
+}
+
+fn entryOf(span Span, line usize) kernel.Entry {
+    const wide = u32.From(span.To - span.From) else { panic("a line is longer than 4 GB") }
+    const number = u32.From(line) else 0
+    kernel.Entry { Head = 0 At = span.From Size = wide Line = number }
+}
+
+fn newBench($rules Rules, $text kernel.Block, size usize, end u8, hands usize) Bench {
+    var cuts = array.New<usize>()
+    for hand in 0..hands {
+        // Each part starts after the end of a line. A long line may leave parts empty.
+        const wanted = size / hands * hand
+        const start = none if wanted == 0 else kernel.Find(text, wanted - 1, size, end) + 1
+        cuts.Push(start if start < size else size)
+    }
+    cuts.Push(size)
+    var outs = array.New<kernel.Block>()
+    var keys = array.New<kernel.Block>()
+    for hand in 0..hands {
+        outs.Push($kernel.New())
+        keys.Push($kernel.New())
+    }
+    const inPlace = rules.inPlace()
+    const alone = inPlace && rules.keys.IsEmpty()
+    Bench {
+        rules = $rules text = $text end = end hands = hands step = 0 inPlace = inPlace alone = alone cuts = $cuts
+        starts = $array.Filled<usize>(hands, $none) count = 0 lines = array.New<kernel.Entry>()
+        spans = array.New<Span>() groups = $array.Filled<usize>(hands + 1, $none) keys = $keys outs = $outs chunk = 0
+        chunks = 0
+    }
+}
+
+fn noRules() Rules {
+    Rules {
+        keys = array.New<SortKey>() tab = -1 reverse = false stable = false unique = false
+        collation = kernel.NoCollation() seed = 0
+    }
+}

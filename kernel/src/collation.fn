@@ -1,0 +1,164 @@
+package userland.kernel
+
+extern c fn compareWords(left *const u8, right *const u8, language *void) i32 as strcoll_l
+extern c fn orderedForm(target *u8, source *const u8, size usize, language *void) usize as strxfrm_l
+
+// The order of words in the language of LC_ALL, LC_COLLATE or LANG, and how it writes numbers and
+// months.
+struct Collation {
+    handle *void
+    // Words follow the order of their bytes.
+    Plain bool
+    // The character before the decimals.
+    Point u8
+    // The character between thousands, or 0.
+    Separator u8
+
+    // Compares two words in the order of the language. A zero splits a word into parts, which are
+    // compared one after the other.
+    fn Compare(
+        self, a Block, from usize, to usize, b Block, start usize, end usize, &left Block, &right Block
+    ) i32 {
+        requireRange(a.count, from, to)
+        requireRange(b.count, start, end)
+        var one = from
+        var other = start
+        while true {
+            const oneEnd = Find(a, one, to, 0)
+            const otherEnd = Find(b, other, end, 0)
+            left.Clear()
+            left.AddPart(a, one, oneEnd)
+            left.Push(0)
+            right.Clear()
+            right.AddPart(b, other, otherEnd)
+            right.Push(0)
+            // SAFETY: abi: both words end in a zero, and the language is open.
+            unsafe {
+                const order = compareWords(left.items, right.items, self.handle)
+                if order != 0 return order
+            }
+            if oneEnd == to || otherEnd == end {
+                if oneEnd == to && otherEnd == end return 0
+                return -1 if oneEnd == to else 1
+            }
+            one = oneEnd + 1
+            other = otherEnd + 1
+        }
+        0
+    }
+
+    // Adds bytes that stand in the order of the language when they are compared one by one, for the
+    // first two levels, letters and accents. Capitals and signs come after them, and there the C
+    // library orders these bytes and the words themselves in two ways, so words with equal bytes
+    // have to go through Compare. A zero ends the word here too.
+    fn AddOrdered(self, &out Block, values Block, from usize, to usize, &spare Block) void {
+        requireRange(values.count, from, to)
+        var at = from
+        var going = true
+        while going {
+            const end = Find(values, at, to, 0)
+            spare.Clear()
+            spare.AddPart(values, at, end)
+            spare.Push(0)
+            out.Reserve((end - at) * 4 + 16)
+            var size usize = 0
+            // SAFETY: bounds: the source ends in a zero, and no more is written than there is room.
+            // A result that does not fit says how long it is, and the call is made again.
+            unsafe {
+                const room = out.room - out.count
+                size = orderedForm(out.items + out.count, spare.items, room, self.handle)
+                if size >= room {
+                    out.Reserve(size + 1)
+                    discard orderedForm(out.items + out.count, spare.items, size + 1, self.handle)
+                }
+                out.count += size
+            }
+            out.Truncate(secondLevel(out, len(out) - size))
+            // Signs that are skipped in one part count before the letters of the next part, so only
+            // empty parts can be followed by others.
+            going = end < to && end == at
+            if going { out.Push(0) }
+            at = end + 1
+        }
+    }
+
+    // The short name of a month, from 0 to 11.
+    fn Month(self, index i32) Block {
+        if index < 0 || index > 11 { panic("no such month") }
+        if isNull(self.handle) {
+            const place = usize.From(index) else 0
+            return FromText("JanFebMarAprMayJunJulAugSepOctNovDec").Part(place * 3, place * 3 + 3)
+        }
+        // SAFETY: abi: the language is open, and its texts end in a zero.
+        unsafe { return textAt(languageItem(131086 + index, self.handle)) }
+    }
+
+    fn drop(&self) void {
+        // SAFETY: lifetime: the language is closed once.
+        unsafe { if !isNull(self.handle) { closeLanguage(self.handle) } }
+    }
+}
+
+// Where the second level of an ordered form ends. A byte of 1 stands between two levels.
+fn secondLevel(values Block, from usize) usize {
+    var at = from
+    for level in 0..2 {
+        at = Find(values, at, len(values), 1)
+        if at == len(values) return at
+        at += 1
+    }
+    at - 1
+}
+
+// Copies a text of the C library, without its zero.
+fn textAt(text *const u8) Block {
+    var out = New()
+    var at usize = 0
+    // SAFETY: abi: the callers give a text that ends in a zero, and nothing past it is read.
+    unsafe {
+        while *(text + at) != 0 {
+            out.Push(*(text + at))
+            at += 1
+        }
+    }
+    out
+}
+
+// The order of the bytes, with English numbers and months.
+fn NoCollation() Collation {
+    // SAFETY: lifetime: nothing is opened here, so nothing has to be closed.
+    unsafe { return Collation { handle = null<*void>() Plain = true Point = 46 Separator = 0 } }
+}
+
+// Whether a language orders words by their bytes and writes numbers and months as English does.
+// The first variable that is set decides, and without any the language is C.
+fn isBare(names [String]) bool {
+    for name in names {
+        match Variable(name) {
+            Some(value): {
+                if value != "" return value == "C" || value == "POSIX" || value == "C.UTF-8" || value == "C.utf8"
+            }
+            None: {}
+        }
+    }
+    true
+}
+
+// Opens the order that the environment asks for. The bare languages need no files.
+fn OpenCollation() Collation {
+    if isBare(["LC_ALL", "LC_COLLATE", "LANG"]) && isBare(["LC_ALL", "LC_NUMERIC", "LANG"]) &&
+        isBare(["LC_ALL", "LC_TIME", "LANG"]) return NoCollation()
+    // SAFETY: abi: the mask asks for characters, numbers, times and order. The items are the
+    // decimal point, the separator of thousands and the count of the rules of order, which is a
+    // number in place of an address and is not read as one.
+    unsafe {
+        var handle = openLanguage(15, cString(""), null<*void>())
+        if isNull(handle) { handle = openLanguage(15, cString("C"), null<*void>()) }
+        const point = *languageItem(65536, handle)
+        const separator = textAt(languageItem(65537, handle))
+        return Collation {
+            handle = handle Plain = isNull(languageItem(196608, handle)) Point = point
+            Separator = separator[0] if separator.count == 1 else 0
+        }
+    }
+}

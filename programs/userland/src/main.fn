@@ -7,7 +7,7 @@ import userland.kernel
 
 // Commands that are safe in a program shared by all of them. None of them ever runs as root for
 // somebody else.
-const names String = "cat false true wc"
+const names String = "cat false sort true wc"
 
 // All commands in one program. It is the command whose name it was started with, through a link, or
 // the one its first word names.
@@ -20,20 +20,23 @@ fn main(words [String]) i32 {
     if find(name) {
         call.SetName(started.Part(0, end))
         const code = run(&call, name, words)
-        return base.Finish(&call, code, 1)
+        return base.Finish(&call, code, failure(name))
     }
     if len(words) > 0 {
         const first = kernel.FromText(words[0])
         if find(first) {
             call.SetName(first)
             const code = runRest(&call, first, words)
-            return base.Finish(&call, code, 1)
+            return base.Finish(&call, code, failure(first))
         }
     }
     if len(words) == 1 && words[0] == "--version" return call.SayVersion(1)
     call.Say(kernel.FromText("Usage: userland COMMAND [WORD]...\nCommands: " + names + "\n"), 1)
     0 if len(words) == 1 && words[0] == "--help" else 2
 }
+
+// The exit code of a command that cannot write its output.
+fn failure(name kernel.Block) i32 { 2 if name.Same(kernel.FromText("sort")) else 1 }
 
 fn find(name kernel.Block) bool {
     const all = kernel.FromText(" " + names + " ")
@@ -61,6 +64,10 @@ fn run(&call base.Call, name kernel.Block, words [String]) i32 {
     if name.Same(kernel.FromText("wc")) {
         call.Command = "wc"
         return core.Wc(&call, words)
+    }
+    if name.Same(kernel.FromText("sort")) {
+        call.Command = "sort"
+        return core.Sort(&call, words)
     }
     if name.Same(kernel.FromText("true")) {
         call.Command = "true"

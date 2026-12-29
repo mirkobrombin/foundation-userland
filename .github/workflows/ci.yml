@@ -26,7 +26,7 @@ jobs:
       - name: Install tools
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates clang curl git libc6-dev lld llvm python3 xz-utils zstd
+          apt-get install -y --no-install-recommends ca-certificates clang curl git libc6-dev lld llvm locales python3 xz-utils zstd
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: mirkobrombin/setup-foundation@b5c53478b1353a7138d07eb72bd785d2f309b5d3
         with:
@@ -52,6 +52,11 @@ jobs:
             ln -s "/usr/bin/$name" "build/gnu/$name"
           done
           python3 compare/compare.py --reference build/gnu --subject build/bin --random 1000
+      - name: Compare the order of languages
+        run: |
+          localedef -i it_IT -f UTF-8 it_IT.UTF-8
+          localedef -i en_US -f UTF-8 en_US.UTF-8
+          python3 compare/compare.py --reference build/gnu --subject build/bin --only sort --random 1000 --languages it_IT.UTF-8,en_US.UTF-8
       - name: Compare the program that holds all commands
         run: |
           mkdir -p build/links

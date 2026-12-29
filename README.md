@@ -1,8 +1,8 @@
 # Foundation Userland
 
-Commands such as `cat` and `wc` for Linux, written again to be faster than the GNU ones and to give the same results. I write them in [Foundation](https://github.com/mirkobrombin/foundation-lang), a compiled language I made that checks memory use and arithmetic.
+Commands such as `cat` and `wc` for Linux, written again to be faster than the GNU ones and to give the same results. I write them in [Foundation](https://github.com/mirkobrombin/foundation-lang), a compiled language I made. A command that would read past the end of its memory stops with an error instead of printing wrong data or letting a crafted file take over.
 
-Four commands work today: `cat`, `wc`, `true` and `false`. They take the options of GNU Coreutils 9.7 and print the same output, messages and exit codes, apart from the text of `--help` and `--version`. `sort`, `cp`, `ls` and `grep` come next.
+Five commands work today: `sort`, `cat`, `wc`, `true` and `false`. They take the options of GNU Coreutils 9.7 and print the same output, messages and exit codes. [docs/differences.md](docs/differences.md) lists the few things that differ. `cp`, `ls` and `grep` come next.
 
 They do not replace the commands of your system. You build them in a folder and run them from there.
 
@@ -25,19 +25,40 @@ A script runs each command line twice in two equal folders, once with the GNU pr
 
 ```sh
 mkdir gnu
-ln -s /usr/bin/cat /usr/bin/wc /usr/bin/true /usr/bin/false gnu
+ln -s /usr/bin/sort /usr/bin/cat /usr/bin/wc /usr/bin/true /usr/bin/false gnu
 python3 compare/compare.py --reference gnu --subject build/bin --random 1000
 ```
 
-This needs a system whose commands are the GNU ones, such as Debian 13. GitHub runs it on Debian 13 at every change. [docs/differences.md](docs/differences.md) lists what differs on purpose.
+This needs a system whose commands are the GNU ones, such as Debian 13. GitHub runs it on Debian 13 at every change. It also compares the order of words in Italian and English.
 
 ## Speed
 
-TABLE
+The last column is [uutils](https://github.com/uutils/coreutils) 0.12.0, the rewrite in Rust that Ubuntu ships.
 
-These are milliseconds, so lower is better. The text has 200 MB, with lines of about 70 bytes. Each number is the median of 9 runs on one core of an Intel Core i7-13700H, with the other cores partly busy. The third column is [uutils](https://github.com/uutils/coreutils) 0.12.0, the rewrite in Rust that Ubuntu ships.
+| | GNU | mine | uutils |
+| --- | ---: | ---: | ---: |
+| start `true` | 0.78 | 0.78 | 3.36 |
+| start `wc` on 2 kB | 0.88 | 0.56 | 2.26 |
+| start `sort` on 2 kB | 0.71 | 0.68 | 2.59 |
+| `cat` to a pipe | 97 | 14 | 17 |
+| `cat -n` | 586 | 384 | 347 |
+| `wc` | 1926 | 295 | 2054 |
+| `wc -l` | 55 | 81 | 54 |
+| `wc -m` | 1486 | 163 | 47 |
+| `wc -L` | 1168 | 420 | 540 |
+| `sort` | 962 | 421 | 609 |
+| `sort -u` | 928 | 398 | 734 |
+| `sort -f` | 2777 | 476 | 490 |
+| `sort -k2,2` | 866 | 436 | 1377 |
+| `sort -n` | 1703 | 1089 | 3026 |
+| `sort -c` | 79 | 60 | 82 |
+| `sort`, 8 processors | 344 | 162 | 224 |
+| `sort -f`, 8 processors | 1488 | 349 | 335 |
+| `sort -n`, 8 processors | 432 | 254 | 667 |
 
-LOSS
+These are milliseconds, so lower is better. `cat` and `wc` read a text of 200 MB, with lines of about 70 bytes. `sort` reads one of 50 MB, and for `-n` a file with a million lines of two numbers. Each number is the median of 9 runs on an Intel Core i7-13700H that was also doing other work, on one processor unless the table says 8. All programs took turns.
+
+Mine is not the fastest everywhere. `wc -l` is slower than GNU, which counts lines with AVX2 instructions. Foundation cannot yet choose such instructions when a program starts, so mine uses SSE2. uutils is far faster at `wc -m`, and a little at `cat -n` and at `sort -f` on 8 processors. `cat` from a file to a file is not in the table: both programs leave the whole copy to one call of the Linux kernel, so the time is that of the disk.
 
 A command that is slower than GNU at its main work stays out of this list until it is not. To measure on your computer, run `python3 compare/time.py GNU=gnu mine=build/bin`.
 

@@ -63,6 +63,14 @@ struct Call {
         discard kernel.Write(self.Err, line, 0, len(line))
     }
 
+    // Prints a message that holds its own end.
+    fn WarnLine(&self, message kernel.Block) void {
+        var line = self.Name()
+        line.AddText(": ")
+        line.Add(message)
+        discard kernel.Write(self.Err, line, 0, len(line))
+    }
+
     fn WarnText(&self, message String) void { self.Warn(kernel.FromText(message)) }
 
     // Prints what the system says about a file.

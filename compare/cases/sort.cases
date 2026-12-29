@@ -1,0 +1,34 @@
+printf 'b\na\nB\nA\n\n b\n-a\n' >a; sort a; sort -r a; sort -f a; sort -fu a; sort -u a; sort -b a; sort -d a; sort -s a; sort -rs a; sort -fs a; sort -bf a; sort -fr a; sort -frs a
+printf 'b\na' | sort; printf 'b\na' | sort -r; printf '' | sort; printf '\n\n' | sort; printf 'b\0a\0c' | sort -z | od -c; printf 'b\na\0c\nd' | sort -z | od -c
+printf 'b' >a; printf 'a' >b; sort a b; sort - b <a; sort a - b <b; sort -m a b; sort -m b a - <a
+printf '10\n9\n-3\n\n0\n-0\n+5\n1.5\n1.50\n1.05\n00010\n1e3\nx\n 7\n\t8\n.5\n-.5\n5.\n1,000\n-x\n--1\n' >a; sort -n a; sort -g a; sort -h a; sort -nr a; sort -nu a; sort -ns a; sort -gu a; sort -gr a; sort -hr a; sort -hu a
+printf '1K\n1M\n2K\n1G\n1k\n1023\n1024\n0K\n-1K\n-1M\n1.5M\n1Ki\n1T\n1P\n1E\n1Z\n1Y\n1R\n1Q\n1m\n9999K\n' >a; sort -h a; sort -hr a; sort -hs a
+printf 'inf\n-inf\nnan\nNaN\n1e400\n-1e400\n0x10\n17\n0x1p3\n1e-5\n0.00001\n1E2\n99\n1e\n1e+\n infinity\n+3\n-\nabc\n12345678901234567\n12345678901234568\n0x\n0xg\n' >a; sort -g a; sort -gs a; sort -gu a
+printf 'Feb\njan\n Mar\nDEC\nxyz\nmarch\n\nma\nMay 3\nAug\n' >a; sort -M a; sort -Mr a; sort -Mu a; sort -Ms a
+printf 'a1.10\na1.9\na1.9.tar.gz\na1.10.tar.gz\na1.09\n.a\n..\n.\na~\na\nab\na.b\na1\na01\n1\n10\n2\nfile-1.2.3.rpm\nfile-1.2.10.rpm\nfile-1.2.rpm\n' >a; sort -V a; sort -Vr a; sort -Vs a; sort -Vu a
+printf 'x 3 b\ny 1 c\nz 2 a\n  w 2 a\n' >a; sort -k2 a; sort -k2,2 a; sort -k2n a; sort -k2,2n -k1r a; sort -k3 a; sort -k3,3 -k2,2nr a; sort -k2.2 a; sort -k1.2,1.2 a; sort -b -k2,2 a; sort -k2b,2 a; sort -k 9 a; sort -k2,1 a; sort -sk2,2 a; sort -rk2,2 a; sort -k2,2r a; sort -uk2,2 a
+printf 'a:3:x\nb::y\nc:10\n:1:z\nd\n' >a; sort -t: -k2 a; sort -t: -k2,2 a; sort -t: -k2n a; sort -t : -k2,2n a; sort -t: -k3 a; sort -t: -k2.1,2.1 a; sort -t: -k2,2.1 a; sort -t: -k1,2.0 a; sort -t: -uk2,2n a; sort -t: -k4 a
+printf 'a\0b\nA\0a\n' >a; sort -t '\0' -k2 a | od -c; sort a | od -c; sort -t a a; sort -t ab a; sort -t '' a; sort -t a -t b a; sort -t a -t a a; echo $?
+printf 'b\na\n' >a; sort -c a; echo $?; sort -C a; echo $?; sort -c <a; echo $?; sort --check=quiet a; echo $?; sort --check=diagnose-first a; echo $?; sort --check=silent a; echo $?; sort -cr a; echo $?; sort --check=x a; echo $?
+printf 'a\na\nb\n' >a; sort -c a; echo $?; sort -cu a; echo $?; sort -cr a; echo $?; sort -c a a; sort -C a a; sort -cC a; sort -c -o x a; sort -C -o x a; sort -c nothing; sort -c .; echo $?
+printf '1 b\n1 a\n' >a; sort -ck1,1 a; echo $?; sort -csk1,1 a; echo $?; sort -cuk1,1 a; echo $?; sort -cnk1 a; echo $?; printf '2\n10\n' | sort -cn; echo $?; printf '2\n10\n' | sort -c; echo $?
+printf 'b\na\n' >a; sort -o a a; cat a; sort -r a -o b; cat b; sort -m a b -o a; cat a; sort -o /nothing/x a; sort -o . a; echo $?; sort -o a -o b a; sort -o a -o a a; echo $?
+printf 'b\na\n' >a; printf 'aaaaaaa\nbbbbbbbbbb\ncccccccccc\n' >b; sort a -o b; cat b; sort a >/dev/full; echo $?; sort a >&-; echo $?; sort <&-; echo $?; sort - a <&-; echo $?
+sort nothing; echo $?; sort nothing a; echo $?; sort .; echo $?; sort -m nothing; echo $?; sort 'a b' ; sort nothing nothing2; echo $?
+printf a >a; chmod 000 a; sort a; echo $?; sort -c a; echo $?; sort -m a; echo $?
+printf 'b\na\n' >a; sort -n -d a; sort -ng a; sort -nM a; sort -Rn a; sort -Vn a; sort -idn a; sort -hn a; sort -gh a; sort -nf a; sort -Mi a; sort -Vd a; sort -Vf a; sort -ngMh a; sort -dfgiMnRrVb a; echo $?
+printf 'b\na\n' >a; sort -k1n,1d a; sort -k1,1nd a; sort -k1,1n -d a; sort -k1 -nd a; sort -k1b,1bn a; sort --sort=n a; sort --sort=numeric a; sort --sort=x a; sort --sort=version a; sort --sort a; echo $?
+printf 'b\na\n' >a; sort -k 0 a; sort -k 1.0 a; sort -k 1,0 a; sort -k x a; sort -k 1x a; sort -k 1. a; sort -k 1, a; sort -k '' a; sort -k 1,2,3 a; sort -k 1.2z a; sort -k 1,2.x a; sort -k -1 a; sort -k 1,2.0 a; sort -k; sort -k 99999999999999999999999 a; echo $?
+printf 'b\na\n' >a; sort -S x a; sort -S 10X a; sort -S '' a; sort -S 1 a; sort -S 10% a; sort -S 1b a; sort -S 2M a; sort -S 1kk a; sort --parallel=0 a; sort --parallel=x a; sort --parallel=2x a; sort --parallel=2 a; echo $?
+printf 'b\na\n' >a; sort --batch-size=1 a; sort --batch-size=0 a; sort --batch-size=x a; sort --batch-size=2 a; sort --compress-program=gzip a; sort -T /nothing a; sort -x a; sort --re a; sort --rev a; sort --r a; sort --f a; sort --che a; echo $?
+printf 'x 2\ny 1\n' >a; sort +1 a; sort +1 -2 a; sort +0 -1 a; sort +1n a; sort +1 -2n a; sort -k 2 +0 a; sort +1.1 a; sort +0.1 -0.2 a; sort -1 a; sort +x a; echo $?
+printf 'b\n' >a; printf 'a\n' >b; printf 'a\0b\0' >l; sort --files0-from=l; sort --files0-from=- <l; sort --files0-from=l a; sort --files0-from=nothing; sort --files0-from=/dev/null; printf 'a\0\0' >m; sort --files0-from=m; printf 'a\0-\0' | sort --files0-from=-; echo $?
+printf 'x 1\nx 2\ny 1\nx 3\n' >a; sort -uk1,1 a; sort -ruk1,1 a; sort -uk1,1r a; sort -sk1,1 a; sort -rsk1,1 a; sort -rk1,1 a; sort -suk1,1 a; sort -mk1,1 a; sort -muk1,1 a
+printf 'a\nc\n' >a; printf 'b\nd\n' >b; sort -m a b; sort -mr a b; sort -m b a; sort -mu a a b; sort -mn a b; printf 'z\na\n' | sort -m - a
+seq 100000 | sort | cksum; seq 100000 | sort -r | cksum; seq 100000 | sort -n | cksum; seq 100000 | sort -nr | cksum; seq 100000 | sort -k1.3 | cksum; seq 100000 | sort -k1.3,1.3n | cksum; seq 100000 | sort -c
+seq 100000 | sed 's/.*/& &/' >a; sort -S 200K a | cksum; sort -S 200K -k2.3 a | cksum; sort -S 200K -k2.3,2.3 -s a | cksum; sort -S 200K -k2.3,2.3 -u a | cksum; sort -S 200K -nr a | cksum; sort -S 200K a -o a; cksum a
+yes 'the same line many times' | head -200000 | sort | cksum; yes 'the same line many times' | head -200000 | sort -u; yes | head -100000 | sort -k2 | cksum
+seq 60000 | sed 's/.*/a rather long prefix that all lines have in common &/' | sort | cksum; seq 60000 | sed 's/$/ a tail/' | sort -k2 | cksum
+head -c 200000 /dev/zero | sort | cksum; { head -c 200000 /dev/zero; echo; head -c 199999 /dev/zero; echo; } | sort | cksum; { head -c 300000 /dev/zero | tr '\0' x; echo; head -c 299999 /dev/zero | tr '\0' x; } | sort | cksum
+seq 5 | sort -R | sort; printf 'a\nb\na\nb\na\n' | sort -R | uniq | wc -l; printf 'a\nA\n' | sort -Rfu | wc -l; seq 1000 | sort -R | sort -c 2>/dev/null; echo $?
+set -o pipefail; seq 1000000 | sort | head -1; echo $?

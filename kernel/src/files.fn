@@ -28,6 +28,7 @@ const Invalid i32 = 22
 const NoSpace i32 = 28
 const Pipe i32 = 32
 const Loop i32 = 40
+const Unsupported i32 = 95
 
 extern c fn messageOf(code i32) *const u8 as strerror
 extern c fn variable(name *const u8) *const u8 as getenv
@@ -293,4 +294,65 @@ fn InMemory() Result<i32, i32> {
         const file = i32.From(size) else { return .Err(Invalid) }
         return .Ok(file)
     }
+}
+
+// A file for passing results that has no name and goes away when it is closed.
+fn Spare(folder Block) Result<i32, i32> {
+    // O_TMPFILE, which is a folder flag with one more bit, and O_EXCL so that it never gets a name.
+    match Open(Here, folder, ReadWrite | Exclusive | 0x410000, 384) {
+        Ok(file): { return .Ok(file) }
+        Err(code): { if code != Unsupported && code != IsFolder && code != Invalid return .Err(code) }
+    }
+    // The file system cannot do that. A name is made up and removed at once.
+    var turn u64 = 0
+    while turn < 100 {
+        var name = folder.Copy()
+        name.AddText("/userland-")
+        name.AddNumber(RandomNumber(), 0)
+        match Open(Here, name, ReadWrite | Create | Exclusive, 384) {
+            Ok(file): {
+                discard Remove(Here, name, false)
+                return .Ok(file)
+            }
+            Err(code): { if code != Exists return .Err(code) }
+        }
+        turn += 1
+    }
+    .Err(Exists)
+}
+
+// Removes a name, or an empty folder.
+fn Remove(folder i32, name Block, isFolder bool) Result<void, i32> {
+    const path = ended(name)
+    // SAFETY: abi: the name ends in a zero.
+    unsafe { return quiet(outcome(syscall("unlinkat", folder, path.items, 0x200 if isFolder else 0))) }
+}
+
+fn RandomNumber() u64 {
+    var value u64 = 0
+    // SAFETY: bounds: eight bytes are written to a number of eight bytes.
+    unsafe { discard syscall("getrandom", addressOf(value), 8, 0) }
+    value
+}
+
+// Whether this user may read a file by its name.
+fn MayRead(folder i32, name Block) Result<void, i32> {
+    const path = ended(name)
+    // SAFETY: abi: the name ends in a zero. 0x200 asks for the rights the process has now.
+    unsafe { return quiet(outcome(syscall("faccessat2", folder, path.items, 4, 0x200))) }
+}
+
+// How many bytes of memory the computer has.
+fn MemorySize() u64 {
+    var facts [14]u64 = [0; 14]
+    // SAFETY: bounds: struct sysinfo takes 112 bytes. The second half of its number 13 is the unit.
+    unsafe { discard syscall("sysinfo", addressOf(facts[0])) }
+    const unit = facts[13] & 0xffffffff
+    facts[4] * unit if unit > 0 && unit <= 65536 else facts[4]
+}
+
+// Cuts a file, or makes it longer with zeros.
+fn SetSize(file i32, size u64) Result<void, i32> {
+    // SAFETY: abi: only numbers cross.
+    unsafe { return quiet(outcome(syscall("ftruncate", file, size))) }
 }

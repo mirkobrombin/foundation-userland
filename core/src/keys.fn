@@ -1,0 +1,580 @@
+package userland.core
+
+import std.array
+import userland.kernel
+
+// Ways to compare that can be asked for. More than one bit may be set until they are checked.
+const asText i32 = 0
+const asNumber i32 = 1
+const asGeneral i32 = 2
+const asHuman i32 = 4
+const asMonth i32 = 8
+const asRandom i32 = 16
+const asVersion i32 = 32
+
+// How a word is looked at before it is compared.
+struct Manner {
+    kinds i32
+    // Only letters, digits and blanks count.
+    dictionary bool
+    printable bool
+    fold bool
+    reverse bool
+    blanksBefore bool
+    blanksAfter bool
+
+    // Letters are compared, in the order of the language.
+    fn isText(self) bool { self.kinds == asText || (self.kinds & asRandom) != 0 }
+
+    fn isUsual(self) bool {
+        self.kinds == asText && !self.dictionary && !self.printable && !self.fold && !self.blanksBefore &&
+            !self.blanksAfter
+    }
+}
+
+fn usual() Manner {
+    Manner {
+        kinds = asText dictionary = false printable = false fold = false reverse = false blanksBefore = false
+        blanksAfter = false
+    }
+}
+
+// Which part of a line is compared: from a character of a field to a character of another one.
+// Fields and characters count from zero here. An end past all fields is the end of the line.
+struct SortKey {
+    field usize
+    character usize
+    hasEnd bool
+    endField usize
+    endCharacter usize
+    manner Manner
+}
+
+fn isBlank(byte u8) bool { byte == 32 || byte == 9 || byte == 10 }
+
+fn isLetter(byte u8) bool { byte >= 65 && byte <= 90 || byte >= 97 && byte <= 122 }
+
+fn isDigit(byte u8) bool { byte >= 48 && byte <= 57 }
+
+// Blocks that are used again for each line.
+struct Room {
+    spare kernel.Block
+    other kernel.Block
+}
+
+fn newRoom() Room { Room { spare = kernel.New() other = kernel.New() } }
+
+// Everything that decides the order of two lines.
+struct Rules {
+    keys array.Array<SortKey>
+    // The byte between fields. Below zero, fields start at a blank after something else.
+    tab i32
+    reverse bool
+    stable bool
+    unique bool
+    collation kernel.Collation
+    seed u64
+
+    // Where a key starts in a line.
+    fn startOf(self, key SortKey, text kernel.Block, from usize, to usize) usize {
+        var at = self.skipFields(key.field, text, from, to, true)
+        if key.manner.blanksBefore { while at < to && isBlank(text[at]) { at += 1 } }
+        const left = to - at
+        at + key.character if key.character < left else to
+    }
+
+    fn endOf(self, key SortKey, text kernel.Block, from usize, to usize) usize {
+        if !key.hasEnd return to
+        if key.endCharacter == 0 return self.skipFields(key.endField + 1, text, from, to, false)
+        var at = self.skipFields(key.endField, text, from, to, true)
+        if key.manner.blanksAfter { while at < to && isBlank(text[at]) { at += 1 } }
+        const left = to - at
+        at + key.endCharacter if key.endCharacter < left else to
+    }
+
+    // Passes some fields. `past` also passes the byte that ends the last one.
+    fn skipFields(self, count usize, text kernel.Block, from usize, to usize, past bool) usize {
+        var at = from
+        var left = count
+        if self.tab >= 0 {
+            const tab = u8.From(self.tab) else 0
+            while at < to && left > 0 {
+                at = kernel.Find(text, at, to, tab)
+                left -= 1
+                if at < to && (left > 0 || past) { at += 1 }
+            }
+            return at
+        }
+        while at < to && left > 0 {
+            while at < to && isBlank(text[at]) { at += 1 }
+            while at < to && !isBlank(text[at]) { at += 1 }
+            left -= 1
+        }
+        at
+    }
+
+    // Whether lines can be compared where they are, without making new bytes for them.
+    fn inPlace(self) bool {
+        if !self.collation.Plain return false
+        if self.keys.IsEmpty() return true
+        const manner = self.keys[0].manner
+        len(self.keys) == 1 && manner.kinds == asText && !manner.dictionary && !manner.printable && !manner.fold &&
+            !manner.reverse
+    }
+
+    // Adds bytes that stand in the wanted order when they are compared one by one.
+    fn addKeys(self, &room Room, &out kernel.Block, text kernel.Block, from usize, to usize) void {
+        // In a language the bytes of a text do not always decide, so nothing can follow them.
+        var open = true
+        for index in 0..len(self.keys) {
+            if !open return
+            const key = self.keys[index]
+            const start = self.startOf(key, text, from, to)
+            const end = self.endOf(key, text, from, to)
+            const place = len(out)
+            self.addWord(&room, &out, key.manner, text, start, end if end > start else start)
+            if key.manner.reverse { kernel.Invert(&out, place) }
+            open = self.collation.Plain || !key.manner.isText()
+        }
+        if open && !self.collation.Plain && !self.stable && !self.unique || self.keys.IsEmpty() {
+            const place = len(out)
+            self.addWord(&room, &out, usual(), text, from, to)
+            if self.reverse { kernel.Invert(&out, place) }
+        }
+    }
+
+    // Leaves in `other` the text without what does not count.
+    fn filter(self, &room Room, manner Manner, text kernel.Block, from usize, to usize) void {
+        room.other.Clear()
+        for byte in text[from..to] {
+            if manner.dictionary && !isLetter(byte) && !isDigit(byte) && !isBlank(byte) { continue }
+            if manner.printable && !manner.dictionary && (byte < 32 || byte > 126) { continue }
+            room.other.Push(byte - 32 if manner.fold && byte >= 97 && byte <= 122 else byte)
+        }
+    }
+
+    // Compares two lines as GNU does, key after key. For languages, where bytes alone do not decide.
+    fn compareLines(
+        self, &room Room, a kernel.Block, from usize, to usize, b kernel.Block, start usize, end usize, keysOnly bool
+    ) i32 {
+        for index in 0..len(self.keys) {
+            const key = self.keys[index]
+            const left = self.placeIn(key, a, from, to)
+            const right = self.placeIn(key, b, start, end)
+            var found = 0
+            if key.manner.isText() {
+                self.filter(&room, key.manner, a, left.From, left.To)
+                const one = replace room.other with kernel.New()
+                self.filter(&room, key.manner, b, right.From, right.To)
+                const other = replace room.other with kernel.New()
+                if key.manner.kinds != asText {
+                    const seed = self.seed
+                    const mixed = kernel.Mix(one, 0, seed)
+                    const second = kernel.Mix(other, 0, seed)
+                    if mixed != second { found = -1 if mixed < second else 1 }
+                }
+                if found == 0 { found = self.compareText(&room, one, 0, len(one), other, 0, len(other)) }
+                room.other = $one
+            } else {
+                var one = kernel.New()
+                var other = kernel.New()
+                self.addWord(&room, &one, key.manner, a, left.From, left.To)
+                self.addWord(&room, &other, key.manner, b, right.From, right.To)
+                found = kernel.Compare(one, 0, len(one), other, 0, len(other))
+            }
+            if found != 0 return 0 - sign(found) if key.manner.reverse else found
+        }
+        if !self.keys.IsEmpty() && (keysOnly || self.stable || self.unique) return 0
+        const found = self.compareText(&room, a, from, to, b, start, end)
+        0 - sign(found) if self.reverse else found
+    }
+
+    fn compareText(
+        self, &room Room, a kernel.Block, from usize, to usize, b kernel.Block, start usize, end usize
+    ) i32 {
+        if to - from == end - start && kernel.Compare(a, from, to, b, start, end) == 0 return 0
+        var left = replace room.spare with kernel.New()
+        var right = kernel.New()
+        const found = self.collation.Compare(a, from, to, b, start, end, &left, &right)
+        room.spare = $left
+        found
+    }
+
+    fn placeIn(self, key SortKey, text kernel.Block, from usize, to usize) Span {
+        const start = self.startOf(key, text, from, to)
+        const end = self.endOf(key, text, from, to)
+        Span { From = start To = end if end > start else start }
+    }
+
+    fn addWord(self, &room Room, &out kernel.Block, manner Manner, text kernel.Block, from usize, to usize) void {
+        if !manner.fold && !manner.dictionary && !manner.printable {
+            if self.addValue(&out, manner, text, from, to) return
+        }
+        self.filter(&room, manner, text, from, to)
+        if manner.kinds != asText {
+            const word = replace room.other with kernel.New()
+            const done = self.addValue(&out, manner, word, 0, len(word))
+            room.other = $word
+            if done return
+        }
+        const start = len(out)
+        if (manner.kinds & asRandom) != 0 { out.AddWide(kernel.Mix(room.other, 0, self.seed)) }
+        if self.collation.Plain {
+            addText(&out, room.other)
+        } else {
+            var ordered = kernel.New()
+            var spare = replace room.spare with kernel.New()
+            self.collation.AddOrdered(&ordered, room.other, 0, len(room.other), &spare)
+            room.spare = $spare
+            addText(&out, ordered)
+        }
+    }
+
+    // Adds a word that is compared by its value and not by its letters. Returns false for others.
+    fn addValue(self, &out kernel.Block, manner Manner, text kernel.Block, from usize, to usize) bool {
+        if manner.kinds == asNumber {
+            addNumber(&out, text, from, to, self.collation.Point, self.collation.Separator, false)
+            return true
+        }
+        if manner.kinds == asHuman {
+            addNumber(&out, text, from, to, self.collation.Point, self.collation.Separator, true)
+            return true
+        }
+        if manner.kinds == asGeneral {
+            addGeneral(&out, text, from, to, self.collation.Point)
+            return true
+        }
+        if manner.kinds == asMonth {
+            out.Push(self.month(text, from, to))
+            return true
+        }
+        if manner.kinds == asVersion {
+            addVersion(&out, text, from, to)
+            return true
+        }
+        false
+    }
+
+    // The number of a month after its short name, or 0.
+    fn month(self, text kernel.Block, from usize, to usize) u8 {
+        var at = from
+        while at < to && isBlank(text[at]) { at += 1 }
+        for index in 0..12 {
+            const name = self.collation.Month(index)
+            var step usize = 0
+            while step < len(name) && at + step < to && upper(text[at + step]) == upper(name[step]) { step += 1 }
+            if step == len(name) && step > 0 {
+                const number = u8.From(index + 1) else 0
+                return number
+            }
+        }
+        0
+    }
+}
+
+fn upper(byte u8) u8 { byte - 32 if byte >= 97 && byte <= 122 else byte }
+
+// Adds text so that its end comes before any byte: a zero becomes 0 1, and the end is 0 0.
+fn addText(&out kernel.Block, text kernel.Block) void {
+    var at usize = 0
+    while at < len(text) {
+        const end = kernel.Find(text, at, len(text), 0)
+        out.AddPart(text, at, end)
+        at = end
+        if at < len(text) {
+            out.Push(0)
+            out.Push(1)
+            at += 1
+        }
+    }
+    out.Push(0)
+    out.Push(0)
+}
+
+// Adds a decimal number of any length: its sign with the count of digits before the point, and the
+// digits in pairs. With `human` a letter such as K or M weighs more than the digits.
+fn addNumber(
+    &out kernel.Block, text kernel.Block, from usize, to usize, point u8, separator u8, human bool
+) void {
+    var at = from
+    while at < to && isBlank(text[at]) { at += 1 }
+    const minus = at < to && text[at] == 45
+    if minus { at += 1 }
+    // The first digit that is not a zero, and how many stand before the point from there.
+    var first = at
+    var whole usize = 0
+    // A letter counts only when each separator stands between two digits.
+    var tidy = true
+    var before = false
+    while at < to && (isDigit(text[at]) || separator != 0 && text[at] == separator) {
+        const digit = isDigit(text[at])
+        if !digit && !before { tidy = false }
+        before = digit
+        if digit && (whole > 0 || text[at] != 48) {
+            if whole == 0 { first = at }
+            whole += 1
+        }
+        at += 1
+    }
+    if at > from && !before && separator != 0 && text[at - 1] == separator { tidy = false }
+    var last = at
+    if whole == 0 { first = at }
+    if at < to && text[at] == point {
+        if whole == 0 { first = at + 1 }
+        at += 1
+        while at < to && isDigit(text[at]) {
+            if text[at] != 48 { last = at + 1 }
+            at += 1
+        }
+    }
+    if whole == 0 && last <= first {
+        out.Push(128)
+        return
+    }
+    const start = len(out)
+    if human { out.Push(129 + (rankOf(text[at]) if at < to && tidy else 0)) }
+    // Counts of 100 digits and more are rare, and follow in full.
+    const short = u8.From(whole) else 100
+    out.Push(129 + (short if short < 100 else 100))
+    if short >= 100 { out.AddWide(u64.From(whole)) }
+    var pair u8 = 0
+    var half = false
+    for index in first..last {
+        const byte = text[index]
+        if !isDigit(byte) { continue }
+        if half {
+            out.Push(pair + byte - 47)
+        } else {
+            pair = (byte - 48) * 10
+        }
+        half = !half
+    }
+    if half { out.Push(pair + 1) }
+    out.Push(0)
+    if minus { kernel.Invert(&out, start) }
+}
+
+fn rankOf(letter u8) u8 {
+    match letter {
+        75: 1
+        107: 1
+        77: 2
+        71: 3
+        84: 4
+        80: 5
+        69: 6
+        90: 7
+        89: 8
+        82: 9
+        81: 10
+        _: 0
+    }
+}
+
+fn matches(text kernel.Block, from usize, to usize, word String) bool {
+    const wanted = kernel.FromText(word)
+    if to - from < len(wanted) return false
+    for index in 0..len(wanted) { if upper(text[from + index]) != wanted[index] return false }
+    true
+}
+
+// Adds a number as the C library reads it: with an exponent, in hexadecimal, or infinite. What is
+// no number comes first.
+fn addGeneral(&out kernel.Block, text kernel.Block, from usize, to usize, point u8) void {
+    var at = from
+    while at < to && (text[at] == 32 || text[at] >= 9 && text[at] <= 13) { at += 1 }
+    var minus = false
+    if at < to && (text[at] == 45 || text[at] == 43) {
+        minus = text[at] == 45
+        at += 1
+    }
+    if matches(text, at, to, "NAN") {
+        out.Push(1)
+        return
+    }
+    if matches(text, at, to, "INF") {
+        out.Push(2 if minus else 6)
+        return
+    }
+    var digits = kernel.New()
+    var place i64 = 0
+    var any = false
+    if matches(text, at, to, "0X") && at + 2 < to && hexadecimal(text[at + 2]) < 16 {
+        // Written again as a decimal number.
+        const value = hexadecimalAt(text, at + 2, to, point)
+        const decimal = kernel.FromText(f"${value}")
+        addGeneralAs(&out, decimal, minus)
+        return
+    }
+    while at < to && isDigit(text[at]) {
+        any = true
+        if !(digits.IsEmpty() && text[at] == 48) {
+            digits.Push(text[at])
+            place += 1
+        }
+        at += 1
+    }
+    if at < to && text[at] == point {
+        at += 1
+        while at < to && isDigit(text[at]) {
+            any = true
+            if digits.IsEmpty() && text[at] == 48 { place -= 1 } else { digits.Push(text[at]) }
+            at += 1
+        }
+    }
+    if !any {
+        out.Push(0)
+        return
+    }
+    if at < to && upper(text[at]) == 69 {
+        at += 1
+        var less = false
+        if at < to && (text[at] == 45 || text[at] == 43) {
+            less = text[at] == 45
+            at += 1
+        }
+        var power i64 = 0
+        while at < to && isDigit(text[at]) {
+            if power < 1000000000 { power = power * 10 + i64.From(text[at] - 48) }
+            at += 1
+        }
+        if less { place -= power } else { place += power }
+    }
+    var size = len(digits)
+    while size > 0 && digits[size - 1] == 48 { size -= 1 }
+    digits.Truncate(size)
+    if digits.IsEmpty() {
+        out.Push(4)
+        return
+    }
+    out.Push(3 if minus else 5)
+    const start = len(out)
+    const biased = u64.From(place + 4000000000000000000) else { 0 }
+    out.AddWide(biased)
+    out.Add(digits)
+    out.Push(0)
+    if minus { kernel.Invert(&out, start) }
+}
+
+fn addGeneralAs(&out kernel.Block, decimal kernel.Block, minus bool) void {
+    var signed = kernel.FromText("-" if minus else "")
+    signed.Add(decimal)
+    addGeneral(&out, signed, 0, len(signed), 46)
+}
+
+fn hexadecimal(byte u8) u8 {
+    if isDigit(byte) return byte - 48
+    const letter = upper(byte)
+    letter - 55 if letter >= 65 && letter <= 70 else 16
+}
+
+fn hexadecimalAt(text kernel.Block, from usize, to usize, point u8) f64 {
+    var at = from
+    var value = 0.0
+    var scale = 1.0
+    var past = false
+    while at < to && (hexadecimal(text[at]) < 16 || text[at] == point && !past) {
+        if text[at] == point {
+            past = true
+        } else {
+            value = value * 16.0 + f64.From(hexadecimal(text[at]))
+            if past { scale = scale / 16.0 }
+        }
+        at += 1
+    }
+    value = value * scale
+    if at < to && upper(text[at]) == 80 {
+        at += 1
+        const less = at < to && text[at] == 45
+        if at < to && (text[at] == 45 || text[at] == 43) { at += 1 }
+        var power = 0
+        while at < to && isDigit(text[at]) && power < 20000 {
+            power = power * 10 + i32.From(text[at] - 48)
+            at += 1
+        }
+        for turn in 0..power { value = value / 2.0 if less else value * 2.0 }
+    }
+    value
+}
+
+// The place of a byte in the order of versions: ~ first, then the end, then letters, then others.
+fn versionOrder(byte u8) u8 {
+    if byte == 126 return 1
+    if byte >= 65 && byte <= 90 return byte - 60
+    if byte >= 97 && byte <= 122 return byte - 66
+    // The other bytes keep their order after the letters.
+    if byte < 48 return byte + 60
+    if byte < 65 return byte + 50
+    if byte < 97 return byte + 24
+    if byte < 126 return byte - 2
+    byte - 3
+}
+
+// Adds a name with version numbers. Runs of digits count as numbers, and the last parts such as
+// .tar.gz only when everything before them is equal.
+fn addVersion(&out kernel.Block, text kernel.Block, from usize, to usize) void {
+    const size = to - from
+    if size == 0 {
+        out.Push(0)
+        return
+    }
+    if text[from] == 46 {
+        if size == 1 {
+            out.Push(1)
+            return
+        }
+        if size == 2 && text[from + 1] == 46 {
+            out.Push(2)
+            return
+        }
+        out.Push(3)
+    } else {
+        out.Push(4)
+    }
+    addVersionPart(&out, text, from, suffixStart(text, from, to))
+    addVersionPart(&out, text, from, to)
+}
+
+// Where the last parts start that are a point, a letter or ~, and letters, digits or ~.
+fn suffixStart(text kernel.Block, from usize, to usize) usize {
+    var found = to
+    var at = from
+    if at < to && text[at] == 46 { at += 1 }
+    var inside = false
+    while at < to {
+        const byte = text[at]
+        if byte == 46 && at + 1 < to && (isLetter(text[at + 1]) || text[at + 1] == 126) {
+            if !inside { found = at }
+            inside = true
+            at += 2
+            continue
+        }
+        if !isLetter(byte) && !isDigit(byte) && byte != 126 { inside = false }
+        if !inside { found = to }
+        at += 1
+    }
+    found
+}
+
+fn addVersionPart(&out kernel.Block, text kernel.Block, from usize, to usize) void {
+    var at = from
+    var going = true
+    while going {
+        while at < to && !isDigit(text[at]) {
+            out.Push(versionOrder(text[at]))
+            at += 1
+        }
+        // The end of what is no digit.
+        out.Push(2)
+        while at < to && text[at] == 48 { at += 1 }
+        const start = at
+        while at < to && isDigit(text[at]) { at += 1 }
+        // A missing number counts as zero, so that a name with a zero at its end is equal to one
+        // without.
+        out.AddWide(u64.From(at - start))
+        out.AddPart(text, start, at)
+        going = at < to || at > start
+    }
+    out.Push(2)
+    out.Push(0)
+}

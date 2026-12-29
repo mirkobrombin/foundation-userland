@@ -17,15 +17,19 @@ import sys
 import tempfile
 import time
 
+LANGUAGE = "C.UTF-8"
 
-def text(size):
-    """English like words of different lengths, some accents, lines of about seventy bytes."""
+
+def text(size, fresh=4000000):
+    """English like words of different lengths, some accents, lines of about seventy bytes.
+
+    After `fresh` bytes they start again."""
     source = random.Random(7)
     words = ["".join(source.choice("etaoinshrdlucmfwypvbgkjqxz") for _ in range(source.randrange(2, 11)))
              for _ in range(3000)] + ["perch\u00e9", "caff\u00e8", "\u00fcber", "na\u00efve"]
     lines = []
     length = 0
-    while length < 4000000:
+    while length < fresh:
         line = " ".join(source.choice(words) for _ in range(source.randrange(4, 18))) + "\n"
         lines.append(line)
         length += len(line)
@@ -56,11 +60,31 @@ def cases(folder):
     yield "wc -l", ["wc", "-l", big], null, 1
     yield "wc -m", ["wc", "-m", big], null, 1
     yield "wc -L", ["wc", "-L", big], null, 1
+    lines, numbers = os.path.join(folder, "lines"), os.path.join(folder, "numbers")
+    data = text(50000000, 50000000)
+    with open(lines, "wb") as file:
+        file.write(data)
+    source = random.Random(3)
+    with open(numbers, "w") as file:
+        for _ in range(1000000):
+            file.write(f"{source.randrange(-1000000, 1000000)} {source.randrange(1000)}\n")
+    with open(os.path.join(folder, "ordered"), "wb") as file:
+        file.write(b"\n".join(sorted(data.split(b"\n"))) + b"\n")
+    yield "start: sort of 2 kB", ["sort", small], null, 200
+    yield "sort", ["sort", lines], null, 1
+    yield "sort -r", ["sort", "-r", lines], null, 1
+    yield "sort -u", ["sort", "-u", lines], null, 1
+    yield "sort -f", ["sort", "-f", lines], null, 1
+    yield "sort -k2,2", ["sort", "-k2,2", lines], null, 1
+    yield "sort -n", ["sort", "-n", numbers], null, 1
+    yield "sort -k2,2n -k1,1nr", ["sort", "-k2,2n", "-k1,1nr", numbers], null, 1
+    yield "sort, numbers as text", ["sort", numbers], null, 1
+    yield "sort -c, sorted before", ["sort", "-c", os.path.join(folder, "ordered")], null, 1
 
 
 def once(programs, words, out, times):
     program = os.path.join(programs, words[0])
-    environment = {"LC_ALL": "C.UTF-8", "PATH": "/usr/bin"}
+    environment = {"LC_ALL": LANGUAGE, "PATH": "/usr/bin"}
     reader = None
     if out == "pipe":
         reader = subprocess.Popen(["cat"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
@@ -89,7 +113,10 @@ def main():
     reader.add_argument("--turns", type=int, default=9)
     reader.add_argument("--core", type=int)
     reader.add_argument("--only", default="")
+    reader.add_argument("--language", default="C.UTF-8")
     given = reader.parse_args()
+    global LANGUAGE
+    LANGUAGE = given.language
     if given.core is not None:
         os.sched_setaffinity(0, {given.core})
     sets = [one.split("=", 1) for one in given.sets]

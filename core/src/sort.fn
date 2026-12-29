@@ -1,0 +1,1027 @@
+package userland.core
+
+import std.array
+import userland.base
+import userland.kernel
+
+const sortKey i32 = 401
+const parallelKey i32 = 402
+const batchKey i32 = 403
+const compressKey i32 = 404
+const sourceKey i32 = 405
+const checkKey i32 = 406
+const sortDebugKey i32 = 407
+
+fn sortOptions() array.Array<base.Known> {
+    var known = array.New<base.Known>()
+    known.Push($base.Letter(98, "ignore-leading-blanks", base.No))
+    known.Push($base.Long(checkKey, "check", base.May))
+    known.Push($base.Letter(99, "", base.No))
+    known.Push($base.Letter(67, "", base.No))
+    known.Push($base.Long(compressKey, "compress-program", base.Must))
+    known.Push($base.Long(sortDebugKey, "debug", base.No))
+    known.Push($base.Letter(100, "dictionary-order", base.No))
+    known.Push($base.Letter(102, "ignore-case", base.No))
+    known.Push($base.Long(filesKey, "files0-from", base.Must))
+    known.Push($base.Letter(103, "general-numeric-sort", base.No))
+    known.Push($base.Letter(105, "ignore-nonprinting", base.No))
+    known.Push($base.Letter(107, "key", base.Must))
+    known.Push($base.Letter(109, "merge", base.No))
+    known.Push($base.Letter(77, "month-sort", base.No))
+    known.Push($base.Letter(110, "numeric-sort", base.No))
+    known.Push($base.Letter(104, "human-numeric-sort", base.No))
+    known.Push($base.Letter(86, "version-sort", base.No))
+    known.Push($base.Letter(82, "random-sort", base.No))
+    known.Push($base.Long(sourceKey, "random-source", base.Must))
+    known.Push($base.Long(sortKey, "sort", base.Must))
+    known.Push($base.Letter(111, "output", base.Must))
+    known.Push($base.Letter(114, "reverse", base.No))
+    known.Push($base.Letter(115, "stable", base.No))
+    known.Push($base.Long(batchKey, "batch-size", base.Must))
+    known.Push($base.Letter(83, "buffer-size", base.Must))
+    known.Push($base.Letter(116, "field-separator", base.Must))
+    known.Push($base.Letter(84, "temporary-directory", base.Must))
+    known.Push($base.Letter(117, "unique", base.No))
+    known.Push($base.Letter(122, "zero-terminated", base.No))
+    known.Push($base.Long(parallelKey, "parallel", base.Must))
+    known.Push($base.Long(base.HelpKey, "help", base.No))
+    known.Push($base.Long(base.VersionKey, "version", base.No))
+    known
+}
+
+const sortHelp String = " [OPTION]... [FILE]...\n   or: sort [OPTION]... --files0-from=F\nWrites the lines of all files in order. Without a FILE, or for the name -, it reads the input.\n\nWhat is compared:\n  -b, --ignore-leading-blanks   skip blanks at the start\n  -d, --dictionary-order        look only at letters, digits and blanks\n  -f, --ignore-case             take small letters for capitals\n  -g, --general-numeric-sort    compare numbers, also with an exponent\n  -h, --human-numeric-sort      compare numbers such as 2K and 1G\n  -i, --ignore-nonprinting      look only at printable characters\n  -k, --key=KEY                 compare a part of the line; may be given many times\n  -M, --month-sort              compare names of months\n  -n, --numeric-sort            compare numbers\n  -R, --random-sort             mix the lines, equal ones together\n      --random-source=FILE      take the chance from FILE\n  -r, --reverse                 the other way round\n      --sort=WORD               general-numeric, human-numeric, month, numeric, random or version\n  -t, --field-separator=SEP     SEP stands between fields, in place of blanks\n  -V, --version-sort            compare numbers inside of text, as in names with versions\n\nWhat is done:\n  -c, --check                   say whether the lines are in order\n  -C, --check=quiet             the same without a message\n  -m, --merge                   put together files that are in order already\n  -o, --output=FILE             write to FILE, which may be one of those read\n  -s, --stable                  leave lines with equal keys as they came\n  -u, --unique                  write one line for each group of equal ones\n  -z, --zero-terminated         lines end in a zero byte\n      --files0-from=F           read the names of the files from F, each ended by a zero byte\n\nHow it works:\n  -S, --buffer-size=SIZE        memory to use, with %, b, K, M, G, T and so on\n  -T, --temporary-directory=DIR where to put what does not fit, in place of $TMPDIR or /tmp\n      --parallel=N              threads to use, in place of one for each processor up to 8\n      --batch-size=N, --compress-program=PROG   accepted and without effect\n\n      --help                    show this help\n      --version                 show the version\n\nKEY is F[.C][LETTERS][,F[.C][LETTERS]]: the field and character where the part starts and ends,\ncounted from 1. LETTERS are some of bdfghiMnRrV and count only for this part.\n"
+
+struct Sorter {
+    rules Rules
+    // What was read and not written yet.
+    text kernel.Block
+    end u8
+    limit u64
+    // How many threads may share the work.
+    hands usize
+    folders array.Array<kernel.Block>
+    // Parts that did not fit in memory, each in order.
+    parts array.Array<i32>
+    out base.Writer
+    // The name given with -o.
+    target kernel.Block
+    toFile bool
+}
+
+// Puts lines in order.
+fn Sort(&call base.Call, given [String]) i32 {
+    const words = withKeys(given)
+    var global = usual()
+    var rules = Rules {
+        keys = array.New<SortKey>() tab = -1 reverse = false stable = false unique = false
+        collation = kernel.OpenCollation() seed = 0
+    }
+    var owns = array.New<bool>()
+    var check = 0
+    var merge = false
+    var end u8 = 10
+    var output = kernel.New()
+    var hasOutput = false
+    var limit = kernel.MemorySize() / 2
+    var hands usize = 0
+    var folders = array.New<kernel.Block>()
+    var list = kernel.New()
+    var listed = false
+    var source = kernel.New()
+    var read = base.Read(words, sortOptions())
+    for one in read.Options {
+        const key = one.Key
+        if key == base.Wrong {
+            call.Misused(one.Value)
+            return 2
+        }
+        if key == base.HelpKey return call.Help(sortHelp, "", 2)
+        if key == base.VersionKey return call.SayVersion(2)
+        if key < 128 && isManner(key) {
+            const letter = u8.From(key) else 0
+            setManner(&global, letter, true, true)
+        }
+        if key == sortKey {
+            const kind = call.Choose(
+                "--sort", one.Value, ["general-numeric", "human-numeric", "month", "numeric", "random", "version"],
+                [103, 104, 77, 110, 82, 86]
+            )
+            if kind < 0 return 1
+            const letter = u8.From(kind) else 0
+            setManner(&global, letter, true, true)
+        }
+        if key == checkKey || key == 99 || key == 67 {
+            var wanted = key
+            if key == checkKey {
+                wanted = 99
+                if one.HasValue {
+                    wanted = call.Choose("--check", one.Value, ["quiet", "silent", "diagnose-first"], [67, 67, 99])
+                    if wanted < 0 return 1
+                }
+            }
+            if check != 0 && check != wanted return clash(&call, "cC")
+            check = wanted
+        }
+        if key == 107 {
+            var made = usualKey()
+            var owned = false
+            if !parseKey(&call, one.Value, &made, &owned) return 2
+            rules.keys.Push(made)
+            owns.Push(owned)
+        }
+        if key == sortDebugKey return fail(&call, "--debug is not supported yet")
+        if key == 109 { merge = true }
+        if key == 114 { rules.reverse = true }
+        if key == 115 { rules.stable = true }
+        if key == 117 { rules.unique = true }
+        if key == 122 { end = 0 }
+        if key == 111 {
+            if hasOutput && !output.Same(one.Value) return fail(&call, "multiple output files specified")
+            output = one.Value.Copy()
+            hasOutput = true
+        }
+        if key == 116 {
+            const tab = tabOf(&call, one.Value)
+            if tab < 0 return 2
+            if rules.tab >= 0 && rules.tab != tab return fail(&call, "incompatible tabs")
+            rules.tab = tab
+        }
+        if key == 84 { folders.Push($one.Value.Copy()) }
+        if key == filesKey {
+            listed = true
+            list = one.Value.Copy()
+        }
+        if key == sourceKey { source = one.Value.Copy() }
+        if key == 83 {
+            const size = sizeOption(&call, one.Value)
+            if size < 0 return 2
+            const bytes = u64.From(size) else 0
+            limit = bytes
+        }
+        if key == parallelKey {
+            if !goodCount(&call, "parallel", one.Value, 1) return 2
+            const wanted = readNumber(one.Value, 0)
+            hands = usize.From(wanted.Value) if wanted.Value < 64 else 64
+        }
+        if key == batchKey && !goodCount(&call, "batch-size", one.Value, 2) return 2
+    }
+    if listed {
+        if !read.Names.IsEmpty() {
+            var text = kernel.FromText("extra operand ")
+            text.Add(call.Quoted(read.Names[0]))
+            text.AddText("\nfile operands cannot be combined with --files0-from")
+            call.Misused(text)
+            return 2
+        }
+        if !sortNames(&call, list, &read.Names) return 2
+    }
+    // A key without letters of its own takes those given for the whole line.
+    for index in 0..len(rules.keys) {
+        if !owns[index] {
+            const blanks = global.blanksBefore
+            rules.keys[index].manner = global with { reverse = rules.reverse blanksBefore = blanks blanksAfter = blanks }
+        }
+    }
+    if rules.keys.IsEmpty() && !global.isUsual() {
+        var whole = usualKey()
+        whole.manner = global with { reverse = rules.reverse }
+        rules.keys.Push(whole)
+        owns.Push(false)
+    }
+    if rules.keys.IsEmpty() && !clearManner(&call, global) return 2
+    for index in 0..len(rules.keys) { if !clearManner(&call, rules.keys[index].manner) return 2 }
+    if check != 0 {
+        if len(read.Names) > 1 {
+            var text = kernel.FromText("extra operand ")
+            text.Add(call.Quoted(read.Names[1]))
+            text.AddText(" not allowed with -c" if check == 99 else " not allowed with -C")
+            call.Warn(text)
+            return 2
+        }
+        if hasOutput return clash(&call, "co" if check == 99 else "Co")
+    }
+    rules.seed = kernel.RandomNumber()
+    if !source.IsEmpty() {
+        const file = kernel.Open(call.Folder, source, kernel.ReadOnly, 0) else code {
+            return failFile(&call, "open failed: ", source, code)
+        }
+        var bytes = kernel.New()
+        const size = kernel.Read(file, &bytes, 64) else { 0 }
+        discard kernel.Close(file)
+        rules.seed = kernel.Mix(bytes, 0, u64.From(size))
+    }
+    if read.Names.IsEmpty() { read.Names.Push($kernel.FromText("-")) }
+    if check != 0 return checkOrder(&call, rules, end, read.Names[0], check == 99)
+    for name in read.Names {
+        if !base.IsInput(name) {
+            match kernel.MayRead(call.Folder, name) {
+                Ok: {}
+                Err(code): { return failFile(&call, "cannot read: ", name, code) }
+            }
+        }
+    }
+    var target = call.Out
+    if hasOutput {
+        target = openOutput(&call, output)
+        if target < 0 return 2
+    }
+    if folders.IsEmpty() {
+        match kernel.Variable("TMPDIR") {
+            Some(folder): { if folder != "" { folders.Push($kernel.FromText(folder)) } }
+            None: {}
+        }
+        if folders.IsEmpty() { folders.Push($kernel.FromText("/tmp")) }
+    }
+    if hands == 0 {
+        const cores = kernel.Cores()
+        hands = cores if cores < 8 else 8
+    }
+    var sorter = Sorter {
+        rules = $rules text = kernel.New() end = end limit = limit hands = hands folders = $folders parts = array.New<i32>()
+        out = base.NewWriter(target) target = $output toFile = hasOutput
+    }
+    var code = 0
+    if merge {
+        code = sorter.mergeFiles(&call, read.Names, target, hasOutput)
+    } else {
+        code = sorter.sortFiles(&call, read.Names, target, hasOutput)
+    }
+    if hasOutput {
+        match kernel.Close(target) {
+            Ok: {}
+            Err(why): { if code == 0 { code = failFile(&call, "close failed: ", sorter.target, why) } }
+        }
+    }
+    code
+}
+
+// Reads the old form of keys, +FROM -TO, into -k.
+fn withKeys(given [String]) array.Array<String> {
+    var words = array.New<String>()
+    var index usize = 0
+    while index < len(given) {
+        const word = kernel.FromText(given[index])
+        index += 1
+        if word.Same(kernel.FromText("--")) {
+            words.Push("--")
+            while index < len(given) {
+                words.Push(given[index] + "")
+                index += 1
+            }
+            return words
+        }
+        const from = oldPlace(word, 43)
+        if from.Good {
+            var to = OldPlace { Good = false Field = 0 Character = 0 Rest = "" }
+            if index < len(given) {
+                to = oldPlace(kernel.FromText(given[index]), 45)
+                if to.Good { index += 1 }
+            }
+            const start = f"${from.Field + 1}.${from.Character + 1}${from.Rest}"
+            words.Push("-k")
+            if to.Good {
+                // An end at a character is inside of the next field, and one at a field is before it.
+                const field = to.Field + 1 if to.Character > 0 else to.Field
+                words.Push(start + f",${field}.${to.Character}${to.Rest}")
+            } else {
+                words.Push($start)
+            }
+            continue
+        }
+        words.Push(given[index - 1] + "")
+    }
+    words
+}
+
+struct OldPlace {
+    Good bool
+    Field u64
+    Character u64
+    Rest String
+}
+
+fn oldPlace(word kernel.Block, sign u8) OldPlace {
+    var place = OldPlace { Good = false Field = 0 Character = 0 Rest = "" }
+    if len(word) < 2 || word[0] != sign || !isDigit(word[1]) return place
+    var at usize = 1
+    while at < len(word) && isDigit(word[at]) && place.Field < 100000000000 {
+        place.Field = place.Field * 10 + u64.From(word[at] - 48)
+        at += 1
+    }
+    if at < len(word) && word[at] == 46 {
+        at += 1
+        while at < len(word) && isDigit(word[at]) && place.Character < 100000000000 {
+            place.Character = place.Character * 10 + u64.From(word[at] - 48)
+            at += 1
+        }
+    }
+    while at < len(word) {
+        if !isManner(i32.From(word[at])) && word[at] != 114 return place
+        place.Rest = place.Rest + letterText(word[at])
+        at += 1
+    }
+    place.Good = true
+    place
+}
+
+fn letterText(letter u8) String {
+    for one in ["b", "d", "f", "g", "h", "i", "M", "n", "R", "r", "V"] {
+        const text = kernel.FromText(one)
+        if text[0] == letter return one + ""
+    }
+    ""
+}
+
+fn isManner(key i32) bool {
+    key == 98 || key == 100 || key == 102 || key == 103 || key == 104 || key == 105 || key == 77 || key == 110 ||
+        key == 82 || key == 86
+}
+
+fn setManner(&manner Manner, letter u8, before bool, after bool) void {
+    if letter == 98 && before { manner.blanksBefore = true }
+    if letter == 98 && after { manner.blanksAfter = true }
+    if letter == 100 { manner.dictionary = true }
+    if letter == 102 { manner.fold = true }
+    if letter == 105 { manner.printable = true }
+    if letter == 114 { manner.reverse = true }
+    if letter == 110 { manner.kinds = manner.kinds | 1 }
+    if letter == 103 { manner.kinds = manner.kinds | 2 }
+    if letter == 104 { manner.kinds = manner.kinds | 4 }
+    if letter == 77 { manner.kinds = manner.kinds | 8 }
+    if letter == 82 { manner.kinds = manner.kinds | 16 }
+    if letter == 86 { manner.kinds = manner.kinds | 32 }
+}
+
+fn usualKey() SortKey {
+    SortKey { field = 0 character = 0 hasEnd = false endField = 0 endCharacter = 0 manner = usual() }
+}
+
+fn fail(&call base.Call, what String) i32 {
+    call.WarnText(what)
+    2
+}
+
+fn failFile(&call base.Call, what String, name kernel.Block, code i32) i32 {
+    var text = kernel.FromText(what)
+    text.Add(call.Named(name))
+    text.AddText(": ")
+    text.AddText(kernel.Message(code))
+    call.Warn(text)
+    2
+}
+
+fn failWord(&call base.Call, start String, word kernel.Block, end String, inLanguage bool) i32 {
+    var text = kernel.FromText(start)
+    text.Add(call.Word(word) if inLanguage else call.Quoted(word))
+    text.AddText(end)
+    call.Warn(text)
+    2
+}
+
+fn clash(&call base.Call, letters String) i32 {
+    var text = kernel.FromText("options '-")
+    text.AddText(letters)
+    text.AddText("' are incompatible")
+    call.Warn(text)
+    2
+}
+
+// Refuses ways of comparing that exclude each other, and settles on one of them.
+fn clearManner(&call base.Call, manner Manner) bool {
+    var ways = 0
+    for bit in [1, 2, 4, 8] { if (manner.kinds & bit) != 0 { ways += 1 } }
+    if (manner.kinds & 48) != 0 || manner.dictionary || manner.printable { ways += 1 }
+    if ways < 2 return true
+    var letters = kernel.New()
+    if manner.dictionary { letters.Push(100) }
+    if manner.fold { letters.Push(102) }
+    if (manner.kinds & 2) != 0 { letters.Push(103) }
+    if (manner.kinds & 4) != 0 { letters.Push(104) }
+    if manner.printable && !manner.dictionary { letters.Push(105) }
+    if (manner.kinds & 8) != 0 { letters.Push(77) }
+    if (manner.kinds & 1) != 0 { letters.Push(110) }
+    if (manner.kinds & 16) != 0 { letters.Push(82) }
+    if (manner.kinds & 32) != 0 { letters.Push(86) }
+    var text = kernel.FromText("options '-")
+    text.Add(letters)
+    text.AddText("' are incompatible")
+    call.Warn(text)
+    false
+}
+
+fn tabOf(&call base.Call, value kernel.Block) i32 {
+    if value.IsEmpty() {
+        discard fail(&call, "empty tab")
+        return -1
+    }
+    if len(value) == 1 return i32.From(value[0])
+    if value.Same(kernel.FromText("\\0")) return 0
+    discard failWord(&call, "multi-character tab ", value, "", true)
+    - 1
+}
+
+struct Reading {
+    Good bool
+    Value u64
+    // Where the number ended.
+    End usize
+}
+
+fn readNumber(text kernel.Block, from usize) Reading {
+    var at = from
+    var value u64 = 0
+    while at < len(text) && isDigit(text[at]) {
+        if value < 1000000000000000 { value = value * 10 + u64.From(text[at] - 48) }
+        at += 1
+    }
+    Reading { Good = at > from Value = value End = at }
+}
+
+fn badField(&call base.Call, why String, word kernel.Block) bool {
+    var text = kernel.FromText(why)
+    text.AddText(": invalid field specification ")
+    text.Add(call.Word(word))
+    call.Warn(text)
+    false
+}
+
+fn badCount(&call base.Call, why String, word kernel.Block, at usize) bool {
+    var text = kernel.FromText(why)
+    text.AddText(": invalid count at start of ")
+    text.Add(call.Word(word.Part(at, len(word))))
+    call.Warn(text)
+    false
+}
+
+// Reads FIELD[.CHARACTER][LETTERS][,FIELD[.CHARACTER][LETTERS]].
+fn parseKey(&call base.Call, word kernel.Block, &key SortKey, &owned bool) bool {
+    var part = readNumber(word, 0)
+    if !part.Good return badCount(&call, "invalid number at field start", word, 0)
+    if part.Value == 0 return badField(&call, "field number is zero", word)
+    key.field = usize.From(part.Value - 1)
+    var at = part.End
+    if at < len(word) && word[at] == 46 {
+        part = readNumber(word, at + 1)
+        if !part.Good return badCount(&call, "invalid number after '.'", word, at + 1)
+        if part.Value == 0 return badField(&call, "character offset is zero", word)
+        key.character = usize.From(part.Value - 1)
+        at = part.End
+    }
+    while at < len(word) && (isManner(i32.From(word[at])) || word[at] == 114) {
+        setManner(&key.manner, word[at], true, false)
+        owned = true
+        at += 1
+    }
+    if at < len(word) && word[at] == 44 {
+        part = readNumber(word, at + 1)
+        if !part.Good return badCount(&call, "invalid number after ','", word, at + 1)
+        if part.Value == 0 return badField(&call, "field number is zero", word)
+        key.hasEnd = true
+        key.endField = usize.From(part.Value - 1)
+        at = part.End
+        if at < len(word) && word[at] == 46 {
+            part = readNumber(word, at + 1)
+            if !part.Good return badCount(&call, "invalid number after '.'", word, at + 1)
+            key.endCharacter = usize.From(part.Value)
+            at = part.End
+        }
+        while at < len(word) && (isManner(i32.From(word[at])) || word[at] == 114) {
+            setManner(&key.manner, word[at], false, true)
+            owned = true
+            at += 1
+        }
+    }
+    if at < len(word) return badField(&call, "stray character in field spec", word)
+    true
+}
+
+fn goodCount(&call base.Call, option String, word kernel.Block, least u64) bool {
+    const number = readNumber(word, 0)
+    if !number.Good {
+        discard failWord(&call, "invalid --" + option + " argument ", word, "", false)
+        return false
+    }
+    if number.End < len(word) {
+        discard failWord(&call, "invalid suffix in --" + option + " argument ", word, "", false)
+        return false
+    }
+    if number.Value >= least return true
+    if least == 1 {
+        discard fail(&call, "number in parallel must be nonzero")
+        return false
+    }
+    discard failWord(&call, "invalid --" + option + " argument ", word, "", true)
+    discard failWord(&call, "minimum --" + option + " argument is ", kernel.FromText("2"), "", true)
+    false
+}
+
+// Reads the size of the memory to use. Below zero it is wrong, and the message is printed.
+fn sizeOption(&call base.Call, word kernel.Block) i64 {
+    const number = readNumber(word, 0)
+    if !number.Good {
+        discard failWord(&call, "invalid -S argument ", word, "", false)
+        return -1
+    }
+    var factor u64 = 1024
+    if number.End < len(word) {
+        const letter = word[number.End]
+        const rank = rankOf(letter)
+        if number.End + 1 < len(word) || rank == 0 && letter != 98 && letter != 37 {
+            discard failWord(&call, "invalid suffix in -S argument ", word, "", false)
+            return -1
+        }
+        if letter == 98 { factor = 1 }
+        if letter == 37 { factor = kernel.MemorySize() / 100 }
+        for turn in 1..i32.From(rank) { if factor < 1000000000000000 { factor = factor * 1024 } }
+    }
+    const most u64 = 4000000000000000000
+    const size = number.Value * factor if number.Value == 0 || factor <= most / number.Value else most
+    const result = i64.From(size) else 4000000000000000000
+    result
+}
+
+fn sortNames(&call base.Call, list kernel.Block, &names array.Array<kernel.Block>) bool {
+    const file = call.OpenInput(list) else code {
+        discard failFile(&call, "open failed: ", list, code)
+        return false
+    }
+    var text = kernel.New()
+    var more = true
+    while more {
+        const size = kernel.Read(file, &text, chunk) else {
+            discard failWord(&call, "cannot read file names from ", list, "", false)
+            return false
+        }
+        more = size > 0
+    }
+    call.CloseInput(file)
+    var at usize = 0
+    var place u64 = 0
+    while at < len(text) {
+        const end = kernel.Find(text, at, len(text), 0)
+        place += 1
+        if end == at {
+            var line = call.Named(list)
+            line.Push(58)
+            line.AddNumber(place, 0)
+            line.AddText(": invalid zero-length file name")
+            call.Warn(line)
+            return false
+        }
+        const name = text.Part(at, end)
+        if base.IsInput(list) && base.IsInput(name) {
+            discard failWord(&call, "when reading file names from stdin, no file name of ", name, " allowed", false)
+            return false
+        }
+        names.Push($name)
+        at = end + 1
+    }
+    if names.IsEmpty() {
+        var line = kernel.FromText("no input from ")
+        line.Add(call.Quoted(list))
+        call.Warn(line)
+        return false
+    }
+    true
+}
+
+fn openOutput(&call base.Call, name kernel.Block) i32 {
+    const file = kernel.Open(call.Folder, name, kernel.WriteOnly | kernel.Create, 438) else code {
+        discard failFile(&call, "open failed: ", name, code)
+        return -1
+    }
+    file
+}
+
+// Reads lines one at a time.
+struct Lines {
+    file i32
+    text kernel.Block
+    // Where the next line starts.
+    next usize
+    from usize
+    to usize
+    last Span
+    done bool
+    finished bool
+    key kernel.Block
+}
+
+fn linesOf(file i32) Lines {
+    Lines {
+        file = file text = kernel.New() next = 0 from = 0 to = 0 last = Span { From = 0 To = 0 } done = false finished = false key = kernel.New()
+    }
+}
+
+methods Lines {
+    // Goes on to the next line. At the end `finished` is set. The line before it stays as `last`.
+    fn advance(&self, end u8) Result<void, i32> {
+        var seen = self.next
+        self.last = Span { From = self.from To = self.to }
+        while true {
+            const found = kernel.Find(self.text, seen, len(self.text), end)
+            if found < len(self.text) {
+                self.from = self.next
+                self.to = found
+                self.next = found + 1
+                return .Ok()
+            }
+            if self.done {
+                self.from = self.next
+                self.to = len(self.text)
+                self.next = self.to
+                self.finished = self.from == self.to
+                return .Ok()
+            }
+            const gone = self.last.From
+            self.text.DropFirst(gone)
+            self.next -= gone
+            self.last = Span { From = 0 To = self.last.To - gone }
+            seen = len(self.text)
+            const size = kernel.Read(self.file, &self.text, chunk)?
+            if size == 0 { self.done = true }
+        }
+        .Ok()
+    }
+}
+
+// Goes on over whole lines that are in order and in memory already, for lines that are compared
+// as they are. It returns how many it passed, and leaves the next one to be looked at.
+fn passOrdered(&line Lines, end u8, unique bool) u64 {
+    const size = len(line.text)
+    var from = line.from
+    var to = line.to
+    var next = line.next
+    var passed u64 = 0
+    var going = next < size
+    while going {
+        const stop = kernel.Find(line.text, next, size, end)
+        going = false
+        if stop < size {
+            const found = kernel.Compare(line.text, from, to, line.text, next, stop)
+            if found < 0 || found == 0 && !unique {
+                from = next
+                to = stop
+                next = stop + 1
+                passed += 1
+                going = next < size
+            }
+        }
+    }
+    line.from = from
+    line.to = to
+    line.next = next
+    passed
+}
+
+methods Rules {
+    // The part of a line that decides, when lines are compared where they are.
+    fn placeOf(self, text kernel.Block, from usize, to usize) Span {
+        if self.keys.IsEmpty() return Span { From = from To = to }
+        self.placeIn(self.keys[0], text, from, to)
+    }
+
+    // Compares two lines by their keys, and then as a whole.
+    fn compare(
+        self, &room Room, a kernel.Block, one Span, oneKey kernel.Block, b kernel.Block, other Span,
+        otherKey kernel.Block, keysOnly bool
+    ) i32 {
+        var found = 0
+        if self.inPlace() {
+            const left = self.placeOf(a, one.From, one.To)
+            const right = self.placeOf(b, other.From, other.To)
+            // Most lines differ early.
+            const head = kernel.HeadOf(a, left.From, left.To)
+            const second = kernel.HeadOf(b, right.From, right.To)
+            if head != second {
+                if self.keys.IsEmpty() && self.reverse return -1 if head > second else 1
+                return -1 if head < second else 1
+            }
+            found = kernel.Compare(a, left.From, left.To, b, right.From, right.To)
+            if self.keys.IsEmpty() {
+                if self.reverse return 0 - sign(found)
+                return found
+            }
+        } else {
+            found = kernel.Compare(oneKey, 0, len(oneKey), otherKey, 0, len(otherKey))
+        }
+        if found != 0 return found
+        if !self.collation.Plain {
+            return self.compareLines(&room, a, one.From, one.To, b, other.From, other.To, keysOnly)
+        }
+        if keysOnly || self.stable || self.unique return found
+        found = kernel.Compare(a, one.From, one.To, b, other.From, other.To)
+        0 - sign(found) if self.reverse else found
+    }
+
+    // Compares the current lines of two readers.
+    fn compareReaders(self, &room Room, a Lines, b Lines, keysOnly bool) i32 {
+        const one = Span { From = a.from To = a.to }
+        const other = Span { From = b.from To = b.to }
+        self.compare(&room, a.text, one, a.key, b.text, other, b.key, keysOnly)
+    }
+
+    fn prepare(self, &room Room, &line Lines) void {
+        if self.inPlace() return
+        var key = replace line.key with kernel.New()
+        key.Clear()
+        self.addKeys(&room, &key, line.text, line.from, line.to)
+        line.key = $key
+    }
+}
+
+fn sign(value i32) i32 {
+    if value < 0 return -1
+    1 if value > 0 else 0
+}
+
+struct Span {
+    From usize
+    To usize
+}
+
+// Says whether the lines of a file are in order.
+fn checkOrder(&call base.Call, rules Rules, end u8, name kernel.Block, loud bool) i32 {
+    const file = call.OpenInput(name) else code { return failFile(&call, "open failed: ", name, code) }
+    var line = linesOf(file)
+    var before = kernel.New()
+    var room = newRoom()
+    var number u64 = 0
+    const plain = rules.collation.Plain && rules.keys.IsEmpty() && !rules.reverse
+    while true {
+        match line.advance(end) {
+            Ok: {}
+            Err(code): { return failFile(&call, "read failed: ", name, code) }
+        }
+        if line.finished { break }
+        number += 1
+        rules.prepare(&room, &line)
+        if number > 1 {
+            const now = Span { From = line.from To = line.to }
+            const found = rules.compare(&room, line.text, line.last, before, line.text, now, line.key, false)
+            if found > 0 || found == 0 && rules.unique {
+                call.CloseInput(file)
+                if loud {
+                    var text = call.Named(name)
+                    text.Push(58)
+                    text.AddNumber(number, 0)
+                    text.AddText(": disorder: ")
+                    text.AddPart(line.text, line.from, line.to)
+                    text.Push(end)
+                    call.WarnLine(text)
+                }
+                return 1
+            }
+        }
+        // Both blocks are used again and again.
+        before = $replace line.key with replace before with kernel.New()
+        if plain { number += passOrdered(&line, end, rules.unique) }
+    }
+    call.CloseInput(file)
+    0
+}
+
+methods Sorter {
+    fn sortFiles(&self, &call base.Call, names [kernel.Block], target i32, cut bool) i32 {
+        // Entries and keys need room too.
+        const share = self.limit / 5
+        const most = usize.From(share)
+        const room = most if most > 65536 else 65536
+        for name in names {
+            const file = call.OpenInput(name) else code { return failFile(&call, "open failed: ", name, code) }
+            match kernel.About(file) {
+                Ok(facts): {
+                    const size = usize.From(facts.Size)
+                    if facts.IsFile() { self.text.Reserve(size + 2 if size < room else room) }
+                }
+                Err(code): { return failFile(&call, "stat failed: ", name, code) }
+            }
+            kernel.ReadAhead(file)
+            var some = false
+            var more = true
+            while more {
+                const size = kernel.Read(file, &self.text, chunk) else code {
+                    call.CloseInput(file)
+                    return failFile(&call, "read failed: ", name, code)
+                }
+                more = size > 0
+                some = some || more
+                if len(self.text) > room {
+                    const held = len(self.text)
+                    const last = kernel.FindLast(self.text, 0, held, self.end)
+                    if last < held {
+                        const code = self.putAside(&call, last + 1)
+                        if code != 0 return code
+                        self.text.DropFirst(last + 1)
+                    }
+                }
+            }
+            call.CloseInput(file)
+            if some && !self.text.IsEmpty() && self.text[len(self.text) - 1] != self.end { self.text.Push(self.end) }
+        }
+        if self.parts.IsEmpty() {
+            if cut { discard kernel.SetSize(target, 0) }
+            const size = len(self.text)
+            self.writeOrdered(size)
+            return self.close(&call)
+        }
+        if !self.text.IsEmpty() {
+            const size = len(self.text)
+            const code = self.putAside(&call, size)
+            if code != 0 return code
+        }
+        self.text = kernel.New()
+        if cut { discard kernel.SetSize(target, 0) }
+        self.mergeParts(&call, names)
+    }
+
+    // Puts the lines in order that stand before a position, and writes them to a file of their own.
+    fn putAside(&self, &call base.Call, size usize) i32 {
+        const folder = self.folders[len(self.parts) % len(self.folders)].Copy()
+        const file = kernel.Spare(folder) else code {
+            return failFile(&call, "cannot create temporary file in ", folder, code)
+        }
+        self.parts.Push(file)
+        const target = replace self.out with base.NewWriter(file)
+        self.writeOrdered(size)
+        self.out.Flush()
+        const failed = self.out.Failed
+        self.out = $target
+        if failed != 0 return failFile(&call, "write failed: ", folder, failed)
+        discard kernel.Seek(file, 0, kernel.FromStart)
+        0
+    }
+
+    fn close(&self, &call base.Call) i32 {
+        self.out.Flush()
+        const code = self.out.Failed
+        if code == 0 return 0
+        // The words tell whether the output was short enough to be written at the end only.
+        const long = self.out.Total > 4096
+        const what = "write failed: " if long else "fflush failed: "
+        if self.toFile {
+            discard failFile(&call, what, self.target, code)
+        } else {
+            discard failWord(&call, what, kernel.FromText("standard output"), ": " + kernel.Message(code), false)
+        }
+        if long && code == kernel.BadFile {
+            call.WarnCode("write error", code)
+        } else {
+            call.WarnText("write error")
+        }
+        2
+    }
+
+    // Writes the lines that stand before a position in order.
+    fn writeOrdered(&self, size usize) void {
+        const about = size / 262144 + 1
+        const hands = about if about < self.hands else self.hands
+        var bench = newBench($replace self.rules with noRules(), $replace self.text with kernel.New(), size, self.end, hands)
+        bench = go($bench, counting)
+        bench.lines = $array.Filled<kernel.Entry>(bench.count, $kernel.Entry { Head = 0 At = 0 Size = 0 Line = 0 })
+        if !bench.alone { bench.spans = $array.Filled<Span>(bench.count, $Span { From = 0 To = 0 }) }
+        bench = go($bench, preparing)
+        if !bench.inPlace {
+            // The keys of all hands go into one block.
+            var total usize = 0
+            for hand in 0..hands {
+                bench.starts[hand] = total
+                total += len(bench.keys[hand])
+            }
+            if hands > 1 {
+                var together = kernel.New()
+                together.Reserve(total)
+                for hand in 0..hands { together.Add(replace bench.keys[hand] with kernel.New()) }
+                bench.keys[0] = $together
+                bench = go($bench, shifting)
+            }
+        }
+        var lines = replace bench.lines with array.New<kernel.Entry>()
+        if bench.inPlace {
+            kernel.Order(&lines, bench.text, hands)
+        } else {
+            kernel.Order(&lines, bench.keys[0], hands)
+        }
+        bench.lines = $lines
+        if bench.mustSettle() {
+            bench.cutGroups()
+            bench = go($bench, settling)
+        }
+        const step usize = 1048576 if hands > 1 else 262144
+        bench.chunks = size / step + 1
+        while bench.chunk < bench.chunks && self.out.Failed == 0 {
+            bench = go($bench, gathering)
+            for hand in 0..hands {
+                self.out.Flush()
+                const held = replace self.out.Held with replace bench.outs[hand] with kernel.New()
+                self.out.Flush()
+                bench.outs[hand] = replace self.out.Held with $held
+            }
+            bench.chunk += hands
+        }
+        self.rules = $replace bench.rules with noRules()
+        self.text = $replace bench.text with kernel.New()
+    }
+
+    fn mergeFiles(&self, &call base.Call, names [kernel.Block], target i32, cut bool) i32 {
+        const facts = kernel.About(target) else code { return failFile(&call, "write failed: ", names[0], code) }
+        for name in names {
+            const file = call.OpenInput(name) else code { return failFile(&call, "open failed: ", name, code) }
+            var given = file
+            // An input that is the output too is copied, since writing would overwrite it.
+            if cut && facts.IsFile() {
+                const read = kernel.About(file) else code { return failFile(&call, "read failed: ", name, code) }
+                if read.SameFile(facts) {
+                    const copy = copyAside(file, self.folders[0]) else code {
+                        return failFile(&call, "cannot create temporary file in ", self.folders[0], code)
+                    }
+                    call.CloseInput(file)
+                    given = copy
+                }
+            }
+            self.parts.Push(given)
+        }
+        if cut { discard kernel.SetSize(target, 0) }
+        self.mergeParts(&call, names)
+    }
+
+    fn mergeParts(&self, &call base.Call, names [kernel.Block]) i32 {
+        var room = newRoom()
+        var readers = array.New<Lines>()
+        // The readers that have a line, the one with the first line at the end.
+        var queue = array.New<usize>()
+        for index in 0..len(self.parts) {
+            readers.Push($linesOf(self.parts[index]))
+            const code = self.next(&room, &call, &readers, index, names)
+            if code != 0 return code
+            if !readers[index].finished { self.enqueue(&room, &queue, readers, index) }
+        }
+        var written = linesOf(-1)
+        var any = false
+        while !queue.IsEmpty() {
+            const index = queue[len(queue) - 1]
+            queue.Truncate(len(queue) - 1)
+            if !(self.rules.unique && any && self.rules.compareReaders(&room, written, readers[index], true) == 0) {
+                self.out.Held.AddPart(readers[index].text, readers[index].from, readers[index].to)
+                self.out.Held.Push(self.end)
+                self.out.Pass()
+                if self.out.Failed != 0 return self.close(&call)
+                if self.rules.unique {
+                    any = true
+                    written.text = readers[index].text.Part(readers[index].from, readers[index].to)
+                    written.to = len(written.text)
+                    written.key = readers[index].key.Copy()
+                }
+            }
+            const code = self.next(&room, &call, &readers, index, names)
+            if code != 0 return code
+            if !readers[index].finished { self.enqueue(&room, &queue, readers, index) }
+        }
+        for file in self.parts { call.CloseInput(file) }
+        self.close(&call)
+    }
+
+    fn next(&self, &room Room, &call base.Call, &readers array.Array<Lines>, index usize, names [kernel.Block]) i32 {
+        match readers[index].advance(self.end) {
+            Ok: {}
+            Err(code): { return failFile(&call, "read failed: ", names[index if index < len(names) else 0], code) }
+        }
+        if !readers[index].finished { self.rules.prepare(&room, &readers[index]) }
+        0
+    }
+
+    // Puts a reader where its line belongs. Among equal lines the reader that came first goes first.
+    fn enqueue(self, &room Room, &queue array.Array<usize>, readers [Lines], index usize) void {
+        var place = len(queue)
+        while place > 0 {
+            const other = queue[place - 1]
+            const found = self.rules.compareReaders(&room, readers[index], readers[other], false)
+            if found < 0 || found == 0 && index < other { break }
+            place -= 1
+        }
+        queue.Insert(place, index)
+    }
+}
+
+fn copyAside(file i32, folder kernel.Block) Result<i32, i32> {
+    const copy = kernel.Spare(folder)?
+    var text = kernel.New()
+    var more = true
+    while more {
+        text.Clear()
+        const size = kernel.Read(file, &text, chunk)?
+        more = size > 0
+        match kernel.Write(copy, text, 0, size) {
+            Ok: {}
+            Err(code): { return .Err(code) }
+        }
+    }
+    discard kernel.Seek(copy, 0, kernel.FromStart)
+    .Ok(copy)
+}
+
+fn sameEntry(a kernel.Entry, b kernel.Entry, keys kernel.Block) bool {
+    if a.Size != b.Size return false
+    const size = usize.From(a.Size)
+    kernel.Compare(keys, a.At, a.At + size, keys, b.At, b.At + size) == 0
+}

@@ -6,4 +6,5 @@ member true programs/true
 member false programs/false
 member cat programs/cat
 member wc programs/wc
+member sort programs/sort
 member userland programs/userland

@@ -101,7 +101,10 @@ def main():
     reader.add_argument("--random", type=int, default=0)
     reader.add_argument("--seed", type=int, default=1)
     reader.add_argument("--stop", type=int, default=20, help="give up after so many differences")
+    reader.add_argument("--languages", default="", help="more languages to use, such as it_IT.UTF-8,en_US.UTF-8")
     given = reader.parse_args()
+    more = [one for one in given.languages.split(",") if one]
+    randomly.LANGUAGES.extend(more * 3)
     sets = [os.path.abspath(given.reference), os.path.abspath(given.subject)]
     wrong = 0
     # A program that is missing would be found further on in PATH and compared by mistake.
@@ -121,7 +124,9 @@ def main():
             with open(path, encoding="utf-8") as file:
                 lines = [line.rstrip("\n") for line in file if line.strip() and line[0] != "#"]
             for line in lines:
-                for language, together in (("C.UTF-8", False), ("C", False), ("C.UTF-8", True)):
+                for language, together in (
+                    ("C.UTF-8", False), ("C", False), ("C.UTF-8", True), *((one, False) for one in more)
+                ):
                     count += 1
                     if not same(sets, folder, line, language, together):
                         failed += 1
