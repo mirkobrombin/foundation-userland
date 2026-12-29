@@ -30,6 +30,8 @@ differs is a bug.
 - When a file would be copied onto itself through another name, some options make GNU remove or rename
   the file first and fail afterwards. This `cp` refuses first and leaves the file alone.
 - `-s` with a relative name into another folder is refused before anything is removed.
+- With `-p`, a copy has the access rules of its source and no others. The GNU `cp` of Debian 13 also
+  leaves the rules on it that a new file gets from its folder.
 - Labels of SELinux are not set: `-Z` and `--preserve=context` are accepted with a warning.
 - With `-p`, GNU closes a new file to everyone but its owner until the copy is complete. This `cp` does
   so too, except when the source is a plain file with the same owner and group: then the copy has the

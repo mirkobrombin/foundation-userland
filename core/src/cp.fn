@@ -415,7 +415,7 @@ fn copyWithParents(&call base.Call, &copier Copier, name kernel.Block, target ke
             Err(_): {
                 isNew = true
                 const kept = copier.Rules.KeepRights || copier.Rules.KeepOwner
-                const rights = facts.Rights() | (kernel.AllRights if copier.Rules.DropRights else 0)
+                const rights = kernel.AllRights if copier.Rules.DropRights else facts.Rights()
                 match kernel.MakeFolder(call.Folder, to, kernel.OwnerRights if kept else rights | kernel.OwnerRights) {
                     Ok: {}
                     Err(code): {

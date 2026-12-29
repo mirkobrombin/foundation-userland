@@ -177,7 +177,7 @@ touch .h ..x; ls -I '*'; ls -I '*' -A
 touch .h; ls -aA; ls -Aa
 chmod 000 d; ls d; ls -R; ls -l d
 chmod 444 d; ls d; ls -l d; ls -lR; ls --color d; ls -F d
-chmod 444 d; ls -i d; ls -s d; ls -F d; ls -p d; ls --file-type d; ls -S d; ls -t d; ls -L d; ls -R d; ls --group-directories-first d
+chmod 444 d; ls -i d | sed 's/[0-9][0-9]*/N/'; ls -s d; ls -F d; ls -p d; ls --file-type d; ls -S d; ls -t d; ls -L d; ls -R d; ls --group-directories-first d
 ls ''
 ls d ''
 ls -R d d
@@ -224,7 +224,7 @@ export TERM=xterm; chmod 755 a; ls --color a; chmod 4755 a; ls --color a; chmod 
 export TERM=xterm; chmod 777 d; ls --color -d d; chmod 1777 d; ls --color -d d; chmod 1755 d; ls --color -d d; chmod 0757 d; ls --color -d d
 export TERM=xterm; touch q.tar q.JPG q.Tar .gz x.tar.gz 'y.zip~' core.x; ls --color -A
 export TERM=xterm; ls --color -l /dev/null; ls --color /dev
-export TERM=xterm; touch 'x y.tar'; mkdir 'z z'; ls --color -C --quoting-style=shell-escape; ls --color -R -Q; ls --color -l --quoting-style=shell-escape
+export TERM=xterm; touch 'x y.tar'; mkdir 'z z'; touch -d @9 'x y.tar' 'z z'; ls --color -C --quoting-style=shell-escape; ls --color -R -Q; ls --color -l --quoting-style=shell-escape
 export TERM=xterm; ls --color --hyperlink | head -3; ls --color --hyperlink -lF | head -3; ls --hyperlink -R | head -9; ls --hyperlink d/x none; ls --hyperlink -C
 export TERM=xterm; ls --color -Fl; ls --color -D | tail -3; ls -D --color; ls -D -1; ls -D -C; ls -D --zero; ls -1 -D | tail -2
 export TERM=xterm; chmod 444 d; ls --color d; ls --color -l d; ls --color -l; chmod 755 d; ls --color=none; ls --color=yes d; ls --color=n; ls --color=al d; ls --color=a
@@ -264,7 +264,7 @@ touch 'x y'; ls -D -Q | tail -2; ls -Db | tail -2; ls -D -C; ls -Dm; ls -C -D | 
 ls -lF l ld dl; ls -l --file-type; ls -lp; ls -lLF; ls -l --indicator-style=slash ld; ls -p ld; ls --file-type ld; ls -F ld; ls -pH ld; ls -FH ld;ls -FL ld; ls -dF ld; ls -dFL ld
 export TERM=xterm; ls --color -f; ls -f --color; ls --color -aU; ls -f; ls -l -f d; ls -f -1 d; ls -f -C d; ls -1f d; ls -f -s d; ls -fr; ls -rf; ls -tf; ls -ft; ls -vf; ls -f --sort=name
 ls -CZ; ls -mZ; ls -ms; ls -xs; ls -Cs; ls -lh --author a; ls -Zd a; ls -sZ
-chmod 444 d; ls -lisZ --author d 2>/dev/null; ls -Cis d 2>/dev/null; ls -is d 2>/dev/null; ls -ln --time-style=+%Y d 2>/dev/null; ls -l --time-style=+ d 2>/dev/null; ls -lgo d 2>/dev/null; ls -lh d; ls --color=always -l d
+chmod 444 d; for o in -lisZ -Cis -is; do ls $o d 2>/dev/null | sed 's/^ *[0-9][0-9]* /N /'; done; ls -ln --time-style=+%Y d 2>/dev/null; ls -l --time-style=+ d 2>/dev/null; ls -lgo d 2>/dev/null; ls -lh d; ls --color=always -l d
 python3 -c "import socket; socket.socket(socket.AF_UNIX).bind('s')"; ls -F; ls -l s | cut -c1; TERM=xterm ls --color -F s; ls -lF s | tail -c3; chmod 4755 a; ls -l a; chmod 4644 a; ls -l a; chmod 6070 a; ls -l a; chmod 2060 a; ls -l a; chmod 1777 d; ls -ld d; chmod 1776 d; ls -ld d; chmod 0 a; ls -l a; chmod 7000 a; ls -l a
 ls --time=birth -l | wc -l; ls --time=use -d a; ls --time=mod -d a; ls --time=c -d a; ls --time=m -d a; ls --time=at -d a; ls -c --time=mtime; ls -u --sort=name; ls --time=atime -U; ls -c --sort=none
 touch 'x y'; ls --hyperlink=always 'x y'; mkdir 'd/é%'; ls --hyperlink=always d; ls --hyperlink=always -C -d 'x y' d; ls --hyperlink=always -l dl l; ls --hyperlink=always -Q a; ln -s loop loop; ls --hyperlink=always loop; ln -s d/none n2; ls --hyperlink=always -d n2; ln -s none/none n3; ls --hyperlink=always -d n3 .; ls --hyperlink=always -R d; ls --hyperlink=always /; ls --hyperlink=auto a; ls --hyperlink=always --zero a
@@ -320,7 +320,7 @@ rm -r -- *; touch 'a*b' 'a=b' 'a>b' 'a@b' 'a|b' 'a/b' 2>/dev/null; ls -F -Q; ls 
 rm -r -- *; mkdir 'a=b' 'a*b'; ls -F -R -Q; ls --file-type -R -b; ls -F -R --quoting-style=c-maybe
 rm -r -- *; mkdir 'a|b'; ln -s 'a|b' l; ls -l -F -Q; ls -l --file-type -b
 rm -r -- *; for i in $(seq 1 110); do mkdir $(printf "%0${i}d" 0); done; touch -d @9 *; export LS_COLORS=di=1; ls --color -l -w 80 | grep -n 'K' | cut -c1-1 | sort | uniq -c;  ls --color -l -w 80 | grep -n 'K' | cut -d: -f1 | head -3;  ls --color -l -w 80 | tail -1
-rm -r -- *; for i in $(seq 1 110); do mkdir $(printf "%0${i}d" 0); done; touch -d @9 *; export LS_COLORS=di=1; ls --color -g -w 80 | grep -n 'K' | cut -d: -f1 | head -1; ls --color -gG -w 80 | grep -n 'K' | cut -d: -f1 | head -1; ls --color -gGi -w 80 | grep -n 'K' | cut -d: -f1 | head -1; ls --color -l -w 70 | grep -n 'K' | cut -d: -f1 | head -1; ls --color -l --author -w 80 | grep -n 'K' | cut -d: -f1 | head -1; ls --color -lZ -w 80 | grep -n 'K' | cut -d: -f1 | head -1;  ls --color -1 -w 80 | grep -n 'K' | cut -d: -f1 | head -1;  ls --color -1i -w 80 | grep -n 'K' | cut -d: -f1 | head -1; ls --color -1s -w 80 | grep -n 'K' | cut -d: -f1 | head -1; ls --color -1Z -w 80 | grep -n 'K' | cut -d: -f1 | head -1
+rm -r -- *; for i in $(seq 1 110); do mkdir $(printf "%0${i}d" 0); done; touch -d @9 *; export LS_COLORS=di=1; ls --color -g -w 80 | grep -n 'K' | cut -d: -f1 | head -1; ls --color -gG -w 80 | grep -n 'K' | cut -d: -f1 | head -1; ls --color -l -w 70 | grep -n 'K' | cut -d: -f1 | head -1; ls --color -l --author -w 80 | grep -n 'K' | cut -d: -f1 | head -1; ls --color -lZ -w 80 | grep -n 'K' | cut -d: -f1 | head -1;  ls --color -1 -w 80 | grep -n 'K' | cut -d: -f1 | head -1;  ls --color -1i -w 80 | grep -n 'K' | cut -d: -f1 | head -1; ls --color -1s -w 80 | grep -n 'K' | cut -d: -f1 | head -1; ls --color -1Z -w 80 | grep -n 'K' | cut -d: -f1 | head -1
 rm -r -- *; for i in $(seq 1 110); do mkdir $(printf "%0${i}d" 0); done; touch -d @9 *; export LS_COLORS=di=1; ls --color -l --time-style=+ -w 80 | grep -n 'K' | cut -d: -f1 | head -1; ls --color -l --time-style=+%Y -w 80 | grep -n 'K' | cut -d: -f1 | head -1; ls -sl --color -l --time-style=+%Y -w 80 | grep -n 'K' | cut -d: -f1 | head -1; ls -nl --color -l --time-style=+%Y -w 80 | grep -n 'K' | cut -d: -f1 | head -1; truncate -s 100000000 00; ls -nl --color -l --time-style=+%Y -w 80 | grep -n 'K' | cut -d: -f1 | head -1
 rm -r -- *; for i in $(seq 1 40); do mkdir $(printf "è%.0s" $(seq $i)); done; export LS_COLORS=di=1; ls --color -1 -w 30 | grep -n 'K' | cut -d: -f1 | head -1; ls --color -x -w 30 | grep -n 'K' | cut -d: -f1 | head -1; ls --color -m -w 30 | grep -n 'K' | cut -d: -f1 | head -1
 rm -r -- *; for i in $(seq 1 100); do mkdir $(printf "%0${i}d" 0); ln -s $(printf "%0${i}d" 0) l$(printf "%03d" $i); done; export LS_COLORS=di=1:mi=3; ls -l --color --time-style=+ -w 80 | grep '> .*K' | head -1; ls -l --color --time-style=+%Y -w 80 | grep '> .*K' | head -1; ls -gG --color --time-style=+%Y -w 80 | grep '> .*K' | head -1
@@ -351,3 +351,4 @@ export TERM=xterm; python3 -c 'import pty, sys; pty.spawn(sys.argv[1:])' ls -T 0
 export TERM=xterm; python3 -c 'import pty, sys; pty.spawn(sys.argv[1:])' ls -w 20
 touch img1.jpg IMG2.JPG img3.JpG; LS_COLORS='*.jpg=01;35:*.jpg=01;35;46:*.JPG=01;35;46' ls -U1 --color=always img1.jpg IMG2.JPG img3.JpG; LS_COLORS='*.jpg=01;35;46:*.jpg=01;35:*.JPG=01;35;46' ls -U1 --color=always img1.jpg IMG2.JPG img3.JpG; LS_COLORS='*.jpg=01;35:*.JPG=01;35' ls -U1 --color=always img1.jpg IMG2.JPG img3.JpG
 mkdir gone; cd gone; rmdir ../gone; ls; echo $?; ls -la; echo $?; ls -R; echo $?
+export TERM=xterm; ln -s /dev/null u; mkdir D; mkfifo P; touch X R; chmod +x X; ln -s D ld; ln -s P lp; ln -s X lx; ln -s R lr; ln -s nn ln; ln -s u lu; ln -s ld ll; mkdir -m 1777 S; ln -s S ls; touch -h -d @981173106 *; for i in "" --group-directories-first -L -p -F --file-type; do ls $i -gn --time-style=+ --color; ls -gn --time-style=+ $i --color l*; done

@@ -305,7 +305,7 @@ methods Lister {
         const colored = colors.On &&
             (colors.AsTarget || colors.Shows(Orphan) || long && colors.Shows(Missing))
         if colored || long && self.Signs >= KindSigns || self.FoldersFirst {
-            item.Followed = colored || long && self.Signs >= KindSigns
+            item.Followed = true
             if kernel.FactsAt(folder, files.Names, item.Start, true, &found) == 0 {
                 item.TargetMode = found.Kind() | found.Rights()
                 item.TargetLinks = found.Links
