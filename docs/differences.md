@@ -27,5 +27,4 @@ differs is a bug.
 ## Not possible yet
 
 - Choosing AVX2 code when the program starts. The compiler can build for processors that have it, with
-  `tools/build --cpu x86-64-v3`, but a program for every processor uses SSE2. `wc -l` is where it
-  shows.
+  `tools/build --cpu x86-64-v3`, but a program for every processor uses SSE2.

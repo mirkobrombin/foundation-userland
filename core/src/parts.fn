@@ -1,0 +1,103 @@
+package userland.core
+
+import std.array
+import userland.base
+import userland.kernel
+
+// A part of a file smaller than this is not worth a thread.
+const leastPart u64 = 1048576
+
+// Where the parts start that several threads can count at the same time, and at the end the size of
+// the file. Every part starts a line, so that no word, character or column goes from one part into
+// another. The list is empty for a file that is read by one thread alone.
+fn cutFile(file i32, wanted Wanted) array.Array<u64> {
+    var cuts = array.New<u64>()
+    const facts = kernel.About(file) else { return cuts }
+    if !facts.IsFile() || facts.Size < leastPart * 2 return cuts
+    const from = kernel.Seek(file, 0, kernel.FromNow) else { return cuts }
+    if from >= facts.Size return cuts
+    const size = facts.Size - from
+    var hands = u64.From(kernel.Cores())
+    if hands > 8 { hands = 8 }
+    if size / leastPart < hands { hands = size / leastPart }
+    if hands < 2 return cuts
+    cuts.Push(from)
+    var room = kernel.New()
+    const one u64 = 1
+    for hand in one..hands {
+        const place = from + size / hands * hand
+        if !wanted.isText() {
+            cuts.Push(place)
+            continue
+        }
+        room.Clear()
+        const got = kernel.ReadAt(file, &room, 65536, place) else { 0 }
+        const end = kernel.Find(room, 0, got, 10)
+        // A line that long leaves the work of this part to the one before.
+        if end < got { cuts.Push(place + u64.From(end) + 1) }
+    }
+    cuts.Push(facts.Size)
+    cuts
+}
+
+// Counts the parts of a file, each hand one of them.
+struct Counting implements kernel.Worker {
+    file i32
+    wanted Wanted
+    cuts array.Array<u64>
+    counts array.Array<Counts>
+    // The number of an error, or 0.
+    failed array.Array<i32>
+
+    fn Work(&self, hand usize) void {
+        var call = base.NewCall("wc")
+        var room = kernel.New()
+        var reader = newReader()
+        var counts = noCounts()
+        const text = self.wanted.isText()
+        // The last part goes on to the end, also when the file has grown.
+        const last = hand + 2 == len(self.cuts)
+        const end = self.cuts[hand + 1]
+        var place = self.cuts[hand]
+        var more = true
+        while more {
+            if !text { room.AlignEnd(chunk) }
+            const had = len(room)
+            const left = end - place if !last else u64.From(chunk)
+            const most = usize.From(left) if left < u64.From(chunk) else chunk
+            const size = kernel.ReadAt(self.file, &room, most, place) else code {
+                self.failed[hand] = code
+                0
+            }
+            place += u64.From(size)
+            counts.Bytes += u64.From(size)
+            more = size > 0 && (last || place < end)
+            if text {
+                const at = reader.take(&call, room, self.wanted, !more)
+                room.DropFirst(at)
+            } else {
+                counts.Lines += kernel.Count(room, had, had + size, 10)
+                room.Clear()
+            }
+        }
+        if text { reader.finish(&counts) }
+        self.counts[hand] = counts
+    }
+}
+
+fn countTogether(file i32, wanted Wanted, cuts [u64], &counts Counts) i32 {
+    const hands = len(cuts) - 1
+    var copy = array.New<u64>()
+    for cut in cuts { copy.Push(cut) }
+    const nothing i32 = 0
+    const done = kernel.Together<Counting>(hands, $Counting {
+        file = file wanted = wanted cuts = $copy counts = $array.Filled<Counts>(hands, $noCounts())
+        failed = $array.Filled<i32>(hands, $nothing)
+    })
+    for part in done.counts { counts.add(part) }
+    // Whoever shares this file finds it read, as after one reader.
+    const reached = i64.From(cuts[0] + counts.Bytes) else 0
+    discard kernel.Seek(file, reached, kernel.FromStart)
+    for code in done.failed { if code != 0 return code }
+    0
+}

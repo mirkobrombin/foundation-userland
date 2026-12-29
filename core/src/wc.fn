@@ -39,6 +39,9 @@ struct Wanted {
     Bytes bool
     Longest bool
 
+    // Whether the text itself has to be looked at, and not only its line ends.
+    fn isText(self) bool { self.Characters || self.Words || self.Longest }
+
     fn many(self) i32 {
         (1 if self.Lines else 0) + (1 if self.Words else 0) + (1 if self.Characters else 0) +
             (1 if self.Bytes else 0) + (1 if self.Longest else 0)
@@ -315,15 +318,15 @@ fn countFile(&call base.Call, file i32, wanted Wanted, &room kernel.Block, &coun
         counts.Bytes = skipAhead(file)
     }
     kernel.ReadAhead(file)
-    const text = wanted.Characters || wanted.Words || wanted.Longest
-    var reader = Reader {
-        tally = kernel.Tally { Lines = 0 Words = 0 InWord = false } column = 0 characters = 0 longest = 0
-        knows = false wide = false strict = kernel.HasVariable("POSIXLY_CORRECT")
-    }
+    const cuts = cutFile(file, wanted)
+    if len(cuts) > 2 return countTogether(file, wanted, cuts, &counts)
+    const text = wanted.isText()
+    var reader = newReader()
     room.Clear()
     var more = true
     var failed i32 = 0
     while more {
+        if !text { room.AlignEnd(chunk) }
         const had = len(room)
         const size = kernel.Read(file, &room, chunk) else code {
             failed = code
@@ -339,12 +342,7 @@ fn countFile(&call base.Call, file i32, wanted Wanted, &room kernel.Block, &coun
             room.Clear()
         }
     }
-    if text {
-        counts.Lines = reader.tally.Lines
-        counts.Words = reader.tally.Words
-        counts.Characters = reader.characters if reader.wide else counts.Bytes
-        counts.Longest = reader.longest if reader.longest > reader.column else reader.column
-    }
+    if text { reader.finish(&counts) }
     failed
 }
 
@@ -360,6 +358,13 @@ fn skipAhead(file i32) u64 {
     match kernel.Seek(file, place, kernel.FromStart) {
         Ok(_): to - from
         Err(_): 0
+    }
+}
+
+fn newReader() Reader {
+    Reader {
+        tally = kernel.Tally { Lines = 0 Words = 0 InWord = false } column = 0 characters = 0 longest = 0
+        knows = false wide = false strict = kernel.HasVariable("POSIXLY_CORRECT")
     }
 }
 
@@ -437,6 +442,13 @@ struct Reader {
             }
         }
         at
+    }
+
+    fn finish(self, &counts Counts) void {
+        counts.Lines = self.tally.Lines
+        counts.Words = self.tally.Words
+        counts.Characters = self.characters if self.wide else counts.Bytes
+        counts.Longest = self.longest if self.longest > self.column else self.column
     }
 
     fn word(&self) void {

@@ -20,3 +20,6 @@ printf 'a\tb\rcdefghijklmno\fz\bq\v1' | wc -L; printf '\t\ta' | wc -L; printf 'a
 printf 'a\302\240b' | POSIXLY_CORRECT=1 wc -w; printf 'a\302\240b' | wc -w; printf 'a\240b' | wc -w; printf 'a\240b' | POSIXLY_CORRECT=1 wc -w
 printf x >a; chmod 000 a; wc a; wc -c a; echo $?
 printf 'a b\n' | wc -l -; printf 'a b\n' | wc -lw - -
+seq 700000 >a; wc a; wc -L a; wc -m a; wc -l a; { wc -l; cat; } <a; { head -c 1000003 >/dev/null; wc; } <a; { read x; wc -c; } <a; printf 'no end' >>a; wc a a; wc -L a
+{ seq 300000; head -c 3000000 /dev/zero | tr '\0' 'x'; seq 300000 | sed 's/$/ \xc3\xa8 \t/'; printf '\xe3\x80'; } >a; wc a; wc -L a; wc -m a; wc -lwmcL a; wc -l a; wc -w a
+head -c 5000000 /dev/zero >a; wc a; wc -L a; wc -m a; yes 'a b' | head -c 5000001 >a; wc a; wc -L a

@@ -30,6 +30,19 @@ struct Block {
         self.room = room
     }
 
+    // Adds zeros until the next byte starts a page. The system copies faster to such places. There
+    // is room for `more` bytes after them.
+    fn AlignEnd(&self, more usize) void {
+        self.Reserve(4096 + more)
+        // SAFETY: bounds: the block has room for a page after the count.
+        unsafe {
+            const over = pointerAddress(self.items + self.count) % 4096
+            if over == 0 return
+            setMemory(self.items + self.count, 0, 4096 - over)
+            self.count += 4096 - over
+        }
+    }
+
     fn Push(&self, value u8) void {
         if self.count == self.room { self.Reserve(1) }
         // SAFETY: bounds: the block has room past the count.

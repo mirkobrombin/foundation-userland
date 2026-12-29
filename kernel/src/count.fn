@@ -5,8 +5,6 @@ package userland.kernel
 const low u64 = 0x7f7f7f7f7f7f7f7f
 const ones u64 = 0x0101010101010101
 
-// How many rounds a sum of one byte can take before it is full.
-const rounds usize = 120
 
 // Adds the eight bytes of a number.
 fn across(value u64) u64 {
@@ -17,33 +15,32 @@ fn across(value u64) u64 {
 // Marks with a one each byte that is zero.
 fn zeros(value u64) u64 { ~(((value & low) + low) | value | low) >> 7 }
 
-// Counts a byte between two positions.
+// Counts a byte between two positions. Each of 64 lanes has a sum of its own that fits in a byte,
+// so a processor can compare and add 16 of them at once. The mask leaves a sum as it is, and shows
+// that it cannot overflow.
 fn Count(values Block, from usize, to usize, value u8) u64 {
     requireRange(values.count, from, to)
-    const sought = u64.From(value) * ones
+    const lanes usize = 64
+    const first usize = 0
+    const zero u8 = 0
     var many u64 = 0
     var at = from
-    while to - at >= 32 {
-        var turns = (to - at) / 32
-        if turns > rounds { turns = rounds }
-        var a u64 = 0
-        var b u64 = 0
-        var c u64 = 0
-        var d u64 = 0
-        // SAFETY: bounds: the turns stay inside the range. A number of 64 bits may start at any
-        // address on the targets of this package.
+    while to - at >= lanes {
+        var turns = (to - at) / lanes
+        if turns > 127 { turns = 127 }
+        var sums = [zero; 64]
+        // SAFETY: bounds: the turns stay inside the range.
         unsafe {
-            const start = pointerCast<*const u64>(values.items + at)
+            const start = values.items + at
             for turn in 0..turns {
-                const here = start + turn * 4
-                a = (a & low) + zeros(*here ^ sought)
-                b = (b & low) + zeros(*(here + 1) ^ sought)
-                c = (c & low) + zeros(*(here + 2) ^ sought)
-                d = (d & low) + zeros(*(here + 3) ^ sought)
+                const here = start + turn * lanes
+                for lane in first..lanes {
+                    sums[lane] = (sums[lane] & 127) + (1 if *(here + lane) == value else 0)
+                }
             }
         }
-        at += turns * 32
-        many += across(a) + across(b) + across(c) + across(d)
+        at += turns * lanes
+        for sum in sums { many += u64.From(sum) }
     }
     for one in values[at..to] { if one == value { many += 1 } }
     many

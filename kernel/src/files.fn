@@ -86,6 +86,30 @@ fn Read(file i32, &into Block, most usize) Result<usize, i32> {
     .Ok(0)
 }
 
+// Reads from a place in a file and leaves the position of the file as it is. Two threads can do that
+// at the same time.
+fn ReadAt(file i32, &into Block, most usize, place u64) Result<usize, i32> {
+    into.Reserve(most)
+    var again = true
+    while again {
+        again = false
+        const size = readOnceAt(file, into, most, place) else code {
+            if code != Interrupted return .Err(code)
+            again = true
+            0
+        }
+        // The system has written these bytes.
+        into.count += size
+        if !again return .Ok(size)
+    }
+    .Ok(0)
+}
+
+fn readOnceAt(file i32, into Block, most usize, place u64) Result<usize, i32> {
+    // SAFETY: bounds: ReadAt made room for that many bytes after the count.
+    unsafe { return outcome(syscall("pread64", file, into.items + into.count, most, place)) }
+}
+
 fn readOnce(file i32, into Block, most usize) Result<usize, i32> {
     // SAFETY: bounds: Read made room for that many bytes after the count.
     unsafe { return outcome(syscall("read", file, into.items + into.count, most)) }
@@ -183,12 +207,27 @@ struct Facts {
 
     fn IsLink(self) bool { self.Kind() == 0xa000 }
 
+    fn IsPipe(self) bool { self.Kind() == PipeKind }
+
+    // The rights without the kind.
+    fn Rights(self) u32 { u32.From(self.Mode) & 0xfff }
+
+    fn Device(self) u64 { u64.From(self.HomeMajor) << 32 | u64.From(self.HomeMinor) }
+
+    // The device this file stands for, as a call that makes one takes it.
+    fn Stands(self) u64 {
+        const major = u64.From(self.DeviceMajor)
+        const minor = u64.From(self.DeviceMinor)
+        (major & 0xfffff000) << 32 | (major & 0xfff) << 8 | (minor & 0xffffff00) << 12 | minor & 0xff
+    }
+
     fn SameFile(self, other Facts) bool {
         self.Number == other.Number && self.HomeMajor == other.HomeMajor && self.HomeMinor == other.HomeMinor
     }
 }
 
-fn noFacts() Facts {
+// The facts of no file.
+fn NoFacts() Facts {
     const never = Moment { Seconds = 0 Nanos = 0 Spare = 0 }
     Facts {
         Mask = 0 BlockSize = 0 Attributes = 0 Links = 0 User = 0 Group = 0 Mode = 0 Spare = 0 Number = 0
@@ -207,7 +246,7 @@ fn AboutName(folder i32, name Block, follow bool) Result<Facts, i32> {
 
 fn facts(folder i32, name Block, flags i32) Result<Facts, i32> {
     const path = ended(name)
-    var found = noFacts()
+    var found = NoFacts()
     // SAFETY: abi: the name ends in a zero and Facts has the layout and size of struct statx.
     unsafe {
         match outcome(syscall("statx", folder, path.items, flags, 0x17ff, addressOf(found))) {
