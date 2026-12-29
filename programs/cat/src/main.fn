@@ -1,0 +1,10 @@
+package userland.program.cat
+
+import userland.base
+import userland.core
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("cat")
+    const code = core.Cat(&call, words)
+    base.Finish(&call, code, 1)
+}

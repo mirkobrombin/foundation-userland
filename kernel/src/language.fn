@@ -1,0 +1,121 @@
+package userland.kernel
+
+extern c fn openLanguage(mask i32, name *const u8, base *void) *void as newlocale
+extern c fn closeLanguage(language *void) void as freelocale
+extern c fn useLanguage(language *void) *void as uselocale
+extern c fn languageItem(item i32, language *void) *const u8 as nl_langinfo_l
+extern c fn printsIn(code u32, language *void) i32 as iswprint_l
+extern c fn spaceIn(code u32, language *void) i32 as iswspace_l
+extern c fn widthOf(code u32) i32 as wcwidth
+
+// What the C library knows of the language in LC_ALL, LC_CTYPE or LANG. Opening one reads files,
+// so a command does it only when it meets a character that is not ASCII.
+struct Language {
+    handle *void
+    // Text is UTF-8.
+    Wide bool
+
+    fn Prints(self, code u32) bool {
+        if code < 128 || isNull(self.handle) { return code >= 32 && code < 127 }
+        // SAFETY: abi: the language is open.
+        unsafe { return printsIn(code, self.handle) != 0 }
+    }
+
+    fn Space(self, code u32) bool {
+        if code < 128 || isNull(self.handle) { return code == 32 || code >= 9 && code <= 13 }
+        // SAFETY: abi: the language is open.
+        unsafe { return spaceIn(code, self.handle) != 0 }
+    }
+
+    // How many columns of a terminal a character takes. Below zero it is not printed.
+    fn Width(self, code u32) i32 {
+        if code < 128 || isNull(self.handle) {
+            if code == 0 return 0
+            return 1 if code >= 32 && code < 127 else -1
+        }
+        // SAFETY: abi: the language is open, and this thread gets its own back at once.
+        unsafe {
+            const before = useLanguage(self.handle)
+            const width = widthOf(code)
+            discard useLanguage(before)
+            return width
+        }
+    }
+
+    fn drop(&self) void {
+        // SAFETY: lifetime: the language is closed once.
+        unsafe { if !isNull(self.handle) { closeLanguage(self.handle) } }
+    }
+}
+
+// Knows ASCII and nothing else.
+fn NoLanguage() Language {
+    // SAFETY: initialization: every use looks for null first.
+    unsafe { return Language { handle = null<*void>() Wide = false } }
+}
+
+fn OpenLanguage() Language {
+    // SAFETY: abi: 1 is the mask of character types and 14 the item with the name of the encoding.
+    unsafe {
+        const handle = openLanguage(1, cString(""), null<*void>())
+        if isNull(handle) return Language { handle = handle Wide = false }
+        const name = languageItem(14, handle)
+        const wide = *name == 85 && *(name + 1) == 84 && *(name + 2) == 70
+        return Language { handle = handle Wide = wide }
+    }
+}
+
+// A character of UTF-8 and how many bytes it takes. As in the C library of GNU, characters of up to
+// six bytes count, although Unicode ends before them. A size of zero says that the bytes are none,
+// and Cut that they may become one with more bytes.
+struct Rune {
+    Code u32
+    Size usize
+    Cut bool = false
+}
+
+fn Decode(values Block, at usize, end usize) Rune {
+    requireRange(values.count, at, end)
+    const none = Rune { Code = 0 Size = 0 }
+    if at == end return none
+    const first = u32.From(values[at])
+    if first < 128 return Rune { Code = first Size = 1 }
+    var size usize = 0
+    var code u32 = 0
+    if first >= 0xc2 && first < 0xe0 {
+        size = 2
+        code = first & 0x1f
+    }
+    if first >= 0xe0 && first < 0xf0 {
+        size = 3
+        code = first & 0x0f
+    }
+    if first >= 0xf0 && first < 0xf8 {
+        size = 4
+        code = first & 0x07
+    }
+    if first >= 0xf8 && first < 0xfc {
+        size = 5
+        code = first & 0x03
+    }
+    if first == 0xfc || first == 0xfd {
+        size = 6
+        code = first & 0x01
+    }
+    if size == 0 return none
+    for step in 1..size {
+        if at + step == end return Rune { Code = 0 Size = 0 Cut = true }
+        const byte = u32.From(values[at + step])
+        if (byte & 0xc0) != 0x80 return none
+        // The second byte says already whether the character is longer than it needs to be or a surrogate.
+        if step == 1 {
+            if first == 0xe0 && byte < 0xa0 return none
+            if first == 0xed && byte > 0x9f return none
+            if first == 0xf0 && byte < 0x90 return none
+            if first == 0xf8 && byte < 0x88 return none
+            if first == 0xfc && byte < 0x84 return none
+        }
+        code = code << 6 | byte & 0x3f
+    }
+    Rune { Code = code Size = size }
+}

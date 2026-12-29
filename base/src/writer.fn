@@ -1,0 +1,27 @@
+package userland.base
+
+import userland.kernel
+
+// Output that is gathered and written in large parts. It remembers the first error and drops what
+// comes after it.
+struct Writer {
+    file i32
+    Held kernel.Block
+    // The number of the first error, or 0.
+    Failed i32
+
+    // Writes what is held once there is enough of it.
+    fn Pass(&self) void { if len(self.Held) >= 65536 { self.Flush() } }
+
+    fn Flush(&self) void {
+        if self.Failed == 0 {
+            match kernel.Write(self.file, self.Held, 0, len(self.Held)) {
+                Ok: {}
+                Err(code): { self.Failed = code }
+            }
+        }
+        self.Held.Clear()
+    }
+}
+
+fn NewWriter(file i32) Writer { Writer { file = file Held = kernel.New() Failed = 0 } }

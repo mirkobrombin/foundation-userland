@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    # Debian 13 has GNU Coreutils 9.7 and GNU grep 3.11, which the commands are compared with.
+    container: debian:trixie
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [llvm, forge]
+    steps:
+      - name: Install tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates clang curl git libc6-dev lld llvm python3 xz-utils zstd
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: mirkobrombin/setup-foundation@b5c53478b1353a7138d07eb72bd785d2f309b5d3
+        with:
+          foundation-version: "1.7.6"
+      - name: Check the format
+        run: |
+          for package in kernel base core programs/*; do
+            foundationc format --check "$package"
+          done
+      - name: Test
+        run: |
+          for package in kernel base core; do
+            foundationc package resolve "$package"
+            foundationc test "$package" --backend ${{ matrix.backend }}
+          done
+      - name: Build
+        run: tools/build --backend ${{ matrix.backend }}
+      - name: Compare with GNU
+        run: |
+          mkdir -p build/gnu
+          for path in compare/cases/*.cases; do
+            name=$(basename "$path" .cases)
+            ln -s "/usr/bin/$name" "build/gnu/$name"
+          done
+          python3 compare/compare.py --reference build/gnu --subject build/bin --random 1000
+      - name: Compare the program that holds all commands
+        run: |
+          mkdir -p build/links
+          for path in compare/cases/*.cases; do
+            ln -s ../bin/userland "build/links/$(basename "$path" .cases)"
+          done
+          python3 compare/compare.py --reference build/gnu --subject build/links --random 100

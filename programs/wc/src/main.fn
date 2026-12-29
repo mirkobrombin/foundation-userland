@@ -1,0 +1,10 @@
+package userland.program.wc
+
+import userland.base
+import userland.core
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("wc")
+    const code = core.Wc(&call, words)
+    base.Finish(&call, code, 1)
+}

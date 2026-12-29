@@ -1,0 +1,22 @@
+printf abc >a; printf 'a b\n' >b; wc a b; wc a; wc -c a; wc -lc a; wc <a; wc - <a; cat a | wc; cat a | wc -; cat a | wc - b
+printf abc >a; wc nothing a; wc nothing; wc . a; wc -c .; wc .; wc nothing nothing; echo $?
+printf abc >a; printf 'a b\n' >b; wc --total=only a b; wc --total=always a; wc --total=never a b; wc --total=auto a b
+printf abc >a; wc --total=bad a; wc --total=a a; wc --total=o a; wc --total= a; wc --total=only nothing; wc --total; wc --total a; echo $?
+printf abc >a; printf 'a b\n' >b; printf 'a\0b' | wc --files0-from=-; printf 'a\0\0b\0' | wc --files0-from=-; printf '' | wc --files0-from=-; echo $?
+printf abc >a; printf 'a\0-\0' | wc --files0-from=-; printf 'a\0' >l; wc --files0-from=l a; wc --files0-from=l; wc --files0-from=nothing; wc --files0-from=.; echo $?
+printf abc >a; printf 'a\0\0' >l; wc --files0-from=l; printf 'a\0no\0' >l; wc --files0-from=l; printf 'a\0-\0' >l; wc --files0-from=l <a; echo $?
+yes | head -c 300000 >a; printf 'a\0a\0' >l; wc --files0-from=l; wc --files0-from=- <l; cat l | wc --files0-from=-; wc a a
+yes | head -c 300000 >a; printf 'a\0' >l; wc --files0-from=l; wc -l --files0-from=l; cat l | wc -l --files0-from=-; : >e; wc --files0-from=e; wc -l --files0-from=/dev/null
+yes | head -c 300000 >a; wc -l a; wc -w a; wc -c a; wc -m a; wc -L a; wc -lw a; wc -lwmcL a; wc -l <a; wc a nothing; wc a .; wc a a a
+wc -c /proc/version; wc /proc/version; wc -c </proc/version; wc -l /proc/version; wc -c /proc/self/status >/dev/null; echo $?
+printf abc >a; wc -z; wc --li a; wc --m a; wc --zoo; wc --lines=3 a; wc -lx a; wc $'-\xff'; echo $?
+wc -; wc ''; wc 'a b' $'a\nb' "it's" 'a:b'; echo $?
+printf abc >'a b'; printf abc >$'a\nb'; printf abc >$'\xff'; wc 'a b' $'a\nb' $'\xff'
+printf abc >a; wc a >/dev/full; echo $?; wc a >&-; echo $?; wc <&-; echo $?; wc - a <&-; echo $?
+printf 'a b c d e f' >a; { head -c 3 >/dev/null; wc -c; } <a; { dd bs=1 count=3 2>/dev/null; wc -c; } <a; { dd bs=1 count=3 2>/dev/null; wc; } <a
+yes | head -c 300000 >a; { dd bs=1 count=3 2>/dev/null; wc -c; } <a; { cat >/dev/null; wc -c; } <a
+truncate -s 5M a; wc a; wc -c a; wc -L a; truncate -s 4096 b; wc -c b; truncate -s 12288 c; echo >>c; wc -c c
+printf 'a\tb\rcdefghijklmno\fz\bq\v1' | wc -L; printf '\t\ta' | wc -L; printf 'abc\nab' | wc -L
+printf 'a\302\240b' | POSIXLY_CORRECT=1 wc -w; printf 'a\302\240b' | wc -w; printf 'a\240b' | wc -w; printf 'a\240b' | POSIXLY_CORRECT=1 wc -w
+printf x >a; chmod 000 a; wc a; wc -c a; echo $?
+printf 'a b\n' | wc -l -; printf 'a b\n' | wc -lw - -

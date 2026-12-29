@@ -1,0 +1,274 @@
+package userland.core
+
+import std.array
+import userland.base
+import userland.kernel
+
+const chunk usize = 131072
+
+// What `cat` was asked to change in the text, and what one line leaves for the next.
+struct Look {
+    number bool
+    numberFull bool
+    ends bool
+    tabs bool
+    hidden bool
+    squeeze bool
+    // The number of the last line with its spaces and the tab, as it is written.
+    label kernel.Block
+    empty u64
+    atStart bool
+    // A return was read and the next byte says how to show it.
+    held bool
+
+    fn plain(self) bool {
+        !(self.number || self.numberFull || self.ends || self.tabs || self.hidden || self.squeeze)
+    }
+}
+
+fn catOptions() array.Array<base.Known> {
+    var known = array.New<base.Known>()
+    known.Push($base.Letter(98, "number-nonblank", base.No))
+    known.Push($base.Letter(110, "number", base.No))
+    known.Push($base.Letter(115, "squeeze-blank", base.No))
+    known.Push($base.Letter(118, "show-nonprinting", base.No))
+    known.Push($base.Letter(69, "show-ends", base.No))
+    known.Push($base.Letter(84, "show-tabs", base.No))
+    known.Push($base.Letter(65, "show-all", base.No))
+    known.Push($base.Letter(101, "", base.No))
+    known.Push($base.Letter(116, "", base.No))
+    known.Push($base.Letter(117, "", base.No))
+    known.Push($base.Long(base.HelpKey, "help", base.No))
+    known.Push($base.Long(base.VersionKey, "version", base.No))
+    known
+}
+
+const catHelp String = " [OPTION]... [FILE]...\nWrites each FILE to the output, one after the other. Without a FILE, or for the name -, it reads\nthe input.\n\n  -A, --show-all          the same as -vET\n  -b, --number-nonblank   number the lines that are not empty; wins over -n\n  -e                      the same as -vE\n  -E, --show-ends         show $ at the end of each line\n  -n, --number            number all lines\n  -s, --squeeze-blank     write one empty line in place of several\n  -t                      the same as -vT\n  -T, --show-tabs         show a tab as ^I\n  -u                      accepted and without effect\n  -v, --show-nonprinting  show control characters as ^X and bytes above 127 as M-X\n      --help              show this help\n      --version           show the version\n"
+
+// Writes files one after the other.
+fn Cat(&call base.Call, words [String]) i32 {
+    var look = Look {
+        number = false numberFull = false ends = false tabs = false hidden = false squeeze = false
+        label = kernel.FromText("     0\t") empty = 0 atStart = true held = false
+    }
+    const read = base.Read(words, catOptions())
+    for given in read.Options {
+        const key = given.Key
+        if key == base.Wrong {
+            call.Misused(given.Value)
+            return 1
+        }
+        if key == base.HelpKey return call.Help(catHelp, "", 1)
+        if key == base.VersionKey return call.SayVersion(1)
+        if key == 98 { look.numberFull = true }
+        if key == 110 { look.number = true }
+        if key == 115 { look.squeeze = true }
+        if key == 65 || key == 101 || key == 69 { look.ends = true }
+        if key == 65 || key == 116 || key == 84 { look.tabs = true }
+        if key == 65 || key == 101 || key == 116 || key == 118 { look.hidden = true }
+    }
+    const target = kernel.About(call.Out) else code {
+        call.WarnCode("standard output", code)
+        return 1
+    }
+    var out = base.NewWriter(call.Out)
+    var room = kernel.New()
+    var failed = false
+    var unread = false
+    if read.Names.IsEmpty() {
+        if !catOne(&call, kernel.FromText("-"), target, &look, &out, &room, &unread) { failed = true }
+    }
+    for name in read.Names {
+        if !catOne(&call, name, target, &look, &out, &room, &unread) { failed = true }
+        if out.Failed != 0 { break }
+    }
+    if look.held { out.Held.Push(13) }
+    out.Flush()
+    if out.Failed != 0 {
+        call.WarnCode("write error", out.Failed)
+        return 1
+    }
+    if unread { call.WarnCode("closing standard input", kernel.BadFile) }
+    1 if failed else 0
+}
+
+fn catOne(
+    &call base.Call, name kernel.Block, target kernel.Facts, &look Look, &out base.Writer, &room kernel.Block,
+    &unread bool
+) bool {
+    const file = call.OpenInput(name) else code {
+        call.WarnFile(name, code)
+        return false
+    }
+    const good = catFile(&call, name, file, target, &look, &out, &room, &unread)
+    call.CloseInput(file)
+    good
+}
+
+fn catFile(
+    &call base.Call, name kernel.Block, file i32, target kernel.Facts, &look Look, &out base.Writer,
+    &room kernel.Block, &unread bool
+) bool {
+    const facts = kernel.About(file) else code {
+        call.WarnFile(name, code)
+        if code == kernel.BadFile { unread = true }
+        return false
+    }
+    if target.IsFile() && facts.SameFile(target) && wouldGrow(file, call.Out, target.Size) {
+        var line = call.Named(name)
+        line.AddText(": input file is output file")
+        call.Warn(line)
+        return false
+    }
+    if look.plain() { moveFast(call.Out, target, file, facts) }
+    if facts.IsFile() { kernel.ReadAhead(file) }
+    while true {
+        room.Clear()
+        const size = kernel.Read(file, &room, chunk) else code {
+            out.Flush()
+            call.WarnFile(name, code)
+            return false
+        }
+        if size == 0 { break }
+        if look.plain() {
+            match kernel.Write(call.Out, room, 0, size) {
+                Ok: {}
+                Err(code): { out.Failed = code }
+            }
+        } else {
+            show(&look, &out.Held, room)
+            // A reader may wait for this part, so it is not kept.
+            out.Flush()
+        }
+        if out.Failed != 0 return true
+    }
+    true
+}
+
+// Whether what is read from a file comes after what is written to it, so that it would never end.
+fn wouldGrow(file i32, out i32, size u64) bool {
+    const flags = kernel.FlagsOf(out) else { return false }
+    const from = kernel.Seek(file, 0, kernel.FromNow) else { return false }
+    const now = kernel.Seek(out, 0, kernel.FromNow) else { return false }
+    from < (now if (flags & kernel.Append) == 0 else size)
+}
+
+// Lets the system move the bytes itself. It stops at the end of the file or at anything that goes
+// wrong: the reader that follows starts there, and finds the end or the error again.
+fn moveFast(out i32, target kernel.Facts, file i32, facts kernel.Facts) void {
+    const pipes = facts.Kind() == kernel.PipeKind || target.Kind() == kernel.PipeKind
+    var going = facts.IsFile() || pipes
+    if pipes && facts.IsFile() && facts.Size > 65536 { kernel.WidenPipe(out, 1048576) }
+    while going {
+        const moved = moveOnce(out, target, file, facts) else { 0 }
+        going = moved > 0
+    }
+}
+
+fn moveOnce(out i32, target kernel.Facts, file i32, facts kernel.Facts) Result<usize, i32> {
+    const most usize = 1073741824
+    if !facts.IsFile() return kernel.Splice(out, file, 1048576)
+    if target.IsFile() return kernel.CopyRange(out, file, most)
+    kernel.Send(out, file, most)
+}
+
+// Adds one to the number in the text. It grows to the left once its spaces are used.
+fn nextLabel(&label kernel.Block) void {
+    var at = len(label) - 1
+    while at > 0 {
+        at -= 1
+        if label[at] == 32 {
+            label[at] = 49
+            return
+        }
+        if label[at] < 57 {
+            label[at] += 1
+            return
+        }
+        label[at] = 48
+    }
+    var longer = kernel.FromText("1")
+    longer.Add(label)
+    label = longer
+}
+
+fn show(&look Look, &out kernel.Block, text kernel.Block) void {
+    var at usize = 0
+    const end = len(text)
+    while at < end {
+        if look.held {
+            look.held = false
+            if text[at] == 10 { out.AddText("^M") } else { out.Push(13) }
+        }
+        if look.atStart {
+            const bare = text[at] == 10
+            if bare {
+                look.empty += 1
+                if look.squeeze && look.empty > 1 {
+                    at += 1
+                    continue
+                }
+            } else {
+                look.empty = 0
+            }
+            if look.numberFull && !bare || look.number && !look.numberFull {
+                nextLabel(&look.label)
+                out.Add(look.label)
+            }
+            look.atStart = false
+        }
+        const start = at
+        var stop = end
+        if look.hidden || look.tabs {
+            stop = showPart(&out, text, at, end, look.tabs, look.hidden)
+        } else {
+            stop = kernel.Find(text, at, end, 10)
+            out.AddPart(text, at, stop)
+        }
+        if look.ends && !look.hidden && stop > start && text[stop - 1] == 13 {
+            out.Truncate(len(out) - 1)
+            if stop < end { out.AddText("^M") } else { look.held = true }
+        }
+        at = stop
+        if at < end {
+            if look.ends { out.Push(36) }
+            out.Push(10)
+            look.atStart = true
+            at += 1
+        }
+    }
+}
+
+// Adds text with what is hidden made visible, up to the end of the line. Returns where it stopped.
+fn showPart(&out kernel.Block, text kernel.Block, from usize, to usize, tabs bool, hidden bool) usize {
+    var at = from
+    while at < to {
+        const stop = kernel.Printable(text, at, to)
+        out.AddPart(text, at, stop)
+        at = stop
+        if at < to {
+            var byte = text[at]
+            if byte == 10 return at
+            at += 1
+            if byte == 9 {
+                if tabs { out.AddText("^I") } else { out.Push(9) }
+                continue
+            }
+            if !hidden {
+                out.Push(byte)
+                continue
+            }
+            if byte >= 128 {
+                out.AddText("M-")
+                byte -= 128
+            }
+            if byte < 32 {
+                out.Push(94)
+                out.Push(byte + 64)
+            } else {
+                if byte == 127 { out.AddText("^?") } else { out.Push(byte) }
+            }
+        }
+    }
+    to
+}

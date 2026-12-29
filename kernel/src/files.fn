@@ -1,0 +1,296 @@
+package userland.kernel
+
+import std.cstring
+
+// The folder a program was started in.
+const PipeKind u32 = 0x1000
+
+const Here i32 = -100
+
+const ReadOnly u32 = 0
+const WriteOnly u32 = 1
+const ReadWrite u32 = 2
+const Create u32 = 64
+const Exclusive u32 = 128
+const Truncate u32 = 512
+const Append u32 = 1024
+const CloseOnRun u32 = 524288
+
+const NoEntry i32 = 2
+const Interrupted i32 = 4
+const BadFile i32 = 9
+const Again i32 = 11
+const Exists i32 = 17
+const CrossDevice i32 = 18
+const NotFolder i32 = 20
+const IsFolder i32 = 21
+const Invalid i32 = 22
+const NoSpace i32 = 28
+const Pipe i32 = 32
+const Loop i32 = 40
+
+extern c fn messageOf(code i32) *const u8 as strerror
+extern c fn variable(name *const u8) *const u8 as getenv
+
+// What the system says about an error, as the other commands print it.
+fn Message(code i32) String {
+    // SAFETY: abi: the C library gives a text that ends in a zero and stays until the next call.
+    unsafe { return cstring.Read(messageOf(code)) }
+}
+
+// The value of a variable of the environment. Bytes that are no text make it empty.
+fn Variable(name String) Option<String> {
+    const named = cstring.New(name)
+    // SAFETY: abi: the name ends in a zero, and the result is null or ends in a zero.
+    unsafe {
+        const found = variable(named.Pointer())
+        if isNull(found) return .None
+        return .Some(cstring.Read(found))
+    }
+}
+
+// Whether the environment has a variable, whatever its value.
+fn HasVariable(name String) bool {
+    const named = cstring.New(name)
+    // SAFETY: abi: the name ends in a zero.
+    unsafe { return !isNull(variable(named.Pointer())) }
+}
+
+// The answer of the system: how many, or the number of an error.
+fn outcome(value isize) Result<usize, i32> {
+    if value < 0 {
+        const back isize = 0 - value
+        const code = i32.From(back) else { return .Err(Invalid) }
+        return .Err(code)
+    }
+    const size = usize.From(value) else { return .Err(Invalid) }
+    .Ok(size)
+}
+
+// Reads once, up to `most` bytes after the last one of the block. Zero is the end of the file.
+fn Read(file i32, &into Block, most usize) Result<usize, i32> {
+    into.Reserve(most)
+    var again = true
+    while again {
+        again = false
+        const size = readOnce(file, into, most) else code {
+            if code != Interrupted return .Err(code)
+            again = true
+            0
+        }
+        // The system has written these bytes.
+        into.count += size
+        if !again return .Ok(size)
+    }
+    .Ok(0)
+}
+
+fn readOnce(file i32, into Block, most usize) Result<usize, i32> {
+    // SAFETY: bounds: Read made room for that many bytes after the count.
+    unsafe { return outcome(syscall("read", file, into.items + into.count, most)) }
+}
+
+// Writes a whole range.
+fn Write(file i32, from Block, start usize, end usize) Result<void, i32> {
+    requireRange(from.count, start, end)
+    var at = start
+    while at < end {
+        const size = writeOnce(file, from, at, end) else code {
+            if code != Interrupted return .Err(code)
+            0
+        }
+        at += size
+    }
+    .Ok()
+}
+
+fn writeOnce(file i32, from Block, start usize, end usize) Result<usize, i32> {
+    // SAFETY: bounds: Write checked the range.
+    unsafe { return outcome(syscall("write", file, from.items + start, end - start)) }
+}
+
+// Opens a file by its name. The name is read from a folder that is open, or from `Here`.
+fn Open(folder i32, name Block, flags u32, rights u32) Result<i32, i32> {
+    const path = ended(name)
+    // SAFETY: abi: the name ends in a zero.
+    unsafe {
+        const size = outcome(syscall("openat", folder, path.items, flags | CloseOnRun, rights)) else code {
+            return .Err(code)
+        }
+        const file = i32.From(size) else { return .Err(Invalid) }
+        return .Ok(file)
+    }
+}
+
+fn Close(file i32) Result<void, i32> {
+    // SAFETY: abi: only a number crosses.
+    unsafe { return quiet(outcome(syscall("close", file))) }
+}
+
+fn quiet(result Result<usize, i32>) Result<void, i32> {
+    match result {
+        Ok(_): .Ok()
+        Err(code): .Err(code)
+    }
+}
+
+// The name with a zero after it, as the system wants it.
+fn ended(name Block) Block {
+    var path = WithRoom(name.count + 1)
+    path.Add(name)
+    path.Push(0)
+    path
+}
+
+@layout(c)
+struct Moment {
+    Seconds i64
+    Nanos u32
+    Spare i32
+}
+
+// What the system knows of a file, as statx gives it.
+@layout(c)
+struct Facts {
+    Mask u32
+    BlockSize u32
+    Attributes u64
+    Links u32
+    User u32
+    Group u32
+    Mode u16
+    Spare u16
+    Number u64
+    Size u64
+    Blocks u64
+    AttributesMask u64
+    Read Moment
+    Born Moment
+    Changed Moment
+    Written Moment
+    DeviceMajor u32
+    DeviceMinor u32
+    HomeMajor u32
+    HomeMinor u32
+    Rest [14]u64
+
+    fn Kind(self) u32 { u32.From(self.Mode) & 0xf000 }
+
+    fn IsFile(self) bool { self.Kind() == 0x8000 }
+
+    fn IsFolder(self) bool { self.Kind() == 0x4000 }
+
+    fn IsLink(self) bool { self.Kind() == 0xa000 }
+
+    fn SameFile(self, other Facts) bool {
+        self.Number == other.Number && self.HomeMajor == other.HomeMajor && self.HomeMinor == other.HomeMinor
+    }
+}
+
+fn noFacts() Facts {
+    const never = Moment { Seconds = 0 Nanos = 0 Spare = 0 }
+    Facts {
+        Mask = 0 BlockSize = 0 Attributes = 0 Links = 0 User = 0 Group = 0 Mode = 0 Spare = 0 Number = 0
+        Size = 0 Blocks = 0 AttributesMask = 0 Read = never Born = never Changed = never Written = never
+        DeviceMajor = 0 DeviceMinor = 0 HomeMajor = 0 HomeMinor = 0 Rest = [0; 14]
+    }
+}
+
+// The facts of an open file.
+fn About(file i32) Result<Facts, i32> { facts(file, New(), 0x1000) }
+
+// The facts of a file by its name. With `follow` a link stands for what it leads to.
+fn AboutName(folder i32, name Block, follow bool) Result<Facts, i32> {
+    facts(folder, name, 0 if follow else 0x100)
+}
+
+fn facts(folder i32, name Block, flags i32) Result<Facts, i32> {
+    const path = ended(name)
+    var found = noFacts()
+    // SAFETY: abi: the name ends in a zero and Facts has the layout and size of struct statx.
+    unsafe {
+        match outcome(syscall("statx", folder, path.items, flags, 0x17ff, addressOf(found))) {
+            Ok(_): { return .Ok(found) }
+            Err(code): { return .Err(code) }
+        }
+    }
+}
+
+// Moves bytes from one file to another inside the system, from where both stand.
+fn Send(to i32, from i32, most usize) Result<usize, i32> {
+    // SAFETY: abi: only numbers cross.
+    unsafe { return outcome(syscall("sendfile", to, from, 0, most)) }
+}
+
+// Copies bytes between two files on disk. File systems that can share blocks do so.
+fn CopyRange(to i32, from i32, most usize) Result<usize, i32> {
+    // SAFETY: abi: only numbers cross.
+    unsafe { return outcome(syscall("copy_file_range", from, 0, to, 0, most, 0)) }
+}
+
+const FromStart i32 = 0
+const FromNow i32 = 1
+const FromEnd i32 = 2
+const ToData i32 = 3
+const ToHole i32 = 4
+
+fn Seek(file i32, distance i64, way i32) Result<u64, i32> {
+    // SAFETY: abi: only numbers cross.
+    unsafe {
+        const place = outcome(syscall("lseek", file, distance, way)) else code { return .Err(code) }
+        return .Ok(u64.From(place))
+    }
+}
+
+// The flags a file was opened with.
+fn FlagsOf(file i32) Result<u32, i32> {
+    // SAFETY: abi: 3 asks for the flags.
+    unsafe {
+        const flags = outcome(syscall("fcntl", file, 3, 0)) else code { return .Err(code) }
+        const small = u32.From(flags) else { return .Err(Invalid) }
+        return .Ok(small)
+    }
+}
+
+// Asks for a larger pipe, so that writer and reader take turns less often. A refusal changes
+// nothing.
+fn WidenPipe(file i32, size usize) void {
+    // SAFETY: abi: 1031 sets the size of a pipe.
+    unsafe { discard syscall("fcntl", file, 1031, size) }
+}
+
+// Tells the system that a file is read from start to end.
+fn ReadAhead(file i32) void {
+    // SAFETY: abi: only numbers cross.
+    unsafe { discard syscall("fadvise64", file, 0, 0, 2) }
+}
+
+// The words this program was started with, its own name included.
+fn OwnWords() Block {
+    var out = New()
+    const file = Open(Here, FromText("/proc/self/cmdline"), ReadOnly, 0) else { return out }
+    var more = true
+    while more {
+        const got = Read(file, &out, 4096) else { 0 }
+        more = got > 0
+    }
+    discard Close(file)
+    out
+}
+
+// Moves bytes between two files of which at least one is a pipe, without copying them.
+fn Splice(to i32, from i32, most usize) Result<usize, i32> {
+    // SAFETY: abi: only numbers cross.
+    unsafe { return outcome(syscall("splice", from, 0, to, 0, most, 0)) }
+}
+
+// A file that lives in memory and has no name. It takes the output of a command, or gives its
+// input, without a process or a pipe.
+fn InMemory() Result<i32, i32> {
+    // SAFETY: abi: the name is text that ends in a zero, and 1 closes the file when a program starts.
+    unsafe {
+        const size = outcome(syscall("memfd_create", cString("userland"), 1)) else code { return .Err(code) }
+        const file = i32.From(size) else { return .Err(Invalid) }
+        return .Ok(file)
+    }
+}

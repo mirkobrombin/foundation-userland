@@ -1,0 +1,44 @@
+printf abc >a; printf 'x\n' >b; cat a b a; cat <a; cat - b <a; cat b - b - <a
+printf abc >a; cat a nothing . a; echo $?
+cat <&-; echo $?
+cat - - <&-; echo $?
+printf abc >a; cat a >&-; echo $?
+printf abc >a; cat a >/dev/full; echo $?
+printf abc >a; cat -n a >/dev/full; echo $?
+printf 'a b\n' >a; cat a >>a; echo $?; cat a
+printf 'a b\n' >a; cat <a 1<>a; echo $?; cat a
+printf 'a b\n' >a; cat a >a; echo $?; cat a
+printf 'a b\n' >a; printf q >b; cat b a b >>a; echo $?; cat a
+printf 'a b\n' >a; cat <a >>a; echo $?; cat a
+printf 'a b\n' >a; cat -n a >>a; echo $?; cat a
+: >a; cat a >>a; echo $?
+printf 'a b\n' >a; ln -s a l; cat l >>a; echo $?
+printf 'a\r\n\r\rb\r' | cat -E
+printf 'a\r' >a; printf '\n\n\n\nq' >b; cat -E a b; cat -bs b a b; cat -A a b; cat -E a
+printf 'x\n\n' >a; cat -s a a; cat -bE a a; cat -n a a; cat -nb a; cat -bn a
+printf 'x\ty\n' >a; cat -T a; cat -t a; cat -e a; cat -vet a; cat -u a
+printf 'x\n' >a; cat --show-all a; cat --number a; cat --number-nonblank a; cat --squeeze-blank a; cat --show-tabs a; cat --show-ends a; cat --show-nonprinting a
+printf 'x\n' >a; cat --number- a; cat --num a; cat --sq a; cat --show a; cat --s a; cat --show-t a; echo $?
+printf 'x\n' >a; cat -z a; cat a -z; cat --zoo; cat --number=3 a; cat --zoo=3; echo $?
+printf 'x\n' >a; cat a -n; cat -- a -n; cat -n -- -n; POSIXLY_CORRECT=1 cat a -n; echo $?
+printf 'x\n' >-n; cat -- -n; cat ./-n
+printf 'x\n' >'a b'; cat 'a b' 'c d' "it's" 'a"b' $'a\nb' 'a:b' '' $'\xff\x01' 'é' '#a' 'a#' '~' '{' '*'
+cat "it's \$x" "it's x" $'a\tb' $'\n' "'" "''" 'a=b' '^' ']' '%' '!'
+yes | cat | head -c 100000 | wc -c
+yes | head -c 3000000 >a; cat a | cksum; cat <a | cat | cksum; cat a >b; cksum <b; cat a | head -c 5
+yes | head -c 3000000 >a; { head -c 10 >c; cat >b; } <a; cksum <b
+yes | head -c 300000 >a; { dd bs=1 count=10 2>/dev/null; cat; } <a >b; cksum b
+yes | head -c 300000 >a; { echo start; cat a; echo end; } >b; cksum b
+yes | head -c 300000 >a; echo first >b; cat a >>b; cksum b
+yes | head -c 300000 >a; mkfifo p; cat a >p & cat p | cksum; wait
+yes abcdefg | head -c 900000 | cat -n | cksum
+yes abcdefg | head -c 9000000 | cat -n | tail -2
+truncate -s 5M a; echo end >>a; cat a | cksum; cat a >b; cksum b
+cat /proc/version | cksum; cat /proc/self/mounts >/dev/null; echo $?
+printf x >a; chmod 000 a; cat a; echo $?
+mkdir d; cat d; cat <d; echo $?
+ln -s l l; cat l; echo $?
+printf x >a; cat a/b; cat a/; echo $?
+cat /dev/null; echo $?
+set -o pipefail; yes | head -c 9000000 >a; cat a | head -c 1; echo $?
+set -o pipefail; yes | head -c 9000000 | cat -v | head -c 1; echo $?

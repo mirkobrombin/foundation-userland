@@ -1,0 +1,148 @@
+package userland.base
+
+import userland.kernel
+
+// Characters that a shell reads in its own way wherever they stand in a word.
+fn isSpecial(byte u8) bool {
+    if byte >= 38 && byte <= 42 || byte >= 59 && byte <= 63 return true
+    if byte >= 32 && byte <= 36 return byte != 35
+    byte == 91 || byte == 92 || byte == 94 || byte == 96 || byte == 124
+}
+
+// The letter that stands for a control character after a backslash, or zero.
+fn letterOf(byte u8) u8 {
+    match byte {
+        7: 97
+        8: 98
+        9: 116
+        10: 110
+        11: 118
+        12: 102
+        13: 114
+        _: 0
+    }
+}
+
+fn addEscape(&out kernel.Block, byte u8) void {
+    out.Push(92)
+    const letter = letterOf(byte)
+    if letter != 0 {
+        out.Push(letter)
+        return
+    }
+    out.Push(48 + (byte >> 6))
+    out.Push(48 + (byte >> 3 & 7))
+    out.Push(48 + (byte & 7))
+}
+
+const Shell i32 = 0
+const ShellAlways i32 = 1
+
+methods Call {
+    // How many bytes from here form a character that can be shown. Zero when this byte cannot.
+    fn shown(&self, name kernel.Block, at usize) usize {
+        const byte = name[at]
+        if byte < 128 return 1 if byte >= 32 && byte < 127 else 0
+        self.KnowLanguage()
+        if !self.Language.Wide return 0
+        const rune = kernel.Decode(name, at, len(name))
+        if rune.Size == 0 || !self.Language.Prints(rune.Code) return 0
+        rune.Size
+    }
+
+    // Adds a name as a shell reads it back. Quotes appear when the name needs them, or always.
+    // `colon` makes a colon ask for quotes too, as messages want it.
+    fn AddShellName(&self, &out kernel.Block, name kernel.Block, always bool, colon bool) void {
+        const size = len(name)
+        var plain = size > 0
+        var single = false
+        var twofold = true
+        var at usize = 0
+        while at < size {
+            const byte = name[at]
+            const step = self.shown(name, at)
+            if step == 0 {
+                plain = false
+                twofold = false
+                at += 1
+            } else {
+                if isSpecial(byte) || colon && byte == 58 { plain = false }
+                if at == 0 && (byte == 35 || byte == 126) { plain = false }
+                if size == 1 && (byte == 123 || byte == 125) { plain = false }
+                if byte == 39 { single = true }
+                if byte == 33 || byte == 34 || byte == 36 || byte == 92 || byte == 96 { twofold = false }
+                at += step
+            }
+        }
+        if plain && !always {
+            out.Add(name)
+            return
+        }
+        if single && twofold {
+            out.Push(34)
+            out.Add(name)
+            out.Push(34)
+            return
+        }
+        out.Push(39)
+        var escaping = false
+        at = 0
+        while at < size {
+            const byte = name[at]
+            const step = self.shown(name, at)
+            if step == 0 {
+                if !escaping { out.AddText("'$'") }
+                escaping = true
+                addEscape(&out, byte)
+                at += 1
+            } else {
+                if byte == 39 {
+                    out.AddText("'\\''")
+                } else {
+                    if escaping { out.AddText("''") }
+                    out.AddPart(name, at, at + step)
+                }
+                escaping = false
+                at += step
+            }
+        }
+        out.Push(39)
+    }
+
+    // A name for a message: as it is, or in quotes when it holds something unusual.
+    fn Named(&self, name kernel.Block) kernel.Block {
+        var out = kernel.New()
+        self.AddShellName(&out, name, false, true)
+        out
+    }
+
+    // A name in quotes a shell can read, for messages that always show them.
+    fn Quoted(&self, name kernel.Block) kernel.Block {
+        var out = kernel.New()
+        self.AddShellName(&out, name, true, false)
+        out
+    }
+
+    // A word in the quotes of the language.
+    fn Word(&self, word kernel.Block) kernel.Block {
+        self.KnowLanguage()
+        const wide = self.Language.Wide
+        var out = kernel.FromText("‘" if wide else "'")
+        var at usize = 0
+        while at < len(word) {
+            const byte = word[at]
+            const step = self.shown(word, at)
+            if step == 0 {
+                addEscape(&out, byte)
+                at += 1
+            } else {
+                const close = wide && step == 3 && byte == 0xe2 && word[at + 1] == 0x80 && word[at + 2] == 0x99
+                if byte == 92 || byte == 39 && !wide || close { out.Push(92) }
+                out.AddPart(word, at, at + step)
+                at += step
+            }
+        }
+        out.AddText("’" if wide else "'")
+        out
+    }
+}

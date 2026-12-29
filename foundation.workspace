@@ -1,0 +1,9 @@
+format foundation.workspace/v1
+member kernel kernel library
+member base base library
+member core core library
+member true programs/true
+member false programs/false
+member cat programs/cat
+member wc programs/wc
+member userland programs/userland

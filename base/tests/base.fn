@@ -1,0 +1,56 @@
+package userland.base
+
+import std.array
+import userland.kernel
+
+fn known() array.Array<Known> {
+    var list = array.New<Known>()
+    list.Push($Letter(97, "all", No))
+    list.Push($Letter(110, "name", Must))
+    list.Push($Letter(99, "color", May))
+    list.Push($Long(500, "alike", No))
+    list
+}
+
+fn holds(words Words, index usize, key i32, value String) bool {
+    words.Options[index].Key == key && words.Options[index].Value.Same(kernel.FromText(value))
+}
+
+test "options may stand together, after names and cut short" {
+    const read = Read(["x", "-an", "v", "-nw", "--na=q", "--name", "r", "--color", "-cz", "y", "--", "-a"], known())
+    expect(len(read.Options) == 7)
+    expect(holds(read, 0, 97, "") && holds(read, 1, 110, "v") && holds(read, 2, 110, "w"))
+    expect(holds(read, 3, 110, "q") && holds(read, 4, 110, "r"))
+    expect(holds(read, 5, 99, "") && !read.Options[5].HasValue && holds(read, 6, 99, "z"))
+    expect(len(read.Names) == 3 && read.Names[2].Same(kernel.FromText("-a")))
+}
+
+test "wrong options say why" {
+    expect(holds(Read(["-x"], known()), 0, Wrong, "invalid option -- 'x'"))
+    expect(holds(Read(["-n"], known()), 0, Wrong, "option requires an argument -- 'n'"))
+    expect(holds(Read(["--name"], known()), 0, Wrong, "option '--name' requires an argument"))
+    expect(holds(Read(["--all=1"], known()), 0, Wrong, "option '--all' doesn't allow an argument"))
+    expect(holds(Read(["--zoo=1"], known()), 0, Wrong, "unrecognized option '--zoo=1'"))
+    expect(holds(Read(["--al"], known()), 0, Wrong, "option '--al' is ambiguous; possibilities: '--all' '--alike'"))
+}
+
+fn shell(name String) String {
+    var call = NewCall("test")
+    const out = call.Named(kernel.FromText(name))
+    for candidate in ["plain", "'a b'", "\"it's\"", "'it'\\''s $x'", "'a'$'\\n''b'", "''", "'#a'", "a#", "'a:b'"] {
+        if out.Same(kernel.FromText(candidate)) return "" + candidate
+    }
+    "other"
+}
+
+test "names are quoted for a shell only when they need it" {
+    expect(shell("plain") == "plain")
+    expect(shell("a b") == "'a b'")
+    expect(shell("it's") == "\"it's\"")
+    expect(shell("it's $x") == "'it'\\''s $x'")
+    expect(shell("a\nb") == "'a'$'\\n''b'")
+    expect(shell("") == "''")
+    expect(shell("#a") == "'#a'")
+    expect(shell("a#") == "a#")
+    expect(shell("a:b") == "'a:b'")
+}

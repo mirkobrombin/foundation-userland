@@ -1,0 +1,71 @@
+package userland.program.userland
+
+import std.array
+import userland.base
+import userland.core
+import userland.kernel
+
+// Commands that are safe in a program shared by all of them. None of them ever runs as root for
+// somebody else.
+const names String = "cat false true wc"
+
+// All commands in one program. It is the command whose name it was started with, through a link, or
+// the one its first word names.
+fn main(words [String]) i32 {
+    const started = kernel.OwnWords()
+    const end = kernel.Find(started, 0, len(started), 0)
+    const slash = kernel.FindLast(started, 0, end, 47)
+    const name = started.Part(slash + 1 if slash < end else 0, end)
+    var call = base.NewCall("userland")
+    if find(name) {
+        call.SetName(started.Part(0, end))
+        const code = run(&call, name, words)
+        return base.Finish(&call, code, 1)
+    }
+    if len(words) > 0 {
+        const first = kernel.FromText(words[0])
+        if find(first) {
+            call.SetName(first)
+            const code = runRest(&call, first, words)
+            return base.Finish(&call, code, 1)
+        }
+    }
+    if len(words) == 1 && words[0] == "--version" return call.SayVersion(1)
+    call.Say(kernel.FromText("Usage: userland COMMAND [WORD]...\nCommands: " + names + "\n"), 1)
+    0 if len(words) == 1 && words[0] == "--help" else 2
+}
+
+fn find(name kernel.Block) bool {
+    const all = kernel.FromText(" " + names + " ")
+    var word = kernel.FromText(" ")
+    word.Add(name)
+    word.Push(32)
+    if len(word) < 3 || len(word) > len(all) return false
+    for at in 0..len(all) - len(word) + 1 {
+        if kernel.Compare(all, at, at + len(word), word, 0, len(word)) == 0 return true
+    }
+    false
+}
+
+fn runRest(&call base.Call, name kernel.Block, words [String]) i32 {
+    var rest = array.New<String>()
+    for index in 1..len(words) { rest.Push(words[index] + "") }
+    run(&call, name, rest)
+}
+
+fn run(&call base.Call, name kernel.Block, words [String]) i32 {
+    if name.Same(kernel.FromText("cat")) {
+        call.Command = "cat"
+        return core.Cat(&call, words)
+    }
+    if name.Same(kernel.FromText("wc")) {
+        call.Command = "wc"
+        return core.Wc(&call, words)
+    }
+    if name.Same(kernel.FromText("true")) {
+        call.Command = "true"
+        return core.True(&call, words)
+    }
+    call.Command = "false"
+    core.False(&call, words)
+}

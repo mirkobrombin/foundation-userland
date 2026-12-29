@@ -1,0 +1,192 @@
+package userland.kernel
+
+import std.bytes
+import std.memory
+
+// Bytes in a single block of memory that grows at its end. A block works as an array of `u8`:
+// values[index], len(values), for, and a loan to a [u8] parameter. Every index is checked.
+@sequence(items, count)
+struct Block {
+    items *u8
+    count usize
+    room usize
+
+    fn Len(self) usize { self.count }
+
+    fn IsEmpty(self) bool { self.count == 0 }
+
+    // Makes room for more bytes after the last one.
+    fn Reserve(&self, more usize) void {
+        const wanted = self.count + more
+        if wanted <= self.room return
+        const twice = self.room * 2 + 24
+        const room = twice if twice > wanted else wanted
+        // SAFETY: lifetime: the block came from the same allocator with this much room, or is null.
+        unsafe {
+            const moved = memory.Resize(pointerCast<*void>(self.items), self.room, room)
+            if isNull(moved) { panic("out of memory") }
+            self.items = pointerCast<*u8>(moved)
+        }
+        self.room = room
+    }
+
+    fn Push(&self, value u8) void {
+        if self.count == self.room { self.Reserve(1) }
+        // SAFETY: bounds: the block has room past the count.
+        unsafe { *(self.items + self.count) = value }
+        self.count += 1
+    }
+
+    // Adds a part of another block. A range that is not inside it panics.
+    fn AddPart(&self, from Block, start usize, end usize) void {
+        if start > end || end > from.count { panic("range outside the block") }
+        const size = end - start
+        if size == 0 return
+        self.Reserve(size)
+        // SAFETY: bounds: the range lies inside the other block, there is room here, and two
+        // blocks never overlap.
+        unsafe { copyMemory(self.items + self.count, from.items + start, size) }
+        self.count += size
+    }
+
+    fn Add(&self, from Block) void { self.AddPart(from, 0, from.count) }
+
+    fn AddText(&self, value String) void {
+        const held = bytes.FromText(value)
+        const size = held.Len() else { panic("closed bytes") }
+        if size == 0 return
+        const wide = usize.From(size)
+        self.Reserve(wide)
+        // SAFETY: bounds: the block has room for that many bytes after the count.
+        unsafe {
+            held.CopyToRaw(self.items + self.count, size) else { panic("closed bytes") }
+        }
+        self.count += wide
+    }
+
+    // Adds the decimal digits of a number, with spaces before them up to a width.
+    fn AddNumber(&self, value u64, width usize) void {
+        var digits [20]u8 = [0; 20]
+        var at usize = 20
+        var left = value
+        while at == 20 || left > 0 {
+            at -= 1
+            digits[at] = digitOf(left % 10)
+            left = left / 10
+        }
+        var size usize = 20 - at
+        while size < width {
+            self.Push(32)
+            size += 1
+        }
+        while at < 20 {
+            self.Push(digits[at])
+            at += 1
+        }
+    }
+
+    // Drops the bytes past a length. A longer length changes nothing.
+    fn Truncate(&self, length usize) void { if length < self.count { self.count = length } }
+
+    fn Clear(&self) void { self.count = 0 }
+
+    // Moves the bytes from a position to the start and drops those before them.
+    fn DropFirst(&self, start usize) void {
+        if start > self.count { panic("position outside the block") }
+        const size = self.count - start
+        // SAFETY: bounds: both ranges lie in the block. moveBytes allows them to overlap.
+        unsafe { if size > 0 && start > 0 { discard moveBytes(self.items, self.items + start, size) } }
+        self.count = size
+    }
+
+    fn Copy(self) Block { self.Part(0, self.count) }
+
+    fn Part(self, start usize, end usize) Block {
+        var out = New()
+        out.AddPart(self, start, end)
+        out
+    }
+
+    fn Same(self, other Block) bool {
+        if self.count != other.count return false
+        self.count == 0 || Compare(self, 0, self.count, other, 0, other.count) == 0
+    }
+
+    fn drop(&self) void {
+        // SAFETY: lifetime: the block was last given this size and is released once.
+        unsafe { memory.Release(pointerCast<*void>(self.items), self.room) }
+    }
+}
+
+extern c fn moveBytes(target *void, source *const void, size usize) *void as memmove
+extern c fn compareBytes(left *const void, right *const void, size usize) i32 as memcmp
+extern c fn firstByte(from *const void, value i32, size usize) *void as memchr
+extern c fn lastByte(from *const void, value i32, size usize) *void as memrchr
+
+fn digitOf(value u64) u8 {
+    const digit = u8.From(value + 48) else 48
+    digit
+}
+
+fn New() Block {
+    // SAFETY: initialization: a null block has no room and is never read.
+    unsafe { return Block { items = null<*u8>() count = 0 room = 0 } }
+}
+
+fn WithRoom(size usize) Block {
+    var out = New()
+    out.Reserve(size)
+    out
+}
+
+fn FromText(value String) Block {
+    var out = New()
+    out.AddText(value)
+    out
+}
+
+fn requireRange(size usize, from usize, to usize) void {
+    if from > to || to > size { panic("range outside the block") }
+}
+
+// Where a byte first stands between two positions, or the second position.
+fn Find(values Block, from usize, to usize, value u8) usize {
+    requireRange(values.count, from, to)
+    if from == to return to
+    // SAFETY: bounds: the range lies in the block, and the result points into it or is null.
+    unsafe {
+        const found = firstByte(values.items + from, i32.From(value), to - from)
+        if isNull(found) return to
+        return pointerAddress(found) - pointerAddress(values.items)
+    }
+}
+
+// Where a byte last stands between two positions, or the second position.
+fn FindLast(values Block, from usize, to usize, value u8) usize {
+    requireRange(values.count, from, to)
+    if from == to return to
+    // SAFETY: bounds: the range lies in the block, and the result points into it or is null.
+    unsafe {
+        const found = lastByte(values.items + from, i32.From(value), to - from)
+        if isNull(found) return to
+        return pointerAddress(found) - pointerAddress(values.items)
+    }
+}
+
+// Orders two ranges byte by byte. A range that starts another one comes before it.
+fn Compare(a Block, from usize, to usize, b Block, start usize, end usize) i32 {
+    requireRange(a.count, from, to)
+    requireRange(b.count, start, end)
+    const left = to - from
+    const right = end - start
+    const size = left if left < right else right
+    if size > 0 {
+        // SAFETY: bounds: both ranges were checked above.
+        unsafe {
+            const order = compareBytes(a.items + from, b.items + start, size)
+            if order != 0 return order
+        }
+    }
+    if left == right return 0
+    - 1 if left < right else 1
+}

@@ -1,0 +1,87 @@
+package userland.kernel
+
+const high u64 = 0x8080808080808080
+
+// Which bytes above ASCII make Scan stop and leave the text to its caller.
+const AnyHigh i32 = 0
+// Those that may start a space in UTF-8.
+const HighSpaces i32 = 1
+// Only 0xa0, the space that does not break in text of single bytes.
+const HardSpace i32 = 2
+
+struct Tally {
+    Lines u64
+    Words u64
+    // Whether the byte before was part of a word.
+    InWord bool
+}
+
+fn stops(value u64, care i32) bool {
+    if (value & high) == 0 return false
+    if care == HighSpaces {
+        return (zeros(value & 0xfcfcfcfcfcfcfcfc ^ 0xe0e0e0e0e0e0e0e0) | zeros(value ^ 0xc2c2c2c2c2c2c2c2)) != 0
+    }
+    care == AnyHigh || zeros(value ^ 0xa0a0a0a0a0a0a0a0) != 0
+}
+
+// Counts lines and words eight bytes at a time, until fewer are left or it meets bytes to be
+// careful with. Returns where it stopped.
+fn Scan(values Block, from usize, to usize, care i32, &tally Tally) usize {
+    requireRange(values.count, from, to)
+    var at = from
+    var before u64 = 0 if tally.InWord else 1
+    var going = true
+    while going && to - at >= 8 {
+        var turns = (to - at) / 8
+        if turns > 120 { turns = 120 }
+        var words u64 = 0
+        var lines u64 = 0
+        var turn usize = 0
+        while turn < turns {
+            var value u64 = 0
+            // SAFETY: bounds: the turns stay inside the range.
+            unsafe { value = *pointerCast<*const u64>(values.items + at + turn * 8) }
+            if stops(value, care) {
+                going = false
+                break
+            }
+            const seven = value & low
+            // The high bit of a byte is set when it lies between 9 and 13.
+            const control = (seven + 0x7777777777777777) & ~(seven + 0x7272727272727272) & ~value & high
+            const space = zeros(value ^ 0x2020202020202020) | control >> 7
+            words = (words & low) + (((space & 0x00ffffffffffffff) << 8 | before) & (space ^ ones))
+            lines = (lines & low) + zeros(value ^ 0x0a0a0a0a0a0a0a0a)
+            before = space >> 56
+            turn += 1
+        }
+        at += turn * 8
+        tally.Words += across(words)
+        tally.Lines += across(lines)
+    }
+    tally.InWord = before == 0
+    at
+}
+
+// Where the first byte stands that is not a printable character of ASCII, or the second position.
+fn Printable(values Block, from usize, to usize) usize {
+    requireRange(values.count, from, to)
+    var at = from
+    while to - at >= 8 {
+        var value u64 = 0
+        // SAFETY: bounds: eight bytes are left in the range.
+        unsafe { value = *pointerCast<*const u64>(values.items + at) }
+        const seven = value & low
+        // The high bit stays when the byte is above ASCII, below 32 or 127.
+        const odd = (value | ~(seven + 0x6060606060606060) | seven + ones) & high
+        if odd != 0 {
+            // The lowest bit that is set stands in the first such byte. The number just below it has
+            // the seventh bit set in every byte before that one.
+            const first = odd & (~odd + 1)
+            const before = usize.From(across((first - 1) >> 7 & ones))
+            return at + before
+        }
+        at += 8
+    }
+    while at < to && values[at] >= 32 && values[at] < 127 { at += 1 }
+    at
+}

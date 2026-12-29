@@ -1,0 +1,11 @@
+format foundation.lock/v1
+root userland.program.cat 0.1.0
+target linux
+package userland.base 0.1.0 sha256:cab1621fcb0aee9efada90d002113f0012f2d983525eb076e5c46f62d86064fa path ../../base
+package userland.core 0.1.0 sha256:ece1cd1654c136cdfd40c673bd985e57282d76ec80f2989ad698f69bb6f776a4 path ../../core
+package userland.kernel 0.1.0 sha256:5742d44d11b865604ba10b58836e4cfc00954a7d81104b31151d7b5015aea6f8 path ../../kernel
+edge userland.base userland.kernel
+edge userland.core userland.base
+edge userland.core userland.kernel
+edge userland.program.cat userland.base
+edge userland.program.cat userland.core

@@ -1,0 +1,22 @@
+#!/bin/sh
+# Builds the programs into build/bin.
+#   tools/build [--backend llvm|forge] [--cpu NAME] [PROGRAM]...
+set -eu
+cd "$(dirname "$0")/.."
+options=
+while [ $# -gt 0 ]; do
+    case $1 in
+    --*)
+        options="$options $1 $2"
+        shift 2
+        ;;
+    *) break ;;
+    esac
+done
+[ $# -gt 0 ] || set -- $(ls programs)
+mkdir -p build/bin
+for name; do
+    foundationc package resolve "programs/$name" >/dev/null
+    # shellcheck disable=SC2086
+    foundationc build "programs/$name" -o "build/bin/$name" $options
+done

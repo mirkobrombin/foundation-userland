@@ -1,0 +1,29 @@
+package userland.core
+
+import userland.base
+
+// Does nothing and succeeds.
+fn True(&call base.Call, words [String]) i32 { answer(&call, words, 0) }
+
+// Does nothing and fails.
+fn False(&call base.Call, words [String]) i32 { answer(&call, words, 1) }
+
+fn answer(&call base.Call, words [String], code i32) i32 {
+    if len(words) != 1 return code
+    var said = code
+    if words[0] == "--help" {
+        said = call.Help(" [WORD]...\n   or: ", usageOfTruth(call.Command, code), 1)
+        return said if said > code else code
+    }
+    if words[0] == "--version" {
+        said = call.SayVersion(1)
+        return said if said > code else code
+    }
+    code
+}
+
+fn usageOfTruth(command String, code i32) String {
+    const what = "succeeds" if code == 0 else "fails"
+    command + " --help | --version\nDoes nothing and " + what + ": the exit code is always " +
+        ("0" if code == 0 else "1") + ".\n"
+}

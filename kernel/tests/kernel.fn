@@ -1,0 +1,111 @@
+package userland.kernel
+
+// Ranges that start from it count in usize.
+const none usize = 0
+
+fn byteOf(value usize) u8 {
+    const byte = u8.From(value) else 0
+    byte
+}
+
+fn sample(turn usize) Block {
+    var out = New()
+    var seed u32 = u32.From(byteOf(turn % 251)) + 7
+    for index in none..turn {
+        seed = (seed * 1103 + 12345) % 65521
+        const pick = seed % 9
+        if pick == 0 { out.Push(10) }
+        if pick == 1 || pick == 2 { out.Push(32) }
+        if pick == 3 { out.Push(9) }
+        if pick == 4 { out.Push(200) }
+        if pick > 4 { out.Push(97) }
+        if index % 50 == 49 { out.AddText("è€😀") }
+    }
+    out
+}
+
+test "a block grows and keeps its bytes" {
+    var block = New()
+    for index in none..1000 { block.Push(byteOf(index % 251)) }
+    expect(len(block) == 1000)
+    for index in none..1000 { expect(block[index] == byteOf(index % 251)) }
+    block.DropFirst(251)
+    expect(len(block) == 749 && block[0] == 0)
+    block.Truncate(2)
+    expect(len(block) == 2 && block[1] == 1)
+    var other = FromText("ab")
+    other.AddNumber(0, 3)
+    other.AddNumber(18446744073709551615, 0)
+    expect(other.Same(FromText("ab  018446744073709551615")))
+}
+
+test "counting agrees with a plain loop at every length and start" {
+    for size in none..200 {
+        const block = sample(size * 3)
+        for start in none..9 {
+            if start > len(block) { continue }
+            var many u64 = 0
+            for one in block[start..len(block)] { if one == 32 { many += 1 } }
+            expect(Count(block, start, len(block), 32) == many)
+        }
+    }
+}
+
+test "scanning agrees with a plain loop" {
+    for size in none..300 {
+        const block = sample(size * 5)
+        var tally = Tally { Lines = 0 Words = 0 InWord = false }
+        const end = Scan(block, 0, len(block), HighSpaces, &tally)
+        var lines u64 = 0
+        var words u64 = 0
+        var inside = false
+        for one in block[0..end] {
+            const space = one == 32 || one >= 9 && one <= 13
+            if one == 10 { lines += 1 }
+            if !space && !inside { words += 1 }
+            inside = !space
+        }
+        expect(tally.Lines == lines && tally.Words == words && tally.InWord == inside)
+    }
+}
+
+test "printable text ends at the first other byte" {
+    for odd in none..256 {
+        const byte = byteOf(odd)
+        for place in none..20 {
+            var block = New()
+            for index in none..20 { block.Push(byte if index == place else 97) }
+            const wanted usize = 20 if byte >= 32 && byte < 127 else place
+            expect(Printable(block, 0, 20) == wanted)
+        }
+    }
+}
+
+fn bytesOf(values [i32]) usize {
+    var block = New()
+    for one in values {
+        const byte = u8.From(one) else 0
+        block.Push(byte)
+    }
+    Decode(block, 0, len(block)).Size
+}
+
+test "decoding refuses what is not a character" {
+    expect(Decode(FromText("€"), 0, 3).Code == 0x20ac)
+    expect(Decode(FromText("😀"), 0, 4).Code == 0x1f600)
+    expect(Decode(FromText("€"), 0, 2).Cut)
+    expect(bytesOf([0xc0, 0x80]) == 0)
+    expect(bytesOf([0xe0, 0x80, 0x80]) == 0)
+    expect(bytesOf([0xed, 0xa0, 0x80]) == 0)
+    expect(bytesOf([0xf0, 0x80, 0x80, 0x80]) == 0)
+    expect(bytesOf([0x80]) == 0)
+    expect(bytesOf([0xff, 0x80]) == 0)
+}
+
+test "an error of the system comes back as its number" {
+    match Open(Here, FromText("/nothing/here"), ReadOnly, 0) {
+        Ok(_): fail("opened a file that is not there")
+        Err(code): expect(code == NoEntry)
+    }
+    expect(Message(NoEntry) == "No such file or directory")
+}

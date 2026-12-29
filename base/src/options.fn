@@ -1,0 +1,218 @@
+package userland.base
+
+import std.array
+import userland.kernel
+
+const No i32 = 0
+const Must i32 = 1
+const May i32 = 2
+
+// The key of a word that starts with a minus and is no option.
+const Wrong i32 = -1
+const HelpKey i32 = 1000
+const VersionKey i32 = 1001
+
+// An option a command knows. `Short` is its letter, or 0.
+struct Known {
+    Key i32
+    Short u8
+    Long String
+    Value i32
+}
+
+// An option with a letter, which is its key too.
+fn Letter(short u8, $long String, value i32) Known {
+    Known { Key = i32.From(short) Short = short Long = $long Value = value }
+}
+
+fn Long(key i32, $long String, value i32) Known { Known { Key = key Short = 0 Long = $long Value = value } }
+
+// An option as it was given. `Value` is the message when the key is Wrong.
+struct Given {
+    Key i32
+    Value kernel.Block
+    HasValue bool
+}
+
+struct Words {
+    Options array.Array<Given>
+    Names array.Array<kernel.Block>
+}
+
+fn plain(key i32) Given { Given { Key = key Value = kernel.New() HasValue = false } }
+
+fn valued(key i32, $value kernel.Block) Given { Given { Key = key Value = $value HasValue = true } }
+
+fn wrong(start String, word kernel.Block, end String) Given {
+    var text = kernel.FromText(start)
+    text.Add(word)
+    text.AddText(end)
+    valued(Wrong, $text)
+}
+
+// Reads the words of a command as getopt_long does: options may stand after names, long ones may
+// be cut short while they stay clear, and `--` ends them. The first wrong one ends the reading.
+fn Read(words [String], known [Known]) Words {
+    var read = Words { Options = array.New<Given>() Names = array.New<kernel.Block>() }
+    const strict = kernel.HasVariable("POSIXLY_CORRECT")
+    var ended = false
+    var at usize = 0
+    while at < len(words) {
+        const word = kernel.FromText(words[at])
+        at += 1
+        if ended || len(word) < 2 || word[0] != 45 {
+            if strict { ended = true }
+            read.Names.Push($word)
+            continue
+        }
+        if word[1] == 45 {
+            if len(word) == 2 {
+                ended = true
+                continue
+            }
+            var given = longOption(word, known)
+            const lacks = given.Key != Wrong && !given.HasValue && mustHave(known, given.Key)
+            if lacks {
+                if at == len(words) {
+                    given = wrong("option '", fullName(known, given.Key), "' requires an argument")
+                } else {
+                    given = valued(given.Key, $kernel.FromText(words[at]))
+                    at += 1
+                }
+            }
+            const stop = given.Key == Wrong
+            read.Options.Push($given)
+            if stop return read
+            continue
+        }
+        var place usize = 1
+        while place < len(word) {
+            const letter = word[place]
+            place += 1
+            const index = byLetter(known, letter)
+            if index == len(known) {
+                read.Options.Push($wrong("invalid option -- '", word.Part(place - 1, place), "'"))
+                return read
+            }
+            const key = known[index].Key
+            if known[index].Value == No {
+                read.Options.Push($plain(key))
+                continue
+            }
+            if place < len(word) {
+                read.Options.Push($valued(key, $word.Part(place, len(word))))
+                break
+            }
+            if known[index].Value == May {
+                read.Options.Push($plain(key))
+                continue
+            }
+            if at == len(words) {
+                read.Options.Push($wrong("option requires an argument -- '", word.Part(place - 1, place), "'"))
+                return read
+            }
+            read.Options.Push($valued(key, $kernel.FromText(words[at])))
+            at += 1
+        }
+    }
+    read
+}
+
+fn byLetter(known [Known], letter u8) usize {
+    for index in 0..len(known) { if known[index].Short == letter return index }
+    len(known)
+}
+
+fn mustHave(known [Known], key i32) bool {
+    for one in known { if one.Key == key return one.Value == Must }
+    false
+}
+
+fn fullName(known [Known], key i32) kernel.Block {
+    var name = kernel.FromText("--")
+    for one in known {
+        if one.Key == key {
+            name.AddText(one.Long)
+            return name
+        }
+    }
+    name
+}
+
+fn longOption(word kernel.Block, known [Known]) Given {
+    const end = kernel.Find(word, 2, len(word), 61)
+    var found = len(known)
+    var clear = true
+    var exact = false
+    for index in 0..len(known) {
+        const name = kernel.FromText(known[index].Long)
+        const size = len(name)
+        if exact || size < end - 2 || size == 0 || kernel.Compare(word, 2, end, name, 0, end - 2) != 0 { continue }
+        if size == end - 2 {
+            found = index
+            exact = true
+            clear = true
+        } else {
+            if found == len(known) {
+                found = index
+            } else {
+                if known[found].Key != known[index].Key { clear = false }
+            }
+        }
+    }
+    if found == len(known) return wrong("unrecognized option '", word, "'")
+    if !clear {
+        var text = kernel.FromText("option '")
+        text.Add(word)
+        text.AddText("' is ambiguous; possibilities:")
+        for one in known {
+            const name = kernel.FromText(one.Long)
+            if len(name) < end - 2 || kernel.Compare(word, 2, end, name, 0, end - 2) != 0 { continue }
+            text.AddText(" '--")
+            text.Add(name)
+            text.Push(39)
+        }
+        return valued(Wrong, $text)
+    }
+    if end == len(word) return plain(known[found].Key)
+    if known[found].Value == No {
+        var name = kernel.FromText("--")
+        name.AddText(known[found].Long)
+        return wrong("option '", name, "' doesn't allow an argument")
+    }
+    valued(known[found].Key, $word.Part(end + 1, len(word)))
+}
+
+methods Call {
+    // Reads a word that must be one of a few, which may be cut short while it stays clear. Below
+    // zero the word is wrong, and the message is printed.
+    fn Choose(&self, option String, word kernel.Block, words [String], values [i32]) i32 {
+        var found = len(words)
+        var clear = true
+        for index in 0..len(words) {
+            const name = kernel.FromText(words[index])
+            if len(word) > len(name) || kernel.Compare(word, 0, len(word), name, 0, len(word)) != 0 { continue }
+            if len(word) == len(name) return values[index]
+            if found < len(words) && values[found] != values[index] { clear = false }
+            if found == len(words) { found = index }
+        }
+        if found < len(words) && clear return values[found]
+        var text = kernel.FromText("invalid argument " if found == len(words) else "ambiguous argument ")
+        text.Add(self.Word(word))
+        text.AddText(" for ")
+        text.Add(self.Word(kernel.FromText(option)))
+        text.AddText("\nValid arguments are:")
+        var last i32 = -1
+        for index in 0..len(words) {
+            if index == 0 || values[index] != last {
+                text.AddText("\n  - ")
+            } else {
+                text.AddText(", ")
+            }
+            text.Add(self.Word(kernel.FromText(words[index])))
+            last = values[index]
+        }
+        self.Misused(text)
+        - 1
+    }
+}

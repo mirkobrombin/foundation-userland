@@ -1,0 +1,7 @@
+true; echo $?
+true a --help
+true --hel; echo $?
+true --unknown -x; echo $?
+true >&-; echo $?
+true --version >/dev/full; echo $?
+true --help >/dev/full; echo $?

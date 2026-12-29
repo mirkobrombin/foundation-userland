@@ -1,0 +1,10 @@
+package userland.program.false
+
+import userland.base
+import userland.core
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("false")
+    const code = core.False(&call, words)
+    base.Finish(&call, code, 1)
+}

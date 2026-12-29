@@ -1,0 +1,50 @@
+package userland.kernel
+
+// Eight bytes are looked at as one number. `low` has all bits of each byte but the highest, so
+// nothing carries from one byte into the next, and the checks of overflow never fail.
+const low u64 = 0x7f7f7f7f7f7f7f7f
+const ones u64 = 0x0101010101010101
+
+// How many rounds a sum of one byte can take before it is full.
+const rounds usize = 120
+
+// Adds the eight bytes of a number.
+fn across(value u64) u64 {
+    const pairs = (value & 0x00ff00ff00ff00ff) + (value >> 8 & 0x00ff00ff00ff00ff)
+    (pairs & 0xffff) + (pairs >> 16 & 0xffff) + (pairs >> 32 & 0xffff) + (pairs >> 48)
+}
+
+// Marks with a one each byte that is zero.
+fn zeros(value u64) u64 { ~(((value & low) + low) | value | low) >> 7 }
+
+// Counts a byte between two positions.
+fn Count(values Block, from usize, to usize, value u8) u64 {
+    requireRange(values.count, from, to)
+    const sought = u64.From(value) * ones
+    var many u64 = 0
+    var at = from
+    while to - at >= 32 {
+        var turns = (to - at) / 32
+        if turns > rounds { turns = rounds }
+        var a u64 = 0
+        var b u64 = 0
+        var c u64 = 0
+        var d u64 = 0
+        // SAFETY: bounds: the turns stay inside the range. A number of 64 bits may start at any
+        // address on the targets of this package.
+        unsafe {
+            const start = pointerCast<*const u64>(values.items + at)
+            for turn in 0..turns {
+                const here = start + turn * 4
+                a = (a & low) + zeros(*here ^ sought)
+                b = (b & low) + zeros(*(here + 1) ^ sought)
+                c = (c & low) + zeros(*(here + 2) ^ sought)
+                d = (d & low) + zeros(*(here + 3) ^ sought)
+            }
+        }
+        at += turns * 32
+        many += across(a) + across(b) + across(c) + across(d)
+    }
+    for one in values[at..to] { if one == value { many += 1 } }
+    many
+}

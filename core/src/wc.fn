@@ -1,0 +1,471 @@
+package userland.core
+
+import std.array
+import userland.base
+import userland.kernel
+
+const totalKey i32 = 301
+const filesKey i32 = 302
+const debugKey i32 = 303
+
+// When `wc` writes the line of the total.
+const auto i32 = 0
+const always i32 = 1
+const only i32 = 2
+const never i32 = 3
+
+// What `wc` finds in a file.
+struct Counts {
+    Lines u64
+    Words u64
+    Characters u64
+    Bytes u64
+    Longest u64
+
+    fn add(&self, other Counts) void {
+        self.Lines += other.Lines
+        self.Words += other.Words
+        self.Characters += other.Characters
+        self.Bytes += other.Bytes
+        if other.Longest > self.Longest { self.Longest = other.Longest }
+    }
+}
+
+// What `wc` is asked to count.
+struct Wanted {
+    Lines bool
+    Words bool
+    Characters bool
+    Bytes bool
+    Longest bool
+
+    fn many(self) i32 {
+        (1 if self.Lines else 0) + (1 if self.Words else 0) + (1 if self.Characters else 0) +
+            (1 if self.Bytes else 0) + (1 if self.Longest else 0)
+    }
+}
+
+fn noCounts() Counts { Counts { Lines = 0 Words = 0 Characters = 0 Bytes = 0 Longest = 0 } }
+
+fn wcOptions() array.Array<base.Known> {
+    var known = array.New<base.Known>()
+    known.Push($base.Letter(99, "bytes", base.No))
+    known.Push($base.Letter(109, "chars", base.No))
+    known.Push($base.Letter(108, "lines", base.No))
+    known.Push($base.Letter(119, "words", base.No))
+    known.Push($base.Long(debugKey, "debug", base.No))
+    known.Push($base.Long(filesKey, "files0-from", base.Must))
+    known.Push($base.Letter(76, "max-line-length", base.No))
+    known.Push($base.Long(totalKey, "total", base.Must))
+    known.Push($base.Long(base.HelpKey, "help", base.No))
+    known.Push($base.Long(base.VersionKey, "version", base.No))
+    known
+}
+
+const wcHelp String = " [OPTION]... [FILE]...\n   or: wc [OPTION]... --files0-from=F\nCounts lines, words and bytes in each FILE, and in all of them when there are more. Without a FILE,\nor for the name -, it reads the input. The counts are written in the order of this list.\n\n  -l, --lines             count the ends of lines\n  -w, --words             count the words\n  -m, --chars             count the characters\n  -c, --bytes             count the bytes\n  -L, --max-line-length   find the width of the widest line\n      --files0-from=F     read the names from the file F, each one ended by a zero byte; - is the input\n      --total=WHEN        write a line with the total: auto, always, only, never\n      --help              show this help\n      --version           show the version\n"
+
+// Counts lines, words, characters and bytes.
+fn Wc(&call base.Call, words [String]) i32 {
+    var wanted = Wanted { Lines = false Words = false Characters = false Bytes = false Longest = false }
+    var when = auto
+    var list = kernel.New()
+    var listed = false
+    var read = base.Read(words, wcOptions())
+    for given in read.Options {
+        const key = given.Key
+        if key == base.Wrong {
+            call.Misused(given.Value)
+            return 1
+        }
+        if key == base.HelpKey return call.Help(wcHelp, "", 1)
+        if key == base.VersionKey return call.SayVersion(1)
+        if key == 99 { wanted.Bytes = true }
+        if key == 109 { wanted.Characters = true }
+        if key == 108 { wanted.Lines = true }
+        if key == 119 { wanted.Words = true }
+        if key == 76 { wanted.Longest = true }
+        if key == filesKey {
+            listed = true
+            list = given.Value.Copy()
+        }
+        if key == totalKey {
+            when = call.Choose("--total", given.Value, ["auto", "always", "only", "never"], [auto, always, only, never])
+            if when < 0 return 1
+        }
+    }
+    if wanted.many() == 0 {
+        wanted.Lines = true
+        wanted.Words = true
+        wanted.Bytes = true
+    }
+    var failed = false
+    var listLine = kernel.New()
+    var streamed = false
+    if listed {
+        if !read.Names.IsEmpty() {
+            var text = kernel.FromText("extra operand ")
+            text.Add(call.Quoted(read.Names[0]))
+            text.AddText("\nfile operands cannot be combined with --files0-from")
+            call.Misused(text)
+            return 1
+        }
+        listLine = list.Copy()
+        streamed = !isOnDisk(call, list)
+        if !readNames(&call, list, &read.Names) return 1
+    }
+    var width = widthFor(call, read.Names, wanted, listed)
+    if when == only || streamed { width = 1 }
+    var counter = Counter {
+        wanted = wanted room = kernel.New() out = base.NewWriter(call.Out) width = width show = when != only
+        total = noCounts() unread = false
+    }
+    if !listed && read.Names.IsEmpty() {
+        if !counter.count(&call, kernel.FromText("-"), false) { failed = true }
+    }
+    var place u64 = 0
+    for name in read.Names {
+        place += 1
+        if name.IsEmpty() {
+            counter.out.Flush()
+            var text = kernel.New()
+            if listed {
+                text.Add(call.Named(listLine))
+                text.Push(58)
+                text.AddNumber(place, 0)
+                text.AddText(": ")
+            }
+            text.AddText("invalid zero-length file name")
+            call.Warn(text)
+            failed = true
+            continue
+        }
+        if listed && base.IsInput(list) && base.IsInput(name) {
+            counter.out.Flush()
+            var text = kernel.FromText("when reading file names from stdin, no file name of ")
+            text.Add(call.Quoted(name))
+            text.AddText(" allowed")
+            call.Warn(text)
+            failed = true
+            continue
+        }
+        if !counter.count(&call, name, true) { failed = true }
+    }
+    if when == always || when == only || when == auto && len(read.Names) > 1 {
+        const total = counter.total
+        counter.line(&call, total, kernel.FromText("total"), when != only)
+    }
+    counter.out.Flush()
+    if counter.out.Failed != 0 {
+        // GNU names the reason only when the output was closed from the start.
+        if counter.out.Failed == kernel.BadFile {
+            call.WarnCode("write error", kernel.BadFile)
+        } else {
+            call.WarnText("write error")
+        }
+        return 1
+    }
+    if counter.unread {
+        call.WarnFile(kernel.FromText("-"), kernel.BadFile)
+        return 1
+    }
+    1 if failed else 0
+}
+
+// Whether a list of names is a file on disk. The names of any other one are not all known before the
+// first count is written, so no width is chosen for it.
+fn isOnDisk(call base.Call, list kernel.Block) bool {
+    const known = kernel.About(call.In) if base.IsInput(list) else kernel.AboutName(call.Folder, list, true)
+    match known {
+        Ok(facts): facts.IsFile()
+        Err(_): false
+    }
+}
+
+// Reads names that end in a zero byte from a file, or from the input for the name -.
+fn readNames(&call base.Call, list kernel.Block, &names array.Array<kernel.Block>) bool {
+    const file = call.OpenInput(list) else code {
+        var text = kernel.FromText("cannot open ")
+        text.Add(call.Quoted(list))
+        text.AddText(" for reading: ")
+        text.AddText(kernel.Message(code))
+        call.Warn(text)
+        return false
+    }
+    var text = kernel.New()
+    var good = true
+    var more = true
+    while more {
+        const size = kernel.Read(file, &text, chunk) else code {
+            var line = call.Named(list)
+            line.AddText(": read error: ")
+            line.AddText(kernel.Message(code))
+            call.Warn(line)
+            good = false
+            0
+        }
+        more = size > 0
+    }
+    call.CloseInput(file)
+    var at usize = 0
+    while good && at < len(text) {
+        const end = kernel.Find(text, at, len(text), 0)
+        names.Push($text.Part(at, end))
+        at = end + 1
+    }
+    good
+}
+
+fn digits(value u64) usize {
+    var many usize = 1
+    var left = value
+    while left > 9 {
+        left = left / 10
+        many += 1
+    }
+    many
+}
+
+// How wide the numbers are. The sizes of the files give it before anything is read.
+fn widthFor(call base.Call, names [kernel.Block], wanted Wanted, listed bool) usize {
+    if len(names) < 2 && !listed && wanted.many() == 1 return 1
+    var least usize = 1
+    var sum u64 = 0
+    if len(names) == 0 {
+        const facts = kernel.About(call.In) else { return 1 }
+        if facts.IsFile() return digits(facts.Size)
+        return 7
+    }
+    for name in names {
+        const known = kernel.About(call.In) if base.IsInput(name) else kernel.AboutName(call.Folder, name, true)
+        match known {
+            Ok(facts): { if facts.IsFile() { sum += facts.Size } else { least = 7 } }
+            Err(_): {}
+        }
+    }
+    const wide = digits(sum)
+    wide if wide > least else least
+}
+
+struct Counter {
+    wanted Wanted
+    room kernel.Block
+    out base.Writer
+    width usize
+    show bool
+    total Counts
+    // The input was asked for and is closed.
+    unread bool
+
+    fn count(&self, &call base.Call, name kernel.Block, named bool) bool {
+        const file = call.OpenInput(name) else code {
+            self.out.Flush()
+            call.WarnFile(name, code)
+            return false
+        }
+        var counts = noCounts()
+        const code = countFile(&call, file, self.wanted, &self.room, &counts)
+        call.CloseInput(file)
+        if self.show { self.line(&call, counts, name, named) }
+        if code != 0 {
+            self.out.Flush()
+            if base.IsInput(name) && code == kernel.BadFile { self.unread = true }
+            if named { call.WarnFile(name, code) } else { call.WarnFile(kernel.FromText("standard input"), code) }
+        }
+        self.total.add(counts)
+        code == 0
+    }
+
+    fn line(&self, &call base.Call, counts Counts, name kernel.Block, named bool) void {
+        var first = true
+        if self.wanted.Lines { self.number(counts.Lines, &first) }
+        if self.wanted.Words { self.number(counts.Words, &first) }
+        if self.wanted.Characters { self.number(counts.Characters, &first) }
+        if self.wanted.Bytes { self.number(counts.Bytes, &first) }
+        if self.wanted.Longest { self.number(counts.Longest, &first) }
+        if named {
+            self.out.Held.Push(32)
+            if kernel.Find(name, 0, len(name), 10) < len(name) {
+                self.out.Held.Add(call.Named(name))
+            } else {
+                self.out.Held.Add(name)
+            }
+        }
+        self.out.Held.Push(10)
+        self.out.Pass()
+    }
+
+    fn number(&self, value u64, &first bool) void {
+        if !first { self.out.Held.Push(32) }
+        first = false
+        self.out.Held.AddNumber(value, self.width)
+    }
+}
+
+// Spaces of Unicode past ASCII, with those that do not break a line.
+fn isWideSpace(code u32) bool {
+    code == 0xa0 || code == 0x1680 || code >= 0x2000 && code <= 0x200a || code == 0x2028 || code == 0x2029 ||
+        code == 0x202f || code == 0x205f || code == 0x2060 || code == 0x3000
+}
+
+fn isHardSpace(code u32) bool { code == 0xa0 || code == 0x2007 || code == 0x202f || code == 0x2060 }
+
+// Counts what a file holds from where it stands. Returns the number of an error, or 0.
+fn countFile(&call base.Call, file i32, wanted Wanted, &room kernel.Block, &counts Counts) i32 {
+    if wanted.Bytes && !wanted.Characters && !wanted.Lines && !wanted.Words && !wanted.Longest {
+        counts.Bytes = skipAhead(file)
+    }
+    kernel.ReadAhead(file)
+    const text = wanted.Characters || wanted.Words || wanted.Longest
+    var reader = Reader {
+        tally = kernel.Tally { Lines = 0 Words = 0 InWord = false } column = 0 characters = 0 longest = 0
+        knows = false wide = false strict = kernel.HasVariable("POSIXLY_CORRECT")
+    }
+    room.Clear()
+    var more = true
+    var failed i32 = 0
+    while more {
+        const had = len(room)
+        const size = kernel.Read(file, &room, chunk) else code {
+            failed = code
+            0
+        }
+        more = size > 0
+        counts.Bytes += u64.From(size)
+        if text {
+            const at = reader.take(&call, room, wanted, !more)
+            room.DropFirst(at)
+        } else {
+            if wanted.Lines { counts.Lines += kernel.Count(room, had, had + size, 10) }
+            room.Clear()
+        }
+    }
+    if text {
+        counts.Lines = reader.tally.Lines
+        counts.Words = reader.tally.Words
+        counts.Characters = reader.characters if reader.wide else counts.Bytes
+        counts.Longest = reader.longest if reader.longest > reader.column else reader.column
+    }
+    failed
+}
+
+// Moves a file on disk near its end and says how many bytes that skipped. The last ones are left to
+// be read, since some files of the system hold less than they say.
+fn skipAhead(file i32) u64 {
+    const facts = kernel.About(file) else { return 0 }
+    if !facts.IsFile() || facts.Size == 0 return 0
+    const from = kernel.Seek(file, 0, kernel.FromNow) else { return 0 }
+    const to = (facts.Size - 1) / 4096 * 4096
+    if to <= from return 0
+    const place = i64.From(to) else { return 0 }
+    match kernel.Seek(file, place, kernel.FromStart) {
+        Ok(_): to - from
+        Err(_): 0
+    }
+}
+
+struct Reader {
+    tally kernel.Tally
+    column u64
+    characters u64
+    longest u64
+    knows bool
+    wide bool
+    strict bool
+
+    // Counts a part of the text. Returns where it stopped: a character may be cut at the end.
+    fn take(&self, &call base.Call, text kernel.Block, wanted Wanted, last bool) usize {
+        const end = len(text)
+        var at usize = 0
+        while at < end {
+            if !wanted.Longest {
+                var care = kernel.AnyHigh
+                if self.knows {
+                    if self.wide {
+                        if !wanted.Characters { care = kernel.HighSpaces }
+                    } else {
+                        care = kernel.HardSpace
+                    }
+                }
+                const stop = kernel.Scan(text, at, end, care, &self.tally)
+                self.characters += u64.From(stop - at)
+                at = stop
+            } else {
+                // Printable ASCII takes a column for each byte.
+                var stop = kernel.Printable(text, at, end)
+                if wanted.Words { stop = kernel.Scan(text, at, stop, kernel.AnyHigh, &self.tally) }
+                self.characters += u64.From(stop - at)
+                self.column += u64.From(stop - at)
+                at = stop
+            }
+            const near = at + 16 if end - at > 16 else end
+            while at < near {
+                const byte = text[at]
+                if byte < 128 {
+                    self.small(byte)
+                    at += 1
+                    continue
+                }
+                if !self.knows {
+                    self.knows = true
+                    self.wide = call.IsWide()
+                }
+                if !self.wide {
+                    if byte != 0xa0 || self.strict { self.word() } else { self.tally.InWord = false }
+                    at += 1
+                    self.characters += 1
+                    continue
+                }
+                const rune = kernel.Decode(text, at, end)
+                if rune.Size == 0 {
+                    if rune.Cut && !last return at
+                    self.word()
+                    at += 1
+                    continue
+                }
+                at += rune.Size
+                self.characters += 1
+                if isWideSpace(rune.Code) && !(self.strict && isHardSpace(rune.Code)) {
+                    self.tally.InWord = false
+                } else {
+                    self.word()
+                }
+                if wanted.Longest {
+                    const width = call.Language.Width(rune.Code)
+                    const wide = u64.From(width) else { 0 }
+                    self.column += wide
+                }
+            }
+        }
+        at
+    }
+
+    fn word(&self) void {
+        if !self.tally.InWord { self.tally.Words += 1 }
+        self.tally.InWord = true
+    }
+
+    fn small(&self, byte u8) void {
+        self.characters += 1
+        if byte > 32 {
+            self.word()
+            if byte < 127 { self.column += 1 }
+            return
+        }
+        if byte == 32 {
+            self.tally.InWord = false
+            self.column += 1
+            return
+        }
+        if byte < 9 || byte > 13 {
+            self.word()
+            return
+        }
+        self.tally.InWord = false
+        if byte == 9 { self.column += 8 - self.column % 8 }
+        if byte == 10 { self.tally.Lines += 1 }
+        if byte == 10 || byte == 12 || byte == 13 {
+            if self.column > self.longest { self.longest = self.column }
+            self.column = 0
+        }
+    }
+}

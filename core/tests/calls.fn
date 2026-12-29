@@ -1,0 +1,67 @@
+package userland.core
+
+import userland.base
+import userland.kernel
+
+struct Heard {
+    Code i32
+    Out kernel.Block
+    Err kernel.Block
+}
+
+fn memory() i32 {
+    const file = kernel.InMemory() else { panic("no file in memory") }
+    file
+}
+
+fn holding(text String) i32 {
+    const file = memory()
+    const block = kernel.FromText(text)
+    discard kernel.Write(file, block, 0, len(block))
+    discard kernel.Seek(file, 0, kernel.FromStart)
+    file
+}
+
+fn heard(file i32) kernel.Block {
+    discard kernel.Seek(file, 0, kernel.FromStart)
+    var text = kernel.New()
+    discard kernel.Read(file, &text, 100000)
+    discard kernel.Close(file)
+    text
+}
+
+// Runs a command in this process, with files in memory in place of its input and output.
+fn using(name String, command fn(&base.Call, [String]) i32, words [String], input String) Heard {
+    var call = base.NewCall(name + "")
+    call.SetName(kernel.FromText(name))
+    call.In = holding(input)
+    call.Out = memory()
+    call.Err = memory()
+    const code = command(&call, words)
+    discard kernel.Close(call.In)
+    Heard { Code = code Out = heard(call.Out) Err = heard(call.Err) }
+}
+
+fn said(found kernel.Block, wanted String) bool { found.Same(kernel.FromText(wanted)) }
+
+test "commands run many times in one process" {
+    for turn in 0..300 {
+        const counted = using("wc", Wc, ["-lwc"], "a b\nc")
+        expect(counted.Code == 0 && said(counted.Out, "1 3 5\n"))
+        const shown = using("cat", Cat, ["-n"], "a\nb")
+        expect(shown.Code == 0 && said(shown.Out, "     1\ta\n     2\tb"))
+        const missing = using("cat", Cat, ["/nothing"], "")
+        expect(missing.Code == 1 && said(missing.Err, "cat: /nothing: No such file or directory\n"))
+    }
+    expect(using("true", True, [], "").Code == 0 && using("false", False, [], "").Code == 1)
+}
+
+test "every file that was opened is closed again" {
+    const before = memory()
+    discard kernel.Close(before)
+    discard using("cat", Cat, ["/proc/version", "/", "/nothing", "/dev/null"], "")
+    discard using("wc", Wc, ["/proc/version", "/", "/nothing", "/dev/null"], "")
+    const after = memory()
+    discard kernel.Close(after)
+    expect(before == after)
+}

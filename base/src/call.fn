@@ -1,0 +1,142 @@
+package userland.base
+
+import userland.kernel
+
+const Version String = "0.1.0"
+
+// One use of a command. A command gets everything from here and gives back its exit code: it never
+// ends the process, changes its folder or keeps anything between two calls, so that a shell can
+// run it without starting a process.
+struct Call {
+    // The name of the command, for its help.
+    Command String
+    // The name in messages: the first word the command was started with. Empty until it is needed.
+    shownName kernel.Block
+    // The folder that names of files start from.
+    Folder i32
+    In i32
+    Out i32
+    Err i32
+    // Use KnowLanguage before.
+    Language kernel.Language
+    knows bool
+
+    fn KnowLanguage(&self) void {
+        if self.knows return
+        self.knows = true
+        self.Language = kernel.OpenLanguage()
+    }
+
+    // Text is UTF-8 and not single bytes.
+    fn IsWide(&self) bool {
+        self.KnowLanguage()
+        self.Language.Wide
+    }
+
+    // Opens a file to read. The name - is the input.
+    fn OpenInput(self, name kernel.Block) Result<i32, i32> {
+        if IsInput(name) return .Ok(self.In)
+        kernel.Open(self.Folder, name, kernel.ReadOnly, 0)
+    }
+
+    fn CloseInput(self, file i32) void { if file != self.In { discard kernel.Close(file) } }
+
+    // The name a message starts with.
+    fn Name(&self) kernel.Block {
+        if self.shownName.IsEmpty() {
+            const words = kernel.OwnWords()
+            const end = kernel.Find(words, 0, len(words), 0)
+            self.shownName = words.Part(0, end) if end > 0 else kernel.FromText(self.Command)
+        }
+        self.shownName.Copy()
+    }
+
+    // Chooses the name for messages. Without it the program gives its own.
+    fn SetName(&self, name kernel.Block) void { self.shownName = name.Copy() }
+
+    // Prints a message after the name of the command.
+    fn Warn(&self, message kernel.Block) void {
+        var line = self.Name()
+        line.AddText(": ")
+        line.Add(message)
+        line.Push(10)
+        discard kernel.Write(self.Err, line, 0, len(line))
+    }
+
+    fn WarnText(&self, message String) void { self.Warn(kernel.FromText(message)) }
+
+    // Prints what the system says about a file.
+    fn WarnFile(&self, name kernel.Block, code i32) void {
+        var line = self.Named(name)
+        line.AddText(": ")
+        line.AddText(kernel.Message(code))
+        self.Warn(line)
+    }
+
+    // Prints a short text and what the system says.
+    fn WarnCode(&self, what String, code i32) void {
+        var line = kernel.FromText(what)
+        line.AddText(": ")
+        line.AddText(kernel.Message(code))
+        self.Warn(line)
+    }
+
+    // Prints a message of wrong use, if there is one, and where to read more.
+    fn Misused(&self, message kernel.Block) void {
+        if !message.IsEmpty() { self.Warn(message) }
+        var line = kernel.FromText("Try '")
+        line.Add(self.Name())
+        line.AddText(" --help' for more information.\n")
+        discard kernel.Write(self.Err, line, 0, len(line))
+    }
+
+    // Prints a text to the output. The code is 0, or `failed` when it cannot be written.
+    fn Say(&self, text kernel.Block, failed i32) i32 {
+        match kernel.Write(self.Out, text, 0, len(text)) {
+            Ok: 0
+            Err(code): {
+                self.WarnCode("write error", code)
+                failed
+            }
+        }
+    }
+
+    // The help of a command: how it is used, then the rest.
+    fn Help(&self, usage String, rest String, failed i32) i32 {
+        var text = kernel.FromText("Usage: ")
+        text.Add(self.Name())
+        text.AddText(usage)
+        text.AddText(rest)
+        self.Say(text, failed)
+    }
+
+    fn SayVersion(&self, failed i32) i32 {
+        var text = kernel.FromText(self.Command)
+        text.AddText(" (foundation-userland) ")
+        text.AddText(Version)
+        text.Push(10)
+        self.Say(text, failed)
+    }
+}
+
+fn IsInput(name kernel.Block) bool { len(name) == 1 && name[0] == 45 }
+
+// A use of a command with the files and the folder of the process.
+fn NewCall($command String) Call {
+    Call {
+        Command = $command shownName = kernel.New() Folder = kernel.Here In = 0 Out = 1 Err = 2
+        Language = kernel.NoLanguage() knows = false
+    }
+}
+
+// Ends the output of a program. Some file systems tell only here that a write failed.
+fn Finish(&call Call, code i32, failed i32) i32 {
+    match kernel.Close(call.Out) {
+        Ok: code
+        Err(why): {
+            if why == kernel.BadFile return code
+            call.WarnCode("write error", why)
+            failed
+        }
+    }
+}
