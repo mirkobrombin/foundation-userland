@@ -49,7 +49,9 @@ def state(folder):
 def environment(programs, language):
     return {
         "PATH": programs + ":/usr/bin:/bin",
-        "LC_ALL": language,
+        # Messages stay in English, since only GNU translates them.
+        "LANG": language,
+        "LC_MESSAGES": "C",
         "TZ": "Europe/Rome",
         "HOME": "/nowhere",
     }
