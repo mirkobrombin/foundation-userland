@@ -221,3 +221,15 @@ fn Zeros(size usize) Block {
     made.count = size
     made
 }
+
+// Whether a range holds nothing but zeros.
+fn OnlyZeros(values Block, from usize, to usize) bool {
+    requireRange(values.count, from, to)
+    if from == to return true
+    // SAFETY: bounds: both ranges lie in the block. The first byte is zero and each other one is the
+    // same as the one before it.
+    unsafe {
+        const start = values.items + from
+        return *start == 0 && compareBytes(start, start + 1, to - from - 1) == 0
+    }
+}

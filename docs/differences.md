@@ -22,7 +22,19 @@ differs is a bug.
   files as it is.
 - `-R` mixes the lines in another way, and `--random-source` gives another order than GNU does with
   the same source.
-- `--batch-size` is accepted and does nothing. All parts are merged at once.
+- Without `--batch-size` all files are merged at once, and not 16 at a time. When they are more than
+  may be open, they are merged in groups.
+
+## cp
+
+- When a file would be copied onto itself through another name, some options make GNU remove or rename
+  the file first and fail afterwards. This `cp` refuses first and leaves the file alone.
+- `-s` with a relative name into another folder is refused before anything is removed.
+- Labels of SELinux are not set: `-Z` and `--preserve=context` are accepted with a warning.
+- With `-p`, GNU closes a new file to everyone but its owner until the copy is complete. This `cp` does
+  so too, except when the source is a plain file with the same owner and group: then the copy has the
+  rights of the source from the start.
+- Debian added a warning to `cp -n`. It is not in GNU 9.7 and not here.
 
 ## Not possible yet
 

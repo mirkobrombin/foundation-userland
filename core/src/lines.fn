@@ -1,0 +1,649 @@
+package userland.core
+
+import std.array
+import userland.base
+import userland.kernel
+
+// How wide the parts of long lines are.
+struct Widths {
+    Number usize = 0
+    Blocks usize = 0
+    Links usize = 0
+    User usize = 0
+    Group usize = 0
+    Author usize = 0
+    Context usize = 0
+    Size usize = 0
+    Major usize = 0
+    Minor usize = 0
+}
+
+fn digitsOf(value u64) usize {
+    var left = value
+    var count usize = 1
+    while left >= 10 {
+        left /= 10
+        count += 1
+    }
+    count
+}
+
+fn raise(&most usize, value usize) void { if value > most { most = value } }
+
+fn asColumns(size usize) i64 {
+    const columns = i64.From(size) else { return 0 }
+    columns
+}
+
+fn bytesOf(files Files, item Item) i64 {
+    asColumns(item.To - item.From) + (1 if files.AnyQuoted && !item.Quoted else 0)
+}
+
+fn widthFrom(styled base.Styled) i64 { return 0 - 1 if styled.Odd else asColumns(styled.Width) }
+
+// Compares widths, where one below zero is wider than all others.
+fn isWider(size i64, other i64) bool {
+    if other < 0 return false
+    size < 0 || size > other
+}
+
+fn signOfMode(mode u32, known bool, signs i32) u8 {
+    if signs == NoSigns return 0
+    const kind = mode & 0xf000
+    if kind == 0x4000 return 47
+    if signs == Slashes return 0
+    if kind == 0x8000 { return 42 if known && signs == AllSigns && (mode & 0x49) != 0 else 0 }
+    match kind {
+        0xa000: 64
+        0x1000: 124
+        0xc000: 61
+        _: 0
+    }
+}
+
+// Adds a text at the right end of a field.
+fn addRight(&out kernel.Block, text kernel.Block, width usize) void {
+    for _ in len(text)..width { out.Push(32) }
+    out.Add(text)
+}
+
+fn addLeft(&out kernel.Block, text kernel.Block, width usize) void {
+    out.Add(text)
+    for _ in len(text)..width { out.Push(32) }
+}
+
+methods Lister {
+    // Whether names without quotes get a space before them when others have quotes.
+    fn pads(self) bool {
+        if self.Style != base.ShellWord && self.Style != base.ShellEscape && self.Style != base.InCMaybe return false
+        self.Format == LongLines || (self.Format == InColumns || self.Format == Across) && self.LineWidth > 0
+    }
+
+    // Shows the files that were gathered.
+    fn show(&self, &call base.Call, &files Files, &out base.Writer, &colors Colors, &times TimeStyle) void {
+        if files.Items.IsEmpty() return
+        var shown = replace files.Shown with kernel.New()
+        shown.Clear()
+        files.AnyQuoted = self.foldersQuoted
+        files.AnyMark = false
+        for index in 0..len(files.Items) {
+            const start = len(shown)
+            const styled = call.AddStyled(
+                &shown, files.Names, files.Items[index].Start, files.Items[index].End, self.Style, self.marks, self.HideOdd
+            )
+            files.Items[index].From = start
+            files.Items[index].To = len(shown)
+            files.Items[index].Width = widthFrom(styled)
+            files.Items[index].Quoted = styled.Quoted
+            if styled.Quoted { files.AnyQuoted = true }
+            if files.Items[index].Mark != 0 { files.AnyMark = true }
+        }
+        files.Shown = $shown
+        if !self.pads() { files.AnyQuoted = false }
+        if self.Format == LongLines {
+            self.showLong(&call, files, &out, &colors, &times)
+            return
+        }
+        const widths = self.widthsOf(&call, files)
+        match self.Format {
+            OnePerLine: {
+                for place in 0..len(files.Order) {
+                    const index = files.Order[place]
+                    colors.AddNormal(&out.Held)
+                    self.showShort(&call, files, &out, &colors, index, widths, 0)
+                    out.Held.Push(self.LineEnd)
+                    out.Pass()
+                }
+            }
+            WithCommas: { self.showRow(&call, files, &out, &colors, 44) }
+            _: {
+                if self.LineWidth == 0 {
+                    self.showRow(&call, files, &out, &colors, 32)
+                } else {
+                    self.showTable(&call, files, &out, &colors, widths)
+                }
+            }
+        }
+    }
+
+    fn widthsOf(&self, &call base.Call, files Files) Widths {
+        var widths = Widths {}
+        for item in files.Items { self.widen(&call, &widths, item) }
+        for index in 0..len(self.folders) {
+            const item = self.folders[index]
+            self.widen(&call, &widths, item)
+        }
+        widths
+    }
+
+    fn widen(&self, &call base.Call, &widths Widths, item Item) void {
+        const long = self.Format == LongLines
+        var spare = kernel.New()
+        if self.Numbers { raise(&widths.Number, digitsOf(item.Number) if item.Known else 1) }
+        if self.Blocks {
+            spare.Clear()
+            self.addBlocks(&spare, item)
+            raise(&widths.Blocks, call.WidthOf(spare, 0, len(spare)))
+        }
+        if self.Context {
+            raise(&widths.Context, item.ContextTo - item.ContextFrom if item.ContextTo > item.ContextFrom else 1)
+        }
+        if !long return
+        if !item.Known {
+            raise(&widths.Links, 1)
+            raise(&widths.User, 1)
+            raise(&widths.Group, 1)
+            raise(&widths.Author, 1)
+            raise(&widths.Size, 1)
+            return
+        }
+        raise(&widths.Links, digitsOf(u64.From(item.Links)))
+        if self.ShowUser || self.ShowAuthor {
+            const at = self.person(item.User, false)
+            if self.ShowUser { raise(&widths.User, self.users[at].Width) }
+            raise(&widths.Author, self.users[at].Width)
+        }
+        if self.ShowGroup {
+            const at = self.person(item.Group, true)
+            raise(&widths.Group, self.groups[at].Width)
+        }
+        if item.Kind == 0x2000 || item.Kind == 0x6000 {
+            raise(&widths.Major, digitsOf(u64.From(item.Major)))
+            raise(&widths.Minor, digitsOf(u64.From(item.Minor)))
+            const both = widths.Major + 2 + widths.Minor
+            raise(&widths.Size, both)
+        } else {
+            if self.FileScale.IsPlain() {
+                raise(&widths.Size, digitsOf(item.Size))
+            } else {
+                spare.Clear()
+                self.FileScale.Add(&spare, item.Size, self.collation)
+                raise(&widths.Size, len(spare))
+            }
+        }
+    }
+
+    fn addBlocks(self, &out kernel.Block, item Item) void {
+        if !item.Known {
+            out.Push(63)
+            return
+        }
+        self.BlockScale.Add(&out, item.Blocks * 512, self.collation)
+    }
+
+    // What stands before a name when it was asked for: the number, the blocks and the label.
+    fn addFront(self, files Files, &out base.Writer, item Item, widths Widths, long bool) void {
+        if self.Numbers {
+            if item.Known {
+                out.Held.AddNumber(item.Number, widths.Number)
+            } else {
+                addRight(&out.Held, kernel.FromText("?"), widths.Number)
+            }
+            out.Held.Push(32)
+        }
+        if self.Blocks {
+            var text = kernel.New()
+            self.addBlocks(&text, item)
+            addRight(&out.Held, text, widths.Blocks)
+            out.Held.Push(32)
+        }
+        if self.Context && !long {
+            const text = self.contextOf(files, item)
+            addRight(&out.Held, text, widths.Context)
+            out.Held.Push(32)
+        }
+    }
+
+    fn contextOf(self, files Files, item Item) kernel.Block {
+        if item.ContextTo == item.ContextFrom return kernel.FromText("?")
+        files.Targets.Part(item.ContextFrom, item.ContextTo)
+    }
+
+    fn signOf(self, item Item) u8 {
+        if self.Signs == NoSigns return 0
+        signOfMode(item.Kind | item.Rights, item.Known, self.Signs)
+    }
+
+    // Shows a file without a long line.
+    fn showShort(
+        &self, &call base.Call, files Files, &out base.Writer, &colors Colors, index usize, widths Widths, start i64
+    ) void {
+        const item = files.Items[index]
+        self.addFront(files, &out, item, widths, false)
+        self.showName(&call, files, &out, &colors, item, start)
+        const sign = self.signOf(item)
+        if sign != 0 { out.Held.Push(sign) }
+    }
+
+    fn widthOf(self, files Files, item Item, widths Widths) i64 {
+        var width = item.Width
+        if files.AnyQuoted && !item.Quoted { width += 1 }
+        if self.Numbers { width += asColumns(widths.Number) + 1 }
+        if self.Blocks { width += asColumns(widths.Blocks) + 1 }
+        if self.Context { width += asColumns(widths.Context) + 1 }
+        if self.signOf(item) != 0 { width += 1 }
+        width
+    }
+
+    // Shows the name of a file with its color and link.
+    fn showName(
+        &self, &call base.Call, files Files, &out base.Writer, &colors Colors, item Item, start i64
+    ) void {
+        if files.AnyQuoted && !item.Quoted { out.Held.Push(32) }
+        var from = item.From
+        var to = item.To
+        var colored = false
+        if colors.On {
+            const look = self.lookOf(colors, item)
+            const name = files.Names.Part(item.Start, item.End)
+            colored = colors.Start(&out.Held, look, name)
+        }
+        if self.Linked {
+            const path = files.PathOf(item.Start, item.End)
+            // In columns the quotes stand outside of the link.
+            if files.AnyQuoted && item.Quoted {
+                out.Held.Push(files.Shown[item.From])
+                from += 1
+                to -= 1
+            }
+            self.addLink(&call, &out, path)
+        }
+        if self.Dired { self.places.Push(out.Total + u64.From(len(out.Held)) - colors.Bytes) }
+        out.Held.AddPart(files.Shown, from, to)
+        if self.Dired { self.places.Push(out.Total + u64.From(len(out.Held)) - colors.Bytes) }
+        if self.Linked { closeLink(&out.Held) }
+        if to < item.To { out.Held.Push(files.Shown[to]) }
+        self.endName(&out, &colors, colored, start, bytesOf(files, item))
+    }
+
+    fn endName(self, &out base.Writer, &colors Colors, colored bool, start i64, size i64) void {
+        if !colors.On || !colored && !colors.Shows(Normal) return
+        colors.AddEnd(&out.Held)
+        // A color that reached the next line of the terminal would stay up to its end. As in GNU ls a
+        // name counts with its bytes here.
+        const end = start + size - 1
+        if self.LineWidth > 0 && (end < 0 || start / self.LineWidth != end / self.LineWidth) {
+            colors.AddClear(&out.Held)
+        }
+    }
+
+    fn lookOf(self, colors Colors, item Item) usize {
+        if item.Kind != 0xa000 return colors.Of(item.Kind, item.Rights, item.Known, item.Links, item.Capable)
+        if item.Followed {
+            if item.TargetMode == 0 return Orphan if colors.Shows(Orphan) || colors.AsTarget else ALink
+            if colors.AsTarget {
+                return colors.Of(item.TargetMode & 0xf000, item.TargetMode & 0xfff, true, item.TargetLinks, false)
+            }
+        }
+        ALink
+    }
+
+    fn addLink(&self, &call base.Call, &out base.Writer, path kernel.Block) void {
+        if self.host.IsEmpty() {
+            const name = kernel.HostName()
+            for byte in name { addEncoded(&self.host, byte) }
+            if self.host.IsEmpty() { self.host.Push(47) }
+        }
+        out.Held.Push(27)
+        out.Held.AddText("]8;;file://")
+        if self.host[0] != 47 { out.Held.Add(self.host) }
+        const whole = wholePath(call.Folder, path)
+        if whole.IsEmpty() || whole[0] != 47 { out.Held.Push(47) }
+        for byte in whole { addEncoded(&out.Held, byte) }
+        out.Held.Push(7)
+    }
+
+    // All files in one row, or in several with commas.
+    fn showRow(
+        &self, &call base.Call, files Files, &out base.Writer, &colors Colors, separator u8
+    ) void {
+        var at i64 = 0
+        const none = Widths {}
+        for place in 0..len(files.Order) {
+            const index = files.Order[place]
+            var width i64 = 0
+            if self.LineWidth > 0 {
+                width = self.rowWidth(&call, files, index)
+            }
+            if place > 0 {
+                out.Held.Push(separator)
+                if self.LineWidth == 0 || at >= 0 && at + width + 2 < self.LineWidth {
+                    out.Held.Push(32)
+                    at += 2
+                } else {
+                    out.Held.Push(self.LineEnd)
+                    at = 0
+                }
+            }
+            colors.AddNormal(&out.Held)
+            self.showShort(&call, files, &out, &colors, index, none, at)
+            at += width
+            out.Pass()
+        }
+        out.Held.Push(self.LineEnd)
+    }
+
+    // The columns of a file in a row, where nothing is aligned.
+    fn rowWidth(self, &call base.Call, files Files, index usize) i64 {
+        const item = files.Items[index]
+        var width = item.Width
+        if self.Numbers { width += asColumns(digitsOf(item.Number) if item.Known else 1) + 1 }
+        if self.Blocks {
+            var text = kernel.New()
+            self.addBlocks(&text, item)
+            width += asColumns(call.WidthOf(text, 0, len(text))) + 1
+        }
+        if self.Context { width += asColumns(len(self.contextOf(files, item))) + 1 }
+        if self.signOf(item) != 0 { width += 1 }
+        width
+    }
+
+    // Files in as many columns as fit in a line.
+    fn showTable(
+        &self, &call base.Call, files Files, &out base.Writer, &colors Colors, widths Widths
+    ) void {
+        const count = len(files.Order)
+        var sizes = array.New<i64>()
+        sizes.Reserve(count)
+        for index in files.Order { sizes.Push(self.widthOf(files, files.Items[index], widths)) }
+        // A column takes three places at least.
+        const room = usize.From(self.LineWidth / 3 + (1 if self.LineWidth % 3 != 0 else 0)) else { count }
+        const most = room if room < count else count
+        var columns = array.New<i64>()
+        const down = self.Format == InColumns
+        var wide = most
+        while wide > 1 {
+            if self.fits(&columns, sizes, wide, down) { break }
+            wide -= 1
+        }
+        if wide <= 1 {
+            wide = 1
+            discard self.fits(&columns, sizes, 1, down)
+        }
+        const rows = count / wide + (1 if count % wide != 0 else 0)
+        for row in 0..rows {
+            var at i64 = 0
+            var end i64 = 0
+            var column usize = 0
+            var place = row if down else row * wide
+            while place < count && column < wide {
+                if column > 0 { self.moveTo(&out, end, at) }
+                colors.AddNormal(&out.Held)
+                self.showShort(&call, files, &out, &colors, files.Order[place], widths, at)
+                end = at + sizes[place]
+                at += columns[column]
+                column += 1
+                place += rows if down else 1
+            }
+            out.Held.Push(self.LineEnd)
+            out.Pass()
+        }
+    }
+
+    // Finds the widths for a number of columns, and whether they fit in a line.
+    fn fits(self, &columns array.Array<i64>, sizes [i64], wide usize, down bool) bool {
+        const count = len(sizes)
+        const rows = count / wide + (1 if count % wide != 0 else 0)
+        columns.Clear()
+        var total i64 = 0
+        for _ in 0..wide {
+            columns.Push(3)
+            total += 3
+        }
+        for index in 0..count {
+            const column = index / rows if down else index % wide
+            const size = sizes[index] + (0 if column == wide - 1 else 2)
+            if isWider(size, columns[column]) {
+                total += size - columns[column]
+                columns[column] = size
+                if !isWider(self.LineWidth, total) return false
+            }
+        }
+        true
+    }
+
+    // Goes from one place in a line to another, with tabs where they save something.
+    fn moveTo(self, &out base.Writer, from i64, to i64) void {
+        if from < 0 return
+        var at = from
+        while at < to {
+            if self.Tab > 0 && to / self.Tab > (at + 1) / self.Tab {
+                out.Held.Push(9)
+                at += self.Tab - at % self.Tab
+            } else {
+                out.Held.Push(32)
+                at += 1
+            }
+        }
+    }
+
+    fn showLong(
+        &self, &call base.Call, files Files, &out base.Writer, &colors Colors, &times TimeStyle
+    ) void {
+        const widths = self.widthsOf(&call, files)
+        for place in 0..len(files.Order) {
+            const item = files.Items[files.Order[place]]
+            var line = out.Total + u64.From(len(out.Held))
+            if self.Dired { out.Held.AddText("  ") }
+            colors.AddNormal(&out.Held)
+            self.addFront(files, &out, item, widths, true)
+            addMode(&out.Held, item, files.AnyMark)
+            out.Held.Push(32)
+            if item.Known {
+                out.Held.AddNumber(u64.From(item.Links), widths.Links)
+            } else {
+                addRight(&out.Held, kernel.FromText("?"), widths.Links)
+            }
+            out.Held.Push(32)
+            if self.ShowUser { self.addPerson(&out.Held, item, item.User, false, widths.User) }
+            if self.ShowGroup { self.addPerson(&out.Held, item, item.Group, true, widths.Group) }
+            if self.ShowAuthor { self.addPerson(&out.Held, item, item.User, false, widths.Author) }
+            if self.Context {
+                const text = self.contextOf(files, item)
+                addLeft(&out.Held, text, widths.Context)
+                out.Held.Push(32)
+            }
+            // Places on the line are counted from the last name of a person or label.
+            if self.ShowUser || self.ShowGroup || self.ShowAuthor || self.Context {
+                line = out.Total + u64.From(len(out.Held))
+            }
+            self.addSize(&out.Held, item, widths)
+            out.Held.Push(32)
+            if item.Known && item.HasTime {
+                times.Add(&out.Held, item.Time)
+            } else {
+                addRight(&out.Held, kernel.FromText("?"), times.Width)
+            }
+            out.Held.Push(32)
+            const start = i64.From(out.Total + u64.From(len(out.Held)) - line) else { 0 }
+            self.showName(&call, files, &out, &colors, item, start)
+            if item.Kind == 0xa000 {
+                if item.TargetTo > item.TargetFrom {
+                    out.Held.AddText(" -> ")
+                    self.showTarget(&call, files, &out, &colors, item, start + bytesOf(files, item) + 4)
+                    if item.Followed {
+                        const sign = signOfMode(item.TargetMode, true, self.Signs)
+                        if sign != 0 { out.Held.Push(sign) }
+                    }
+                }
+            } else {
+                const sign = self.signOf(item)
+                if sign != 0 { out.Held.Push(sign) }
+            }
+            out.Held.Push(self.LineEnd)
+            out.Pass()
+        }
+    }
+
+    // The name that a link leads to.
+    fn showTarget(
+        &self, &call base.Call, files Files, &out base.Writer, &colors Colors, item Item, start i64
+    ) void {
+        var text = kernel.New()
+        const styled = call.AddStyled(
+            &text, files.Targets, item.TargetFrom, item.TargetTo, self.Style, self.marks, self.HideOdd
+        )
+        var colored = false
+        if colors.On {
+            var look = Missing
+            if item.Followed && item.TargetMode != 0 {
+                look = colors.Of(
+                    item.TargetMode & 0xf000, item.TargetMode & 0xfff, true, item.TargetLinks, false
+                )
+            } else {
+                if !colors.Shows(Missing) { look = Orphan }
+            }
+            const name = files.Targets.Part(item.TargetFrom, item.TargetTo)
+            colored = colors.Start(&out.Held, look, name)
+        }
+        if self.Linked {
+            var path = files.Targets.Part(item.TargetFrom, item.TargetTo)
+            if path[0] != 47 {
+                path = folderOf(files.PathOf(item.Start, item.End))
+                join(&path, files.Targets.Part(item.TargetFrom, item.TargetTo))
+            }
+            self.addLink(&call, &out, path)
+        }
+        out.Held.Add(text)
+        if self.Linked { closeLink(&out.Held) }
+        self.endName(&out, &colors, colored, start, asColumns(len(text)))
+    }
+
+    fn addPerson(self, &out kernel.Block, item Item, number u32, isGroup bool, width usize) void {
+        if !item.Known {
+            addLeft(&out, kernel.FromText("?"), width)
+            out.Push(32)
+            return
+        }
+        const at = self.known(number, isGroup)
+        const bare = self.groups[at].Bare if isGroup else self.users[at].Bare
+        const size = self.groups[at].Width if isGroup else self.users[at].Width
+        if bare { for _ in size..width { out.Push(32) } }
+        if isGroup {
+            out.Add(self.groups[at].Name)
+        } else {
+            out.Add(self.users[at].Name)
+        }
+        if !bare { for _ in size..width { out.Push(32) } }
+        out.Push(32)
+    }
+
+    fn addSize(self, &out kernel.Block, item Item, widths Widths) void {
+        if !item.Known {
+            addRight(&out, kernel.FromText("?"), widths.Size)
+            return
+        }
+        if item.Kind == 0x2000 || item.Kind == 0x6000 {
+            const left = widths.Size - 2 - widths.Minor
+            out.AddNumber(u64.From(item.Major), left)
+            out.AddText(", ")
+            out.AddNumber(u64.From(item.Minor), widths.Minor)
+            return
+        }
+        if self.FileScale.IsPlain() {
+            out.AddNumber(item.Size, widths.Size)
+            return
+        }
+        var text = kernel.New()
+        self.FileScale.Add(&text, item.Size, self.collation)
+        addRight(&out, text, widths.Size)
+    }
+}
+
+fn addMode(&out kernel.Block, item Item, anyMark bool) void {
+    out.Push(match item.Kind {
+        0x8000: 45
+        0x4000: 100
+        0xa000: 108
+        0x1000: 112
+        0xc000: 115
+        0x6000: 98
+        0x2000: 99
+        _: 63
+    })
+    if !item.Known {
+        out.AddText("?????????")
+        if anyMark { out.Push(32) }
+        return
+    }
+    const rights = item.Rights
+    addThree(&out, rights >> 6, (rights & 0x800) != 0, 115)
+    addThree(&out, rights >> 3, (rights & 0x400) != 0, 115)
+    addThree(&out, rights, (rights & 0x200) != 0, 116)
+    if anyMark { out.Push(item.Mark if item.Mark != 0 else 32) }
+}
+
+fn addThree(&out kernel.Block, rights u32, special bool, letter u8) void {
+    out.Push(114 if (rights & 4) != 0 else 45)
+    out.Push(119 if (rights & 2) != 0 else 45)
+    const runs = (rights & 1) != 0
+    if special {
+        out.Push(letter if runs else letter - 32)
+    } else {
+        out.Push(120 if runs else 45)
+    }
+}
+
+fn closeLink(&out kernel.Block) void {
+    out.Push(27)
+    out.AddText("]8;;")
+    out.Push(7)
+}
+
+fn addEncoded(&out kernel.Block, byte u8) void {
+    const letter = byte | 32
+    if letter >= 97 && letter <= 122 || byte >= 45 && byte <= 57 || byte == 95 || byte == 126 {
+        out.Push(byte)
+        return
+    }
+    const digits = kernel.FromText("0123456789abcdef")
+    out.Push(37)
+    out.Push(digits[usize.From(byte >> 4)])
+    out.Push(digits[usize.From(byte & 15)])
+}
+
+// The name of a file from the root, without links on the way. What is not there keeps its name.
+fn wholePath(folder i32, path kernel.Block) kernel.Block {
+    const flags = kernel.OnlyPlace
+    match kernel.Open(folder, path, flags, 0) {
+        Ok(file): {
+            var name = kernel.FromText("/proc/self/fd/")
+            const number = u64.From(file) else { return path.Copy() }
+            name.AddNumber(number, 0)
+            const found = kernel.LinkTarget(kernel.Here, name) else { path.Copy() }
+            discard kernel.Close(file)
+            return found
+        }
+        Err(_): {}
+    }
+    if path.IsEmpty() || path.Same(kernel.FromText("/")) return path.Copy()
+    var above = wholePath(folder, folderOf(path))
+    var name = baseOf(path)
+    const target = kernel.LinkTarget(folder, path) else { kernel.New() }
+    if !target.IsEmpty() && !target.Same(name) {
+        if target[0] == 47 return target
+        name = target.Copy()
+    }
+    join(&above, name)
+    above
+}

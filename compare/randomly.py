@@ -144,3 +144,94 @@ def make_sort(source, sets, folder, environment):
     if "-c" in words:
         names = names[:1]
     return both(sets, folder, environment, "sort", words + names, language(source), b"")
+
+
+FILES = [
+    "echo a >a", "echo b >b", "mkdir d", "mkdir -p e/d", "echo x >d/x", "echo y >e/d/x", "echo a >d/a", "ln -s a l",
+    "ln -s l m", "ln -s d k", "ln -s none n", "ln -s d/x o", "ln a h", "ln a d/h", "ln -s ../a d/l", "mkfifo p",
+    "ln -s q q", "chmod 755 b", "chmod 400 b", "chmod 000 b", "chmod 500 e", "chmod 6711 a", "chmod 700 d",
+    "touch -d 2001-02-03 a", "touch -d 2002-02-03 b", "touch -d 2001-02-03 d d/x", "echo s >a~", "echo t >b.~3~",
+    "ln -s ../d d/s", "echo z >'z z'", "touch -hd 2001-02-03 l", "mkdir -m 1777 t", "echo 1 >t/1",
+]
+NAMES = [
+    "a", "b", "d", "e", "l", "m", "k", "n", "o", "h", "p", "q", "t", "d/x", "d/a", "d/h", "d/l", "e/d", "e/x", "./a",
+    "d/", "d/.", "k/", "k/x", "a~", "a/", "new", "new/", "new/x", "'z z'", "none/x", "e/d/x", "b/", "l/", "$PWD/a",
+]
+COPY = [
+    "-r", "-r", "-r", "-a", "-p", "-d", "-P", "-L", "-H", "-f", "-n", "-u", "-l", "-s", "-b", "-v", "-v", "-T", "-x",
+    "-i", "-t e", "-t d", "--parents", "--remove-destination", "--backup=numbered", "--backup=simple", "--backup=none",
+    "--update=none", "--update=all", "--update=none-fail", "--preserve=links", "--preserve=mode", "--preserve=timestamps",
+    "--preserve=all", "--no-preserve=mode", "--no-preserve=links", "--no-preserve=all", "--attributes-only",
+    "--strip-trailing-slashes", "--copy-contents", "--keep-directory-symlink", "--sparse=always", "--sparse=never",
+    "--reflink=never", "--debug", "-S .k",
+]
+
+
+def is_known(one, two):
+    """GNU cp removes or renames a file before it notices that it was about to copy it onto itself, or
+    that it cannot make a link. Mine refuses first."""
+    if b"can make relative symbolic links only" in one[2] and one[:3] == two[:3]:
+        return True
+    return b"cannot open" in one[2] and b"are the same file" in two[2] and one[0] == two[0]
+
+
+def line_cp(source):
+    """A line that makes files and copies some of them, once or twice."""
+    parts = [one for one in FILES if source.random() < 0.55]
+    for _ in range(source.choice((1, 1, 2))):
+        words = source.sample(COPY, source.randrange(0, 5))
+        names = [source.choice(NAMES) for _ in range(source.choice((1, 2, 2, 2, 2, 2, 3, 3, 4)))]
+        # Reading or writing a pipe that has no other end would never finish.
+        if not {"-r", "-a"} & set(words) or "--copy-contents" in words:
+            names = ["b" if one == "p" else one for one in names]
+        if names[-1] == "p":
+            names[-1] = "new"
+        reply = source.choice(("yes", "yes n", ":"))
+        parts.append(" ".join([reply, "|", "cp"] + words + names) + "; echo $?")
+    return "; ".join(parts)
+
+
+SHOWN = [
+    "echo aa >a", "seq 300 >b", "mkdir d", "mkdir -p e/f; seq 9 >e/f/x", "touch d/x d/.y", "ln -s a l", "ln -s d k",
+    "ln -s nothing m", "mkfifo p", "ln -s o o", "touch 'x y'", "touch \"it's\"", "touch $'n\\nl'", "touch $'t\\tb'",
+    "touch $'\\x01'", "touch $'\\xff'", "touch \u00e8 \u3042\u3044", "touch .h .a~ a~", "mkdir 'z z' .q", "ln a h",
+    "chmod 755 a", "chmod 4755 b", "chmod 1777 d", "chmod 777 e", "chmod 444 d", "truncate -s 5000000 big", "touch A a1 a10 a2",
+    "touch x.tar x.tar.gz y.JPG .z.c", "touch B.txt a_b a-b 1 02", "chmod 2750 e", "mkdir w; cd w; seq 40 | xargs touch; cd ..",
+    "ln -s /dev/null u", "ln -s ../d d/up", "touch '$v' '#c' '~t' '=e' 'a\"b'", "chmod 000 a", "mkdir 'c:d' $'g\\nh'",
+]
+SHOW = [
+    "-l", "-l", "-l", "-a", "-A", "-R", "-F", "-s", "-1", "-C", "-C", "-x", "-m", "-r", "-t", "-S", "-X", "-v", "-U", "-f", "-g",
+    "-o", "-G", "-n", "-h", "--si", "-k", "-p", "-q", "-Q", "-b", "-N", "-d", "-L", "-H", "-B", "-D", "-Z", "--author",
+    "--color", "--color", "--color", "--file-type", "--group-directories-first", "--hyperlink", "--zero", "--full-time",
+    "--sort=width", "--sort=version", "--sort=none", "--time-style=long-iso", "--time-style=iso", "--time-style=+%d%b",
+    "--block-size=1K", "--block-size=M", "--block-size=\\'1", "--block-size=human", "-w 0", "-w 20", "-w 40", "-w 7",
+    "-T 0", "-T 4", "-I '*a*'", "--hide='[a-d]*'", "--indicator-style=none", "--show-control-chars",
+    "--quoting-style=shell", "--quoting-style=shell-escape", "--quoting-style=shell-escape", "--quoting-style=c-maybe",
+    "--quoting-style=locale", "--quoting-style=shell-always", "--dereference-command-line-symlink-to-dir",
+]
+SHOW_COLORS = [
+    "di=1", "ln=target", "ln=36", "or=7", "mi=8", "ex=32", "su=3", "sg=4", "st=5", "ow=6", "tw=9", "*.tar=31", "*a=33",
+    "*.JPG=35", "mh=44", "fi=2", "no=1", "rs=0", "ec=E", "lc=<:rc=>", "cl=K", "di=0", "or=0", "pi=40", "cd=41",
+]
+SHOW_NAMES = [
+    "a", "b", "d", "e", "k", "l", "m", "p", "'x y'", "d/x", "e/f", ".", "none", "d/", "k/", "u", "o", "'z z'", "w", "$PWD", "*",
+]
+
+
+def line_ls(source):
+    """A line that makes files and shows them."""
+    parts = [one for one in SHOWN if source.random() < 0.35]
+    # The times of the files must be the same in both runs, and so must be their order.
+    parts.append("find . -exec touch -h -d @1000000000.5 {} +; touch -d @1000000000.5 ..")
+    for name in "adbpe":
+        if source.random() < 0.5:
+            parts.append(f"touch -h -c -d @{source.choice((1, 981173106, 981173107, 1100000000, 4000000000))} {name}")
+    if source.random() < 0.4:
+        parts.append("export TERM=xterm")
+    if source.random() < 0.4:
+        parts.append(f"export LS_COLORS='{':'.join(source.sample(SHOW_COLORS, source.randrange(1, 7)))}'")
+    for _ in range(2):
+        words = source.sample(SHOW, source.randrange(0, 6))
+        names = [source.choice(SHOW_NAMES) for _ in range(source.choice((0, 0, 0, 1, 1, 2, 3)))]
+        parts.append(" ".join(["ls"] + words + names) + "; echo $?")
+    return "; ".join(parts)

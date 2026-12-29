@@ -1,0 +1,68 @@
+package userland.core
+
+import userland.base
+import userland.kernel
+
+const backupNone i32 = 0
+const backupSimple i32 = 1
+const backupExisting i32 = 2
+const backupNumbered i32 = 3
+
+// The name a file is kept under before something takes its place.
+fn backupName(folder i32, name kernel.Block, way i32, suffix kernel.Block) kernel.Block {
+    var end = len(name)
+    while end > 1 && name[end - 1] == 47 { end -= 1 }
+    var out = name.Part(0, end)
+    if way != backupSimple {
+        const last = lastBackup(folder, out)
+        if last > 0 || way == backupNumbered {
+            out.AddText(".~")
+            out.AddNumber(last + 1, 0)
+            out.Push(126)
+            return out
+        }
+    }
+    out.Add(suffix)
+    out
+}
+
+// The highest number of the numbered backups of a file, or 0.
+fn lastBackup(folder i32, name kernel.Block) u64 {
+    const start = kernel.FindLast(name, 0, len(name), 47)
+    const short = name.Part(start + 1 if start < len(name) else 0, len(name))
+    const above = name.Part(0, start + 1) if start < len(name) else kernel.FromText(".")
+    const open = kernel.Open(folder, above, kernel.OnlyFolder, 0) else { return 0 }
+    const found = kernel.List(open) else {
+        discard kernel.Close(open)
+        return 0
+    }
+    discard kernel.Close(open)
+    var last u64 = 0
+    for entry in found.Entries {
+        const one = found.Name(entry)
+        const size = len(one)
+        if size < len(short) + 4 || kernel.Compare(one, 0, len(short), short, 0, len(short)) != 0 { continue }
+        if one[len(short)] != 46 || one[len(short) + 1] != 126 || one[size - 1] != 126 { continue }
+        var number u64 = 0
+        var good = one[len(short) + 2] != 48
+        for at in len(short) + 2..size - 1 {
+            const byte = one[at]
+            if byte < 48 || byte > 57 || number > 99999999999999999 {
+                good = false
+                break
+            }
+            number = number * 10 + u64.From(byte - 48)
+        }
+        if good && number > last { last = number }
+    }
+    last
+}
+
+// Reads the word of --backup, or the variable that stands for it. Below zero it is wrong, and a
+// message was printed.
+fn readBackup(&call base.Call, option String, word kernel.Block) i32 {
+    call.Choose(option, word, ["none", "off", "simple", "never", "existing", "nil", "numbered", "t"], [
+            backupNone, backupNone, backupSimple, backupSimple, backupExisting, backupExisting, backupNumbered,
+            backupNumbered
+        ])
+}

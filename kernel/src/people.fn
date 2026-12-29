@@ -1,0 +1,36 @@
+package userland.kernel
+
+extern c fn userOf(number u32) *const *const u8 as getpwuid
+extern c fn groupOf(number u32) *const *const u8 as getgrgid
+
+// The name of a user, or nothing when the system knows none for the number.
+fn UserName(number u32) Block {
+    // SAFETY: abi: the first field of struct passwd is the name, a text that ends in a zero and stays
+    // until the next call.
+    unsafe {
+        const found = userOf(number)
+        if isNull(found) return New()
+        return textAt(*found)
+    }
+}
+
+// The name of a group, or nothing when the system knows none for the number.
+fn GroupName(number u32) Block {
+    // SAFETY: abi: the first field of struct group is the name, a text that ends in a zero and stays
+    // until the next call.
+    unsafe {
+        const found = groupOf(number)
+        if isNull(found) return New()
+        return textAt(*found)
+    }
+}
+
+// The name of this computer.
+fn HostName() Block {
+    var names [390]u8 = [0; 390]
+    // SAFETY: bounds: struct utsname has six texts of 65 bytes, and the second is the name.
+    unsafe {
+        if syscall("uname", addressOf(names[0])) < 0 return New()
+        return textAt(addressOf(names[65]))
+    }
+}

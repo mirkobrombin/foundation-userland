@@ -1,0 +1,22 @@
+package userland.base
+
+import userland.kernel
+
+methods Call {
+    // Asks a question and reads a line of the input. True is a yes in the language of the user. It
+    // reads byte by byte, so that the rest of the input stays for whoever comes after.
+    fn Ask(&self, question kernel.Block) bool {
+        var line = self.Name()
+        line.AddText(": ")
+        line.Add(question)
+        line.AddText("? ")
+        discard kernel.Write(self.Err, line, 0, len(line))
+        var answer = kernel.New()
+        var more = true
+        while more {
+            const size = kernel.Read(self.In, &answer, 1) else { 0 }
+            more = size > 0 && answer[len(answer) - 1] != 10
+        }
+        !answer.IsEmpty() && kernel.SaysYes(answer[0])
+    }
+}

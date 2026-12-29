@@ -7,6 +7,8 @@ import userland.kernel
 const sortKey i32 = 401
 const parallelKey i32 = 402
 const batchKey i32 = 403
+// The number of the error of a process that has too many files open.
+const tooMany i32 = 24
 const compressKey i32 = 404
 const sourceKey i32 = 405
 const checkKey i32 = 406
@@ -49,7 +51,7 @@ fn sortOptions() array.Array<base.Known> {
     known
 }
 
-const sortHelp String = " [OPTION]... [FILE]...\n   or: sort [OPTION]... --files0-from=F\nWrites the lines of all files in order. Without a FILE, or for the name -, it reads the input.\n\nWhat is compared:\n  -b, --ignore-leading-blanks   skip blanks at the start\n  -d, --dictionary-order        look only at letters, digits and blanks\n  -f, --ignore-case             take small letters for capitals\n  -g, --general-numeric-sort    compare numbers, also with an exponent\n  -h, --human-numeric-sort      compare numbers such as 2K and 1G\n  -i, --ignore-nonprinting      look only at printable characters\n  -k, --key=KEY                 compare a part of the line; may be given many times\n  -M, --month-sort              compare names of months\n  -n, --numeric-sort            compare numbers\n  -R, --random-sort             mix the lines, equal ones together\n      --random-source=FILE      take the chance from FILE\n  -r, --reverse                 the other way round\n      --sort=WORD               general-numeric, human-numeric, month, numeric, random or version\n  -t, --field-separator=SEP     SEP stands between fields, in place of blanks\n  -V, --version-sort            compare numbers inside of text, as in names with versions\n\nWhat is done:\n  -c, --check                   say whether the lines are in order\n  -C, --check=quiet             the same without a message\n  -m, --merge                   put together files that are in order already\n  -o, --output=FILE             write to FILE, which may be one of those read\n  -s, --stable                  leave lines with equal keys as they came\n  -u, --unique                  write one line for each group of equal ones\n  -z, --zero-terminated         lines end in a zero byte\n      --files0-from=F           read the names of the files from F, each ended by a zero byte\n\nHow it works:\n  -S, --buffer-size=SIZE        memory to use, with %, b, K, M, G, T and so on\n  -T, --temporary-directory=DIR where to put what does not fit, in place of $TMPDIR or /tmp\n      --parallel=N              threads to use, in place of one for each processor up to 8\n      --batch-size=N, --compress-program=PROG   accepted and without effect\n\n      --help                    show this help\n      --version                 show the version\n\nKEY is F[.C][LETTERS][,F[.C][LETTERS]]: the field and character where the part starts and ends,\ncounted from 1. LETTERS are some of bdfghiMnRrV and count only for this part.\n"
+const sortHelp String = " [OPTION]... [FILE]...\n   or: sort [OPTION]... --files0-from=F\nWrites the lines of all files in order. Without a FILE, or for the name -, it reads the input.\n\nWhat is compared:\n  -b, --ignore-leading-blanks   skip blanks at the start\n  -d, --dictionary-order        look only at letters, digits and blanks\n  -f, --ignore-case             take small letters for capitals\n  -g, --general-numeric-sort    compare numbers, also with an exponent\n  -h, --human-numeric-sort      compare numbers such as 2K and 1G\n  -i, --ignore-nonprinting      look only at printable characters\n  -k, --key=KEY                 compare a part of the line; may be given many times\n  -M, --month-sort              compare names of months\n  -n, --numeric-sort            compare numbers\n  -R, --random-sort             mix the lines, equal ones together\n      --random-source=FILE      take the chance from FILE\n  -r, --reverse                 the other way round\n      --sort=WORD               general-numeric, human-numeric, month, numeric, random or version\n  -t, --field-separator=SEP     SEP stands between fields, in place of blanks\n  -V, --version-sort            compare numbers inside of text, as in names with versions\n\nWhat is done:\n  -c, --check                   say whether the lines are in order\n  -C, --check=quiet             the same without a message\n  -m, --merge                   put together files that are in order already\n  -o, --output=FILE             write to FILE, which may be one of those read\n  -s, --stable                  leave lines with equal keys as they came\n  -u, --unique                  write one line for each group of equal ones\n  -z, --zero-terminated         lines end in a zero byte\n      --files0-from=F           read the names of the files from F, each ended by a zero byte\n\nHow it works:\n  -S, --buffer-size=SIZE        memory to use, with %, b, K, M, G, T and so on\n  -T, --temporary-directory=DIR where to put what does not fit, in place of $TMPDIR or /tmp\n      --parallel=N              threads to use, in place of one for each processor up to 8\n      --batch-size=N            merge up to N files at once\n      --compress-program=PROG   accepted and without effect\n\n      --help                    show this help\n      --version                 show the version\n\nKEY is F[.C][LETTERS][,F[.C][LETTERS]]: the field and character where the part starts and ends,\ncounted from 1. LETTERS are some of bdfghiMnRrV and count only for this part.\n"
 
 struct Sorter {
     rules Rules
@@ -62,6 +64,8 @@ struct Sorter {
     folders array.Array<kernel.Block>
     // Parts that did not fit in memory, each in order.
     parts array.Array<i32>
+    // How many files are merged at once at most, or 0 for as many as can be open.
+    batch usize
     out base.Writer
     // The name given with -o.
     target kernel.Block
@@ -79,6 +83,7 @@ fn Sort(&call base.Call, given [String]) i32 {
     var owns = array.New<bool>()
     var check = 0
     var merge = false
+    var batch usize = 0
     var end u8 = 10
     var output = kernel.New()
     var hasOutput = false
@@ -163,7 +168,17 @@ fn Sort(&call base.Call, given [String]) i32 {
             const wanted = readNumber(one.Value, 0)
             hands = usize.From(wanted.Value) if wanted.Value < 64 else 64
         }
-        if key == batchKey && !goodCount(&call, "batch-size", one.Value, 2) return 2
+        if key == batchKey {
+            if !goodCount(&call, "batch-size", one.Value, 2) return 2
+            const wanted = readNumber(one.Value, 0)
+            const free = kernel.MostFiles() - 3
+            if wanted.Value > free {
+                discard failWord(&call, "--batch-size argument ", one.Value, " too large", true)
+                call.WarnText(f"maximum --batch-size argument with current rlimit is ${free}")
+                return 2
+            }
+            batch = usize.From(wanted.Value)
+        }
     }
     if listed {
         if !read.Names.IsEmpty() {
@@ -237,7 +252,7 @@ fn Sort(&call base.Call, given [String]) i32 {
         hands = cores if cores < 8 else 8
     }
     var sorter = Sorter {
-        rules = $rules text = kernel.New() end = end limit = limit hands = hands folders = $folders parts = array.New<i32>()
+        rules = $rules text = kernel.New() end = end limit = limit hands = hands folders = $folders parts = array.New<i32>() batch = batch
         out = base.NewWriter(target) target = $output toFile = hasOutput
     }
     var code = 0
@@ -837,9 +852,18 @@ methods Sorter {
 
     // Puts the lines in order that stand before a position, and writes them to a file of their own.
     fn putAside(&self, &call base.Call, size usize) i32 {
+        // Half of the files that may be open at once are enough for the merge at the end.
+        const open = kernel.MostFiles() / 2
+        const most = self.batch if self.batch > 0 else usize.From(open)
+        if len(self.parts) >= 2 && len(self.parts) >= most {
+            var names = array.New<kernel.Block>()
+            for _ in self.parts { names.Push(self.folders[0].Copy()) }
+            const code = self.gather(&call, &names)
+            if code != 0 return code
+        }
         const folder = self.folders[len(self.parts) % len(self.folders)].Copy()
         const file = kernel.Spare(folder) else code {
-            return failFile(&call, "cannot create temporary file in ", folder, code)
+            return failWord(&call, "cannot create temporary file in ", folder, ": " + kernel.Message(code), false)
         }
         self.parts.Push(file)
         const target = replace self.out with base.NewWriter(file)
@@ -925,24 +949,79 @@ methods Sorter {
 
     fn mergeFiles(&self, &call base.Call, names [kernel.Block], target i32, cut bool) i32 {
         const facts = kernel.About(target) else code { return failFile(&call, "write failed: ", names[0], code) }
-        for name in names {
-            const file = call.OpenInput(name) else code { return failFile(&call, "open failed: ", name, code) }
-            var given = file
-            // An input that is the output too is copied, since writing would overwrite it.
-            if cut && facts.IsFile() {
-                const read = kernel.About(file) else code { return failFile(&call, "read failed: ", name, code) }
-                if read.SameFile(facts) {
-                    const copy = copyAside(file, self.folders[0]) else code {
-                        return failFile(&call, "cannot create temporary file in ", self.folders[0], code)
+        // The names of the parts, for messages.
+        var given = array.New<kernel.Block>()
+        var at usize = 0
+        while at < len(names) {
+            if self.batch > 0 && len(self.parts) == self.batch {
+                const code = self.gather(&call, &given)
+                if code != 0 return code
+            }
+            const name = names[at].Copy()
+            var full = false
+            match self.openPart(call, name, facts, cut) {
+                Ok(file): {
+                    self.parts.Push(file)
+                    given.Push($name)
+                    at += 1
+                }
+                Err(code): {
+                    if code != tooMany || len(self.parts) < 2 {
+                        return failFile(&call, "open failed: ", names[at], code)
                     }
-                    call.CloseInput(file)
-                    given = copy
+                    full = true
                 }
             }
-            self.parts.Push(given)
+            if full {
+                // No more files can be open. The last ones wait when even the file for the others has no room.
+                while len(self.parts) > 2 && !self.hasRoom() {
+                    const last = self.parts.Pop() else { return 2 }
+                    given.Truncate(len(self.parts))
+                    call.CloseInput(last)
+                    at -= 1
+                }
+                const code = self.gather(&call, &given)
+                if code != 0 return code
+            }
         }
         if cut { discard kernel.SetSize(target, 0) }
-        self.mergeParts(&call, names)
+        self.mergeParts(&call, given)
+    }
+
+    fn openPart(self, call base.Call, name kernel.Block, target kernel.Facts, cut bool) Result<i32, i32> {
+        const file = call.OpenInput(name)?
+        if !cut || !target.IsFile() return .Ok(file)
+        // An input that is the output too is copied, since writing would overwrite it.
+        const facts = kernel.About(file)?
+        if !facts.SameFile(target) return .Ok(file)
+        const copy = copyAside(file, self.folders[0])
+        call.CloseInput(file)
+        copy
+    }
+
+    // Whether one more file can be open.
+    fn hasRoom(self) bool {
+        const file = kernel.Spare(self.folders[0]) else code { return code != tooMany }
+        discard kernel.Close(file)
+        true
+    }
+
+    // Merges all parts into one file without a name, which takes their place.
+    fn gather(&self, &call base.Call, &names array.Array<kernel.Block>) i32 {
+        const folder = self.folders[0].Copy()
+        const file = kernel.Spare(folder) else code {
+            return failWord(&call, "cannot create temporary file in ", folder, ": " + kernel.Message(code), false)
+        }
+        const target = replace self.out with base.NewWriter(file)
+        const code = self.mergeParts(&call, names)
+        self.out = $target
+        if code != 0 return code
+        discard kernel.Seek(file, 0, kernel.FromStart)
+        self.parts.Clear()
+        self.parts.Push(file)
+        names.Clear()
+        names.Push($folder)
+        0
     }
 
     fn mergeParts(&self, &call base.Call, names [kernel.Block]) i32 {

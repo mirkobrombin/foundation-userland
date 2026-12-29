@@ -11,6 +11,7 @@ measured with programs that do nothing else.
 import argparse
 import os
 import random
+import shutil
 import statistics
 import subprocess
 import sys
@@ -51,6 +52,30 @@ def cases(folder):
     yield "start: true", ["true"], null, 200
     yield "start: cat of 2 kB", ["cat", small], null, 200
     yield "start: wc of 2 kB", ["wc", small], null, 200
+    tree = os.path.join(folder, "tree")
+    source = random.Random(5)
+    for number in range(60):
+        inner = os.path.join(tree, str(number % 6), str(number))
+        os.makedirs(inner, exist_ok=True)
+        for index in range(50):
+            with open(os.path.join(inner, f"{index}.txt"), "wb") as file:
+                file.write(data[: source.choice((20, 200, 1000, 2000, 8000, 20000))])
+    made = os.path.join(folder, "made")
+    yield "start: cp of 2 kB", ["cp", small, copy], null, 200
+    yield "cp -r of 3000 files", ["cp", "-r", tree, made], "fresh", 1
+    yield "cp -a of 3000 files", ["cp", "-a", tree, made], "fresh", 1
+    many = os.path.join(folder, "many")
+    os.mkdir(many)
+    names = text(400000).decode(errors="ignore").split()
+    for index in range(20000):
+        with open(os.path.join(many, f"{names[index]}-{index}"), "wb") as file:
+            file.write(data[: source.choice((0, 20, 200))])
+    yield "start: ls of 6 names", ["ls", tree], null, 200
+    yield "ls of 20000 files", ["ls", many], null, 3
+    yield "ls -l of 20000 files", ["ls", "-l", many], null, 1
+    yield "ls --color of 20000 files", ["ls", "--color=always", "-C", "-w", "100", many], null, 1
+    yield "ls -t of 20000 files", ["ls", "-t", many], null, 1
+    yield "ls -lR of 3000 files", ["ls", "-lR", tree], null, 5
     yield "cat to a file", ["cat", big], copy, 1
     yield "cat to a pipe", ["cat", big], "pipe", 1
     yield "cat -n", ["cat", "-n", big], null, 1
@@ -84,8 +109,12 @@ def cases(folder):
 
 def once(programs, words, out, times):
     program = os.path.join(programs, words[0])
-    environment = {"LC_ALL": LANGUAGE, "PATH": "/usr/bin"}
+    environment = {"LC_ALL": LANGUAGE, "PATH": "/usr/bin", "TERM": "xterm"}
     reader = None
+    if out == "fresh":
+        # The last word is a folder that must not be there.
+        shutil.rmtree(words[-1], ignore_errors=True)
+        out = os.open(os.devnull, os.O_WRONLY)
     if out == "pipe":
         reader = subprocess.Popen(["cat"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
         target = reader.stdin.fileno()

@@ -1,0 +1,421 @@
+package userland.core
+
+import std.array
+import userland.base
+import userland.kernel
+
+// A file to show.
+struct Item {
+    // Its name stands in Lister.names, with a zero after it.
+    Start usize
+    End usize
+    // The kind, as the upper bits of a mode have it, or 0.
+    Kind u32
+    // The other fields are filled. Without that the file could not be asked, or did not have to be.
+    Known bool = false
+    Rights u32 = 0
+    Links u32 = 0
+    User u32 = 0
+    Group u32 = 0
+    Major u32 = 0
+    Minor u32 = 0
+    Number u64 = 0
+    Size u64 = 0
+    Blocks u64 = 0
+    Time kernel.Moment
+    HasTime bool = false
+    // The name as it is shown, in Lister.shown.
+    From usize = 0
+    To usize = 0
+    // Its width in columns. One below zero stands for a name that has none, and counts as it does
+    // in GNU ls.
+    Width i64 = 0
+    Quoted bool = false
+    // What a link leads to, in Lister.targets, and its mode, or 0 when nothing is there.
+    TargetFrom usize = 0
+    TargetTo usize = 0
+    TargetMode u32 = 0
+    TargetLinks u32 = 0
+    // The target was looked for.
+    Followed bool = false
+    // + for more rights than the usual, . for a label of SELinux, or 0.
+    Mark u8 = 0
+    Capable bool = false
+    ContextFrom usize = 0
+    ContextTo usize = 0
+}
+
+// A folder to show later.
+struct Later {
+    Path kernel.Block
+    // It was given on the command line.
+    Given bool
+    // Not a folder, but the end of all that was found in the one before.
+    Closes bool
+}
+
+// Which links stand for what they lead to.
+const NoLinks i32 = 0
+const GivenFolders i32 = 1
+const GivenLinks i32 = 2
+const AllLinks i32 = 3
+
+const InColumns i32 = 0
+const Across i32 = 1
+const WithCommas i32 = 2
+const OnePerLine i32 = 3
+const LongLines i32 = 4
+
+const ByName i32 = 0
+const ByTime i32 = 1
+const BySize i32 = 2
+const ByVersion i32 = 3
+const ByEnding i32 = 4
+const ByWidth i32 = 5
+const Unsorted i32 = 6
+
+const WrittenTime i32 = 0
+const ChangedTime i32 = 1
+const ReadTime i32 = 2
+const BornTime i32 = 3
+
+const NoSigns i32 = 0
+const Slashes i32 = 1
+const KindSigns i32 = 2
+const AllSigns i32 = 3
+
+struct Person {
+    Number u32
+    Name kernel.Block
+    Width usize
+    // There is no name for the number.
+    Bare bool
+}
+
+// The files that are shown together.
+struct Files {
+    Names kernel.Block
+    // The names as they are shown.
+    Shown kernel.Block
+    // What links lead to, and labels.
+    Targets kernel.Block
+    Items array.Array<Item>
+    Order array.Array<usize>
+    // The folder they are in, or nothing for the files of the command line.
+    Path kernel.Block
+    Folder i32
+    AnyQuoted bool
+    AnyMark bool
+
+    // The name of a file with that of its folder.
+    fn PathOf(self, from usize, to usize) kernel.Block {
+        const name = self.Names.Part(from, to)
+        if self.Path.IsEmpty() || len(self.Path) == 1 && self.Path[0] == 46 || to > from && name[0] == 47 return name
+        var path = self.Path.Copy()
+        join(&path, name)
+        path
+    }
+}
+
+fn noFilesYet(folder i32) Files {
+    Files {
+        Names = kernel.New() Shown = kernel.New() Targets = kernel.New() Items = array.New<Item>()
+        Order = array.New<usize>() Path = kernel.New() Folder = folder AnyQuoted = false AnyMark = false
+    }
+}
+
+struct Lister {
+    // What was asked for.
+    Format i32
+    Sort i32
+    Time i32
+    Reverse bool
+    Links i32
+    // Names that start with a point: 0 not, 1 without . and .., 2 all.
+    Dots i32
+    Ignored array.Array<kernel.Block>
+    Hidden array.Array<kernel.Block>
+    Signs i32
+    Style i32
+    HideOdd bool
+    Numbers bool
+    Blocks bool
+    Context bool
+    ShowUser bool
+    ShowGroup bool
+    ShowAuthor bool
+    BareNumbers bool
+    Recurse bool
+    FoldersFirst bool
+    OnlyNames bool
+    Dired bool
+    Linked bool
+    LineWidth i64
+    Tab i64
+    LineEnd u8
+    BlockScale Scale
+    FileScale Scale
+    // The folders of the command line. They count for the widths of the files that are shown before them.
+    folders array.Array<Item>
+    foldersQuoted bool
+    // The work in hand.
+    later array.Array<Later>
+    // The folders on the way to the one in hand.
+    above array.Array<kernel.Facts>
+    users array.Array<Person>
+    groups array.Array<Person>
+    collation kernel.Collation
+    // The device whose files have no attributes.
+    bare u64
+    // Something was written, so the next header comes after an empty line.
+    started bool
+    places array.Array<u64>
+    folderPlaces array.Array<u64>
+    // The name of this computer for links, once it is known.
+    host kernel.Block
+    // The characters in names that count as unusual because a sign may follow.
+    marks kernel.Block
+    code i32
+}
+
+methods Lister {
+    // Prints a message about a file after what was written before it.
+    fn tell(&self, &call base.Call, &out base.Writer, what String, name kernel.Block, code i32, exit i32) void {
+        out.Flush()
+        var line = kernel.FromText(what)
+        line.Add(call.Quoted(name))
+        line.AddText(": ")
+        line.AddText(kernel.Message(code))
+        call.Warn(line)
+        if exit > self.code { self.code = exit }
+    }
+
+    // Whether a file has to be asked for more than its folder tells.
+    fn mustAsk(self, colors Colors, kind u32) bool {
+        if self.Format == LongLines || self.Sort == ByTime || self.Sort == BySize || self.Blocks || self.Numbers || self.Context {
+            return true
+        }
+        if kind == 0 return true
+        if kind == 0xa000 {
+            if self.Links == AllLinks && (self.Recurse || self.Signs != NoSigns || colors.On || self.FoldersFirst) return true
+            return false
+        }
+        const colored = colors.On
+        if kind == 0x4000 {
+            return colored && (colors.Shows(Sticky) || colors.Shows(Open) || colors.Shows(OpenSticky))
+        }
+        if kind == 0x8000 {
+            if self.Signs == AllSigns return true
+            return colored && (colors.Shows(Program) || colors.Shows(AsUser) || colors.Shows(AsGroup) ||
+                colors.Shows(ManyNames) || colors.Shows(Capable))
+        }
+        false
+    }
+
+    // Asks the system about a file. Zero, or the number of the error.
+    fn ask(
+        &self, call base.Call, &files Files, colors Colors, &item Item, &found kernel.Facts, given bool
+    ) i32 {
+        var follow = self.Links == AllLinks || given && self.Links == GivenLinks
+        const folder = call.Folder if given else files.Folder
+        if given && self.Links == GivenFolders {
+            const code = kernel.FactsAt(folder, files.Names, item.Start, true, &found)
+            follow = code == 0 && found.IsFolder()
+            if !follow {
+                const again = kernel.FactsAt(folder, files.Names, item.Start, false, &found)
+                if again != 0 return again
+            }
+        } else {
+            const code = kernel.FactsAt(folder, files.Names, item.Start, follow, &found)
+            if code != 0 return code
+        }
+        item.Known = true
+        item.Kind = found.Kind()
+        item.Rights = found.Rights()
+        item.Links = found.Links
+        item.User = found.User
+        item.Group = found.Group
+        item.Major = found.DeviceMajor
+        item.Minor = found.DeviceMinor
+        item.Number = found.Number
+        item.Size = found.Size
+        item.Blocks = found.Blocks
+        item.HasTime = true
+        match self.Time {
+            ChangedTime: { item.Time = found.Changed }
+            ReadTime: { item.Time = found.Read }
+            BornTime: {
+                item.Time = found.Born
+                item.HasTime = (found.Mask & 0x800) != 0
+            }
+            _: { item.Time = found.Written }
+        }
+        const capable = colors.On && item.Kind == 0x8000 && colors.Shows(Capable)
+        if self.Format == LongLines || self.Context || capable {
+            const device = found.Device()
+            if device != self.bare { self.askAttributes(call, &files, &item, device, follow) }
+            if self.Context && item.ContextTo == item.ContextFrom {
+                item.ContextFrom = len(files.Targets)
+                files.Targets.Push(63)
+                item.ContextTo = len(files.Targets)
+            }
+        }
+        0
+    }
+
+    // Looks for lists of rights, labels of SELinux and capabilities.
+    fn askAttributes(&self, call base.Call, &files Files, &item Item, device u64, follow bool) void {
+        const path = files.PathOf(item.Start, item.End)
+        const names = kernel.AttributeNamesOf(call.Folder, path, follow) else code {
+            if code == kernel.Unsupported { self.bare = device }
+            return
+        }
+        if names.IsEmpty() return
+        if hasWord(names, "security.selinux") { item.Mark = 46 }
+        if hasWord(names, "system.posix_acl_access") || hasWord(names, "system.posix_acl_default") { item.Mark = 43 }
+        item.Capable = hasWord(names, "security.capability")
+        if self.Context && hasWord(names, "security.selinux") {
+            const value = kernel.AttributeOf(call.Folder, path, "security.selinux", follow) else { return }
+            item.ContextFrom = len(files.Targets)
+            files.Targets.AddPart(value, 0, kernel.Find(value, 0, len(value), 0))
+            item.ContextTo = len(files.Targets)
+        }
+    }
+
+    // Finds what a link leads to, as far as it is shown.
+    fn askTarget(
+        &self, &call base.Call, &files Files, &out base.Writer, colors Colors, &item Item, &found kernel.Facts, given bool
+    ) void {
+        const folder = call.Folder if given else files.Folder
+        const long = self.Format == LongLines
+        if long && item.Known {
+            const name = files.Names.Part(item.Start, item.End)
+            match kernel.LinkTarget(folder, name) {
+                Ok(target): {
+                    item.TargetFrom = len(files.Targets)
+                    files.Targets.Add(target)
+                    item.TargetTo = len(files.Targets)
+                }
+                Err(code): {
+                    const path = files.PathOf(item.Start, item.End)
+                    self.tell(&call, &out, "cannot read symbolic link ", path, code, 2 if given else 1)
+                }
+            }
+        }
+        const colored = colors.On &&
+            (colors.AsTarget || colors.Shows(Orphan) || long && colors.Shows(Missing))
+        if colored || long && self.Signs >= KindSigns || self.FoldersFirst {
+            item.Followed = colored || long && self.Signs >= KindSigns
+            if kernel.FactsAt(folder, files.Names, item.Start, true, &found) == 0 {
+                item.TargetMode = found.Kind() | found.Rights()
+                item.TargetLinks = found.Links
+            }
+        }
+    }
+
+    // Adds a file that was given by its name.
+    fn addGiven(
+        &self, &call base.Call, &files Files, &out base.Writer, colors Colors, name kernel.Block, &found kernel.Facts
+    ) void {
+        // The quotes of all names given count for the space before the others, also of those that are not there.
+        var spare = kernel.New()
+        const styled = call.AddStyled(&spare, name, 0, len(name), self.Style, self.marks, self.HideOdd)
+        if styled.Quoted { self.foldersQuoted = true }
+        const start = len(files.Names)
+        files.Names.Add(name)
+        files.Names.Push(0)
+        var item = Item { Start = start End = start + len(name) Kind = 0 Time = kernel.Now() }
+        const code = self.ask(call, &files, colors, &item, &found, true)
+        if code != 0 {
+            files.Names.Truncate(start)
+            self.tell(&call, &out, "cannot access ", name, code, 2)
+            return
+        }
+        if item.Kind == 0x4000 && !self.OnlyNames {
+            files.Names.Truncate(start)
+            self.folders.Push(item)
+            self.later.Push(Later { Path = name.Copy() Given = true Closes = false })
+            return
+        }
+        if item.Kind == 0xa000 { self.askTarget(&call, &files, &out, colors, &item, &found, true) }
+        files.Items.Push(item)
+    }
+
+    // Whether a name in a folder is left out.
+    fn isIgnored(self, &call base.Call, files Files, from usize, to usize) bool {
+        if files.Names[from] == 46 {
+            if self.Dots == 0 return true
+            const isDots = to == from + 1 || to == from + 2 && files.Names[from + 1] == 46
+            if self.Dots == 1 && isDots return true
+        }
+        if self.Ignored.IsEmpty() && self.Hidden.IsEmpty() return false
+        call.KnowLanguage()
+        const name = files.Names.Part(from, to)
+        for pattern in self.Ignored { if call.Language.Matches(pattern, name) return true }
+        if self.Dots == 0 { for pattern in self.Hidden { if call.Language.Matches(pattern, name) return true } }
+        false
+    }
+
+    // Reads the names in the folder in hand and what is needed to know of the files.
+    fn gather(
+        &self, &call base.Call, &files Files, &out base.Writer, &colors Colors, &times TimeStyle
+    ) i32 {
+        // Files that need no order and no common width are shown as they come.
+        const flows = self.Format == OnePerLine && self.Sort == Unsorted && !self.Blocks && !self.Recurse
+        var found = kernel.NoFacts()
+        const listing = kernel.ListAll(files.Folder) else code { return code }
+        files.Names = listing.Names.Copy()
+        const never = kernel.Moment { Seconds = 0 Nanos = 0 Spare = 0 }
+        for entry in listing.Entries {
+            if self.isIgnored(&call, files, entry.Start, entry.End) { continue }
+            var item = Item { Start = entry.Start End = entry.End Kind = u32.From(entry.Kind) << 12 Time = never }
+            if self.mustAsk(colors, item.Kind) {
+                const code = self.ask(call, &files, colors, &item, &found, false)
+                if code != 0 {
+                    const path = files.PathOf(item.Start, item.End)
+                    self.tell(&call, &out, "cannot access ", path, code, 1)
+                }
+            }
+            if item.Kind == 0xa000 { self.askTarget(&call, &files, &out, colors, &item, &found, false) }
+            files.Items.Push(item)
+            if flows {
+                self.arrange(&call, &files)
+                self.show(&call, &files, &out, &colors, &times)
+                files.Items.Clear()
+                files.Targets.Clear()
+            }
+        }
+        0
+    }
+
+    // The name of a user or a group. Each is looked up once.
+    fn person(&self, number u32, isGroup bool) usize {
+        const count = len(self.groups) if isGroup else len(self.users)
+        for index in 0..count {
+            const known = self.groups[index].Number if isGroup else self.users[index].Number
+            if known == number return index
+        }
+        var name = kernel.New()
+        if !self.BareNumbers { name = kernel.GroupName(number) if isGroup else kernel.UserName(number) }
+        const bare = name.IsEmpty()
+        if bare { name.AddNumber(u64.From(number), 0) }
+        const width = len(name)
+        const made = Person { Number = number Name = $name Width = width Bare = bare }
+        if isGroup {
+            self.groups.Push($made)
+        } else {
+            self.users.Push($made)
+        }
+        count
+    }
+
+    // Where a person stands that was looked up before.
+    fn known(self, number u32, isGroup bool) usize {
+        const count = len(self.groups) if isGroup else len(self.users)
+        for index in 0..count {
+            const other = self.groups[index].Number if isGroup else self.users[index].Number
+            if other == number return index
+        }
+        panic("nobody was looked up")
+    }
+}

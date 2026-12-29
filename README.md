@@ -2,7 +2,7 @@
 
 Commands such as `cat` and `wc` for Linux, written again to be faster than the GNU ones and to give the same results. I write them in [Foundation](https://github.com/mirkobrombin/foundation-lang), a compiled language I made. A command that would read past the end of its memory stops with an error instead of printing wrong data or letting a crafted file take over.
 
-Five commands work today: `sort`, `cat`, `wc`, `true` and `false`. They take the options of GNU Coreutils 9.7 and print the same output, messages and exit codes. [docs/differences.md](docs/differences.md) lists the few things that differ. `cp`, `ls` and `grep` come next.
+Seven commands work today: `ls`, `cp`, `cat`, `sort`, `wc`, `true` and `false`. They take the options of GNU Coreutils 9.7 and print the same output, messages and exit codes. [docs/differences.md](docs/differences.md) lists the few things that differ. `grep` comes next.
 
 They do not replace the commands of your system. You build them in a folder and run them from there.
 
@@ -25,7 +25,7 @@ A script runs each command line twice in two equal folders, once with the GNU pr
 
 ```sh
 mkdir gnu
-ln -s /usr/bin/sort /usr/bin/cat /usr/bin/wc /usr/bin/true /usr/bin/false gnu
+ln -s /usr/bin/ls /usr/bin/cp /usr/bin/cat /usr/bin/sort /usr/bin/wc /usr/bin/true /usr/bin/false gnu
 python3 compare/compare.py --reference gnu --subject build/bin --random 1000
 ```
 
@@ -40,6 +40,15 @@ The last column is [uutils](https://github.com/uutils/coreutils) 0.12.0, the rew
 | start `true` | 0.78 | 0.78 | 3.36 |
 | start `wc` on 2 kB | 0.88 | 0.56 | 2.26 |
 | start `sort` on 2 kB | 0.71 | 0.68 | 2.59 |
+| start `ls` on 6 names | 1.47 | 0.91 | 4.80 |
+| `ls` of 20000 files | 48 | 45 | 78 |
+| `ls -l` of 20000 files | 273 | 200 | 497 |
+| `ls --color` of 20000 files | 136 | 86 | 155 |
+| `ls -t` of 20000 files | 116 | 83 | 131 |
+| `ls -lR` of 3000 files | 41 | 27 | 73 |
+| start `cp` of 2 kB | 2.44 | 1.29 | 7.27 |
+| `cp -r` of 3000 files | 340 | 211 | 546 |
+| `cp -a` of 3000 files | 225 | 232 | 727 |
 | `cat` to a pipe | 97 | 14 | 17 |
 | `cat -n` | 586 | 384 | 347 |
 | `wc` | 1926 | 295 | 2054 |
@@ -57,9 +66,9 @@ The last column is [uutils](https://github.com/uutils/coreutils) 0.12.0, the rew
 | `sort -f`, 8 processors | 1488 | 349 | 335 |
 | `sort -n`, 8 processors | 432 | 254 | 667 |
 
-These are milliseconds, so lower is better. `cat` and `wc` read a text of 200 MB, with lines of about 70 bytes. `sort` reads one of 50 MB, and for `-n` a file with a million lines of two numbers. Each number is the median of 9 runs, or 25 for `wc -l`, on an Intel Core i7-13700H that was also doing other work, on one processor unless the table says 8. All programs took turns.
+These are milliseconds, so lower is better. `cat` and `wc` read a text of 200 MB, with lines of about 70 bytes. `sort` reads one of 50 MB, and for `-n` a file with a million lines of two numbers. The 3000 files are small ones in 66 folders. Each number is the median of 9 runs, 7 for `ls`, 15 for `cp`, and 25 for `cp -a` and `wc -l`, on an Intel Core i7-13700H that was also doing other work, on one processor unless the table says 8. All programs took turns.
 
-Mine is not the fastest everywhere. uutils is far faster at `wc -m`, and a little at `cat -n` and at `sort -f` on 8 processors. `wc -l` takes as long as the others on one processor, because nearly all of that time goes into reading the file. With more processors `wc` shares a large file between them. All this is for programs built with the default backend, LLVM. The other one, Forge, makes slow code for the loop that counts lines: `wc -l` built with it takes 419 ms on one processor. `cat` from a file to a file is not in the table: both programs leave the whole copy to one call of the Linux kernel, so the time is that of the disk.
+Mine is not the fastest everywhere. uutils is far faster at `wc -m`, and a little at `cat -n` and at `sort -f` on 8 processors. `cp -a` takes about as long as the GNU one. `wc -l` takes as long as the others on one processor, because nearly all of that time goes into reading the file. With more processors `wc` shares a large file between them. All this is for programs built with the default backend, LLVM. The other one, Forge, makes slow code for the loop that counts lines: `wc -l` built with it takes 419 ms on one processor. `cat` from a file to a file is not in the table: both programs leave the whole copy to one call of the Linux kernel, so the time is that of the disk.
 
 A command that is slower than GNU at its main work stays out of this list until it is not. To measure on your computer, run `python3 compare/time.py GNU=gnu mine=build/bin`.
 

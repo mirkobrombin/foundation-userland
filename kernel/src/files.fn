@@ -7,6 +7,9 @@ const PipeKind u32 = 0x1000
 
 const Here i32 = -100
 
+// No byte at all. Its opposite is more than any file holds.
+const NoSize u64 = 0
+
 const ReadOnly u32 = 0
 const WriteOnly u32 = 1
 const ReadWrite u32 = 2
@@ -15,6 +18,11 @@ const Exclusive u32 = 128
 const Truncate u32 = 512
 const Append u32 = 1024
 const CloseOnRun u32 = 524288
+
+// Rights of a file: rwx for everybody, rwx for the owner alone, and rw for everybody.
+const AllRights u32 = 0x1ff
+const OwnerRights u32 = 0x1c0
+const PlainRights u32 = 0x1b6
 
 const NoEntry i32 = 2
 const Interrupted i32 = 4
@@ -47,6 +55,17 @@ fn Variable(name String) Option<String> {
         const found = variable(named.Pointer())
         if isNull(found) return .None
         return .Some(cstring.Read(found))
+    }
+}
+
+// The value of a variable of the environment, whatever its bytes are. Without the variable it is empty.
+fn VariableBytes(name String) Block {
+    const named = cstring.New(name)
+    // SAFETY: abi: the name ends in a zero, and the result is null or ends in a zero.
+    unsafe {
+        const found = variable(named.Pointer())
+        if isNull(found) return New()
+        return textAt(found)
     }
 }
 
@@ -244,6 +263,20 @@ fn AboutName(folder i32, name Block, follow bool) Result<Facts, i32> {
     facts(folder, name, 0 if follow else 0x100)
 }
 
+// The facts of a file whose name stands in a block with a zero after it. What cannot be found out in
+// this way leaves an error.
+fn FactsAt(folder i32, names Block, start usize, follow bool, &found Facts) i32 {
+    if start >= names.count || names[names.count - 1] != 0 { panic("no name") }
+    // SAFETY: abi: the block ends in a zero, so the name does, and Facts has the layout of struct statx.
+    unsafe {
+        const flags i32 = 0 if follow else 0x100
+        match outcome(syscall("statx", folder, names.items + start, flags, 0xfff, addressOf(found))) {
+            Ok(_): { return 0 }
+            Err(code): { return code }
+        }
+    }
+}
+
 fn facts(folder i32, name Block, flags i32) Result<Facts, i32> {
     const path = ended(name)
     var found = NoFacts()
@@ -280,6 +313,12 @@ fn Seek(file i32, distance i64, way i32) Result<u64, i32> {
         const place = outcome(syscall("lseek", file, distance, way)) else code { return .Err(code) }
         return .Ok(u64.From(place))
     }
+}
+
+// Moves to a place that is counted from the start.
+fn SeekTo(file i32, place u64, way i32) Result<u64, i32> {
+    const distance = i64.From(place) else { return .Err(Invalid) }
+    Seek(file, distance, way)
 }
 
 // The flags a file was opened with.
@@ -379,6 +418,15 @@ fn MayRead(folder i32, name Block) Result<void, i32> {
     const path = ended(name)
     // SAFETY: abi: the name ends in a zero. 0x200 asks for the rights the process has now.
     unsafe { return quiet(outcome(syscall("faccessat2", folder, path.items, 4, 0x200))) }
+}
+
+// How many files this process may have open.
+fn MostFiles() u64 {
+    var limits [2]u64 = [0; 2]
+    // SAFETY: bounds: struct rlimit is two numbers. 7 is the limit of open files.
+    unsafe { discard syscall("prlimit64", 0, 7, 0, addressOf(limits[0])) }
+    if limits[0] < 16 return 16
+    limits[0] if limits[0] < 1048576 else 1048576
 }
 
 // How many bytes of memory the computer has.

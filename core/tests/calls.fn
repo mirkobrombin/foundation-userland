@@ -69,3 +69,75 @@ test "every file that was opened is closed again" {
     discard kernel.Close(after)
     expect(before == after)
 }
+
+fn put(path String, text String) void {
+    const file = kernel.Open(kernel.Here, kernel.FromText(path), kernel.WriteOnly | kernel.Create, 0x1a4) else {
+        panic("cannot make a file")
+    }
+    const block = kernel.FromText(text)
+    discard kernel.Write(file, block, 0, len(block))
+    discard kernel.Close(file)
+}
+
+fn holds(path String, text String) bool {
+    const file = kernel.Open(kernel.Here, kernel.FromText(path), kernel.ReadOnly, 0) else { return false }
+    said(heard(file), text)
+}
+
+test "cp copies a tree inside this process" {
+    const place = f"/tmp/userland-test-${kernel.RandomNumber()}"
+    const folder = kernel.FromText(place)
+    kernel.MakeFolder(kernel.Here, folder, kernel.OwnerRights) else { panic("cannot make a folder") }
+    discard kernel.MakeFolder(kernel.Here, kernel.FromText(place + "/a"), kernel.OwnerRights)
+    discard kernel.MakeFolder(kernel.Here, kernel.FromText(place + "/a/b"), kernel.OwnerRights)
+    put(place + "/a/one", "1\n")
+    put(place + "/a/b/two", "2\n")
+    discard kernel.MakeLink(kernel.Here, kernel.FromText(place + "/a/link"), kernel.FromText("one"))
+    var copied = using("cp", Cp, ["-r", place + "/a", place + "/c"], "")
+    expect(copied.Code == 0 && len(copied.Out) == 0 && len(copied.Err) == 0)
+    expect(holds(place + "/c/one", "1\n") && holds(place + "/c/b/two", "2\n"))
+    const target = kernel.LinkTarget(kernel.Here, kernel.FromText(place + "/c/link")) else { kernel.New() }
+    expect(said(target, "one"))
+    // An answer that is no yes keeps the file.
+    put(place + "/a/b/one", "new\n")
+    copied = using("cp", Cp, ["-i", place + "/a/b/one", place + "/c/one"], "no\n")
+    expect(copied.Code == 1 && holds(place + "/c/one", "1\n"))
+    copied = using("cp", Cp, ["-bv", place + "/a/b/one", place + "/c/one"], "")
+    expect(copied.Code == 0 && holds(place + "/c/one", "new\n") && holds(place + "/c/one~", "1\n"))
+    for name in ["/a/b/one", "/a/b/two", "/a/one", "/a/link", "/c/b/two", "/c/one", "/c/one~", "/c/link"] {
+        discard kernel.Remove(kernel.Here, kernel.FromText(place + name), false)
+    }
+    for name in ["/a/b", "/a", "/c/b", "/c", ""] {
+        discard kernel.Remove(kernel.Here, kernel.FromText(place + name), true)
+    }
+    const left = kernel.AboutName(kernel.Here, folder, false) else { return }
+    expect(left.Number == 0)
+}
+
+test "ls shows a folder inside this process" {
+    const place = f"/tmp/userland-test-${kernel.RandomNumber()}"
+    const folder = kernel.FromText(place)
+    kernel.MakeFolder(kernel.Here, folder, kernel.OwnerRights) else { panic("cannot make a folder") }
+    discard kernel.MakeFolder(kernel.Here, kernel.FromText(place + "/b"), kernel.OwnerRights)
+    put(place + "/a10", "1234\n")
+    put(place + "/a9", "1\n")
+    discard kernel.MakeLink(kernel.Here, kernel.FromText(place + "/link"), kernel.FromText("b"))
+    var shown = using("ls", Ls, ["-vF", place + ""], "")
+    expect(shown.Code == 0 && len(shown.Err) == 0 && said(shown.Out, "a9\na10\nb/\nlink@\n"))
+    // What one call found out does not reach the next.
+    shown = using("ls", Ls, ["-r", "--zero", place + ""], "")
+    expect(shown.Code == 0 && len(shown.Out) == len("link.b.a9.a10."))
+    shown = using("ls", Ls, ["-S", place + "/a9", place + "/a10", place + "/none"], "")
+    expect(shown.Code == 2 && len(shown.Err) > 0)
+    const free = kernel.Open(kernel.Here, folder, kernel.OnlyFolder, 0) else { 0 }
+    for _ in 0..50 { discard using("ls", Ls, ["-lR", place + ""], "") }
+    const after = kernel.Open(kernel.Here, folder, kernel.OnlyFolder, 0) else { 0 }
+    expect(after == free + 1)
+    discard kernel.Close(free)
+    discard kernel.Close(after)
+    for name in ["/a10", "/a9", "/link"] {
+        discard kernel.Remove(kernel.Here, kernel.FromText(place + name), false)
+    }
+    discard kernel.Remove(kernel.Here, kernel.FromText(place + "/b"), true)
+    discard kernel.Remove(kernel.Here, folder, true)
+}

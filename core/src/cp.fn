@@ -1,0 +1,466 @@
+package userland.core
+
+import std.array
+import userland.base
+import userland.kernel
+
+const keyAttributesOnly i32 = 300
+const keyBackup i32 = 301
+const keyReadSpecial i32 = 302
+const keyDebug i32 = 303
+const keyPreserve i32 = 304
+const keyNoPreserve i32 = 305
+const keyParents i32 = 306
+const keyReflink i32 = 307
+const keyRemove i32 = 308
+const keySparse i32 = 309
+const keyStrip i32 = 310
+const keyUpdate i32 = 311
+const keyFolderLinks i32 = 312
+const keyContext i32 = 313
+
+const cpHelp String = " [OPTION]... SOURCE TARGET\n   or: "
+const cpHelpRest String = " [OPTION]... SOURCE... FOLDER\n   or: cp [OPTION]... -t FOLDER SOURCE...\nCopies SOURCE to TARGET, or each SOURCE into FOLDER.\n\nWhat is copied:\n  -r, -R, --recursive      copy folders with all they hold\n  -x, --one-file-system    do not enter folders of other file systems\n      --parents            make the folders of the name of each SOURCE inside FOLDER\n  -H                       follow links that are named as SOURCE\n  -L, --dereference        follow all links\n  -P, --no-dereference     copy links as links\n      --copy-contents      read pipes and devices inside folders like files\n\nWhat stands in the way:\n  -i, --interactive        ask before a file is replaced\n  -n, --no-clobber         keep files that are there\n  -u, --update[=WHICH]     which files to replace: all, none, none-fail or older. -u means older\n  -f, --force              remove a file that cannot be opened and try again\n      --remove-destination remove each file before it is replaced\n  -b, --backup[=WAY]       rename a file before it is replaced: none, simple, numbered or existing\n  -S, --suffix=SUFFIX      the end of the name of a simple backup, in place of ~\n      --keep-directory-symlink  go through links to folders in the target\n\nWhat the copy keeps:\n  -p                       the same as --preserve=mode,ownership,timestamps\n      --preserve[=LIST]    mode, ownership, timestamps, links, xattr or all\n      --no-preserve=LIST   do not keep these\n  -d                       the same as -P --preserve=links\n  -a, --archive            the same as -dR --preserve=all\n      --attributes-only    copy no data\n\nHow it is made:\n  -l, --link               give the file one more name in place of a copy\n  -s, --symbolic-link      make symbolic links in place of copies\n      --reflink[=WHEN]     share the blocks of the file: always, auto or never\n      --sparse=WHEN        leave holes where there are zeros: always, auto or never\n\n  -t, --target-directory=FOLDER  copy into FOLDER\n  -T, --no-target-directory      TARGET is a file, never a folder to copy into\n      --strip-trailing-slashes   drop slashes at the end of each SOURCE\n  -v, --verbose            tell what is copied\n      --debug              tell how it is copied\n  -Z, --context[=CONTEXT]  accepted, without effect on systems without SELinux\n      --help               show this help\n      --version            show the version\n"
+
+fn cpOptions() array.Array<base.Known> {
+    var known = array.New<base.Known>()
+    known.Push($base.Letter(97, "archive", base.No))
+    known.Push($base.Long(keyAttributesOnly, "attributes-only", base.No))
+    known.Push($base.Long(keyBackup, "backup", base.May))
+    known.Push($base.Letter(98, "", base.No))
+    known.Push($base.Long(keyReadSpecial, "copy-contents", base.No))
+    known.Push($base.Letter(100, "", base.No))
+    known.Push($base.Long(keyDebug, "debug", base.No))
+    known.Push($base.Letter(76, "dereference", base.No))
+    known.Push($base.Letter(102, "force", base.No))
+    known.Push($base.Letter(72, "", base.No))
+    known.Push($base.Letter(105, "interactive", base.No))
+    known.Push($base.Long(keyFolderLinks, "keep-directory-symlink", base.No))
+    known.Push($base.Letter(108, "link", base.No))
+    known.Push($base.Letter(110, "no-clobber", base.No))
+    known.Push($base.Letter(80, "no-dereference", base.No))
+    known.Push($base.Long(keyNoPreserve, "no-preserve", base.Must))
+    known.Push($base.Letter(84, "no-target-directory", base.No))
+    known.Push($base.Letter(120, "one-file-system", base.No))
+    known.Push($base.Long(keyParents, "parents", base.No))
+    known.Push($base.Letter(112, "", base.No))
+    known.Push($base.Long(keyPreserve, "preserve", base.May))
+    known.Push($base.Letter(114, "", base.No))
+    known.Push($base.Letter(82, "recursive", base.No))
+    known.Push($base.Long(keyRemove, "remove-destination", base.No))
+    known.Push($base.Long(keySparse, "sparse", base.Must))
+    known.Push($base.Long(keyReflink, "reflink", base.May))
+    known.Push($base.Long(keyStrip, "strip-trailing-slashes", base.No))
+    known.Push($base.Letter(83, "suffix", base.Must))
+    known.Push($base.Letter(115, "symbolic-link", base.No))
+    known.Push($base.Letter(116, "target-directory", base.Must))
+    known.Push($base.Long(keyUpdate, "update", base.May))
+    known.Push($base.Letter(117, "", base.No))
+    known.Push($base.Letter(118, "verbose", base.No))
+    known.Push($base.Letter(90, "", base.No))
+    known.Push($base.Long(keyContext, "context", base.May))
+    known.Push($base.Long(base.HelpKey, "help", base.No))
+    known.Push($base.Long(base.VersionKey, "version", base.No))
+    known
+}
+
+// What the options say about names, besides how files are copied.
+struct CopyPlan {
+    rules CopyRules
+    // The word of --backup.
+    backup kernel.Block
+    hasBackup bool = false
+    hasTarget bool = false
+    target kernel.Block
+    asFile bool = false
+    parents bool = false
+    strip bool = false
+    silent bool = false
+    mustContext bool = false
+}
+
+// Copies files and folders.
+fn Cp(&call base.Call, words [String]) i32 {
+    const nothing = kernel.New()
+    var plan = CopyPlan { rules = $NewCopyRules() backup = $kernel.New() target = $nothing }
+    const read = base.Read(words, cpOptions())
+    for given in read.Options {
+        const code = readCopyOption(&call, given, &plan)
+        if code >= 0 return code
+    }
+    const wrong = checkCopy(&call, &plan)
+    if wrong >= 0 return wrong
+    copyNames(&call, &plan, read.Names)
+}
+
+// Reads one option. A number from zero up is the exit code, and ends the command.
+fn readCopyOption(&call base.Call, given base.Given, &plan CopyPlan) i32 {
+    const key = given.Key
+    if key == base.Wrong {
+        call.Misused(given.Value)
+        return 1
+    }
+    if key == base.HelpKey return call.Help(cpHelp, call.Command + cpHelpRest, 1)
+    if key == base.VersionKey return call.SayVersion(1)
+    if key == 97 || key == 100 || key == 80 { plan.rules.Follow = FollowNever }
+    if key == 97 || key == 100 { plan.rules.KeepNames = true }
+    if key == 97 || key == 114 || key == 82 { plan.rules.Recursive = true }
+    if key == 97 { keepAll(&plan.rules, true) }
+    if key == 112 { keepUsual(&plan.rules) }
+    if key == keyAttributesOnly { plan.rules.OnlyAttributes = true }
+    if key == keyReadSpecial { plan.rules.ReadSpecial = true }
+    if key == keyDebug || key == 118 { plan.rules.Verbose = true }
+    if key == keyDebug { plan.rules.Debug = true }
+    if key == 76 { plan.rules.Follow = FollowAlways }
+    if key == 72 { plan.rules.Follow = FollowGiven }
+    if key == 102 { plan.rules.Force = true }
+    if key == 105 {
+        plan.rules.Ask = true
+        plan.silent = false
+    }
+    if key == 110 {
+        plan.rules.Ask = false
+        plan.silent = true
+    }
+    if key == keyFolderLinks { plan.rules.KeepFolderLinks = true }
+    if key == 108 { plan.rules.Way = AsName if plan.rules.Way != AsLink else both }
+    if key == 115 { plan.rules.Way = AsLink if plan.rules.Way != AsName else both }
+    if key == 84 { plan.asFile = true }
+    if key == 120 { plan.rules.OneSystem = true }
+    if key == keyParents { plan.parents = true }
+    if key == keyRemove { plan.rules.RemoveFirst = true }
+    if key == keyStrip { plan.strip = true }
+    if key == 117 { plan.rules.Update = UpdateOlder }
+    if key == 98 || key == keyBackup || key == 83 { plan.hasBackup = true }
+    if key == keyBackup && given.HasValue { plan.backup = given.Value.Copy() }
+    if key == 83 { plan.rules.Suffix = given.Value.Copy() }
+    if key == keyContext && given.HasValue {
+        call.WarnText("warning: ignoring --context; it requires an SELinux-enabled kernel")
+    }
+    if key == 116 {
+        if plan.hasTarget {
+            call.WarnText("multiple target directories specified")
+            return 1
+        }
+        plan.hasTarget = true
+        plan.target = given.Value.Copy()
+    }
+    if key == keyUpdate {
+        plan.rules.Update = UpdateOlder
+        if given.HasValue {
+            const way = call.Choose("--update", given.Value, ["all", "none", "none-fail", "older"], [
+                    UpdateAll, UpdateNone, UpdateRefuse, UpdateOlder
+                ])
+            if way < 0 return 1
+            plan.rules.Update = way
+        }
+    }
+    if key == keyReflink {
+        plan.rules.Clone = Always
+        if given.HasValue {
+            const way = call.Choose("--reflink", given.Value, ["auto", "always", "never"], [Auto, Always, Never])
+            if way < 0 return 1
+            plan.rules.Clone = way
+        }
+    }
+    if key == keySparse {
+        const way = call.Choose("--sparse", given.Value, ["never", "auto", "always"], [Never, Auto, Always])
+        if way < 0 return 1
+        plan.rules.Holes = way
+    }
+    if key == keyPreserve {
+        if !given.HasValue {
+            keepUsual(&plan.rules)
+            return -1
+        }
+        if !keepList(&call, given.Value, true, &plan) return 1
+    }
+    if key == keyNoPreserve && !keepList(&call, given.Value, false, &plan) return 1
+    - 1
+}
+
+// Both -l and -s were given.
+const both i32 = 3
+
+fn keepUsual(&rules CopyRules) void {
+    rules.KeepRights = true
+    rules.KeepOwner = true
+    rules.KeepTimes = true
+}
+
+fn keepAll(&rules CopyRules, on bool) void {
+    rules.KeepRights = on
+    rules.KeepOwner = on
+    rules.KeepTimes = on
+    rules.KeepNames = on
+    rules.KeepAttributes = on
+    rules.DropRights = !on
+}
+
+// Reads a list of what to keep, or not to keep.
+fn keepList(&call base.Call, list kernel.Block, on bool, &plan CopyPlan) bool {
+    var at usize = 0
+    while at <= len(list) {
+        const end = kernel.Find(list, at, len(list), 44)
+        const way = call.Choose(
+            "--preserve" if on else "--no-preserve", list.Part(at, end),
+            ["mode", "timestamps", "ownership", "links", "context", "xattr", "all"], [0, 1, 2, 3, 4, 5, 6]
+        )
+        if way < 0 return false
+        if way == 0 {
+            plan.rules.KeepRights = on
+            plan.rules.DropRights = !on
+        }
+        if way == 1 { plan.rules.KeepTimes = on }
+        if way == 2 { plan.rules.KeepOwner = on }
+        if way == 3 { plan.rules.KeepNames = on }
+        if way == 4 { plan.mustContext = on }
+        if way == 5 {
+            plan.rules.KeepAttributes = on
+            plan.rules.MustAttributes = on
+        }
+        if way == 6 { keepAll(&plan.rules, on) }
+        at = end + 1
+    }
+    true
+}
+
+fn tellTarget(&call base.Call, text String, name kernel.Block, code i32) i32 {
+    var line = kernel.FromText(text)
+    line.Add(call.Quoted(name))
+    line.AddText(": ")
+    line.AddText(kernel.Message(code))
+    call.Warn(line)
+    1
+}
+
+fn misuse(&call base.Call, text String) i32 {
+    call.Misused(kernel.FromText(text))
+    1
+}
+
+// Looks at options that do not go together. A number from zero up is the exit code.
+fn checkCopy(&call base.Call, &plan CopyPlan) i32 {
+    if plan.rules.Way == both return misuse(&call, "cannot make both hard and symbolic links")
+    const keeps = plan.silent || plan.rules.Update == UpdateNone || plan.rules.Update == UpdateRefuse
+    if plan.hasBackup && keeps {
+        return misuse(&call, "--backup is mutually exclusive with -n or --update=none-fail")
+    }
+    if plan.rules.Clone == Always && plan.rules.Holes != Auto {
+        return misuse(&call, "--reflink can be used only with --sparse=auto")
+    }
+    if plan.silent { plan.rules.Update = UpdateNone }
+    if plan.hasBackup {
+        const given = !plan.backup.IsEmpty()
+        const usual = kernel.Variable("VERSION_CONTROL") else ""
+        const word = plan.backup.Copy() if given else kernel.FromText(usual)
+        plan.rules.Backup = backupExisting
+        if !word.IsEmpty() {
+            const way = readBackup(&call, "backup type" if given else "$VERSION_CONTROL", word)
+            if way < 0 return 1
+            plan.rules.Backup = way
+        }
+        var suffix = plan.rules.Suffix.Copy()
+        if suffix.Same(kernel.FromText("~")) {
+            const end = kernel.Variable("SIMPLE_BACKUP_SUFFIX") else "~"
+            suffix = kernel.FromText(end)
+        }
+        if suffix.IsEmpty() || kernel.Find(suffix, 0, len(suffix), 47) < len(suffix) { suffix = kernel.FromText("~") }
+        plan.rules.Suffix = suffix
+    }
+    if plan.rules.Follow == FollowUndecided {
+        plan.rules.Follow = FollowNever if plan.rules.Recursive && plan.rules.Way != AsName else FollowAlways
+    }
+    if plan.mustContext {
+        call.WarnText("cannot preserve security context without an SELinux-enabled kernel")
+        return 1
+    }
+    plan.rules.ThroughLinks = kernel.HasVariable("POSIXLY_CORRECT")
+    - 1
+}
+
+fn copyNames(&call base.Call, &plan CopyPlan, names [kernel.Block]) i32 {
+    const none usize = 0
+    var many = len(names)
+    if many == 0 return misuse(&call, "missing file operand")
+    if many == 1 && !plan.hasTarget {
+        var line = kernel.FromText("missing destination file operand after ")
+        line.Add(call.Quoted(names[0]))
+        call.Misused(line)
+        return 1
+    }
+    var into = plan.hasTarget
+    if into && !plan.asFile {
+        const facts = kernel.AboutName(call.Folder, plan.target, true) else code {
+            return tellTarget(&call, "target directory ", plan.target, code)
+        }
+        if !facts.IsFolder() return tellTarget(&call, "target directory ", plan.target, kernel.NotFolder)
+    }
+    if plan.asFile {
+        if plan.hasTarget {
+            call.WarnText("cannot combine --target-directory (-t) and --no-target-directory (-T)")
+            return 1
+        }
+        if many > 2 {
+            var line = kernel.FromText("extra operand ")
+            line.Add(call.Quoted(names[2]))
+            call.Misused(line)
+            return 1
+        }
+    }
+    if !plan.hasTarget {
+        many -= 1
+        plan.target = names[many].Copy()
+        if !plan.asFile {
+            var why = kernel.NotFolder
+            match kernel.AboutName(call.Folder, plan.target, true) {
+                Ok(facts): { into = facts.IsFolder() }
+                Err(code): { why = code }
+            }
+            if !into && many > 1 return tellTarget(&call, "target ", plan.target, why)
+        }
+    }
+    const parents = plan.parents
+    const strip = plan.strip
+    const target = plan.target.Copy()
+    if parents && !into return misuse(&call, "with --parents, the destination must be a directory")
+    const rules = replace plan.rules with NewCopyRules()
+    var folder = kernel.New()
+    if into { folder.AddPart(target, 0, withoutSlashes(target)) }
+    var copier = NewCopier($rules, $folder, into && many > 1)
+    var good = true
+    if !into {
+        good = copyToName(&call, &copier, names[0], target)
+        return call.EndLines(0 if good else 1)
+    }
+    for index in none..many {
+        var name = names[index].Copy()
+        if strip { name.Truncate(withoutSlashes(name)) }
+        var path = target.Copy()
+        if parents {
+            if !copyWithParents(&call, &copier, name, target) { good = false }
+        } else {
+            const last = baseOf(name)
+            const short = last.Part(0, withoutSlashes(last))
+            join(&path, kernel.FromText(".") if short.Same(kernel.FromText("..")) else short)
+            if !copier.Copy(&call, name, path, false) { good = false }
+        }
+        if call.LineError != 0 { break }
+    }
+    call.EndLines(0 if good else 1)
+}
+
+fn withoutSlashes(name kernel.Block) usize {
+    var end = len(name)
+    while end > 1 && name[end - 1] == 47 { end -= 1 }
+    end
+}
+
+fn copyToName(&call base.Call, &copier Copier, from kernel.Block, to kernel.Block) bool {
+    // With --force and a backup, a file may be copied onto itself: only its backup is made.
+    if copier.Rules.Force && copier.Rules.Backup != backupNone && from.Same(to) {
+        const facts = kernel.AboutName(call.Folder, from, true) else { kernel.NoFacts() }
+        if facts.IsFile() {
+            const saved = backupName(call.Folder, from, copier.Rules.Backup, copier.Rules.Suffix)
+            copier.Rules.Backup = backupNone
+            return copier.Copy(&call, from, saved, false)
+        }
+    }
+    copier.Copy(&call, from, to, false)
+}
+
+// Copies a file into a folder with the folders of its name, which get what the options keep.
+fn copyWithParents(&call base.Call, &copier Copier, name kernel.Block, target kernel.Block) bool {
+    var start usize = 0
+    while start < len(name) && name[start] == 47 { start += 1 }
+    var path = target.Copy()
+    join(&path, name.Part(start, withoutSlashes(name)))
+    const ahead = len(path) - (withoutSlashes(name) - start)
+    var made = array.New<ParentMade>()
+    var at = start
+    const stop = folderEnd(name)
+    while at < stop {
+        const end = kernel.Find(name, at, stop, 47)
+        const from = name.Part(0, end)
+        const to = path.Part(0, ahead + end - start)
+        at = end + 1
+        while at < stop && name[at] == 47 { at += 1 }
+        var isNew = false
+        var facts = kernel.NoFacts()
+        const there = kernel.AboutName(call.Folder, to, true)
+        const missing = match there {
+            Ok(_): false
+            Err(_): true
+        }
+        if missing || copier.Rules.keepsSome() {
+            const found = kernel.AboutName(call.Folder, from, true) else code {
+                tell(&call, "failed to get attributes of ", from, code)
+                return false
+            }
+            if !found.IsFolder() {
+                tell(&call, "failed to get attributes of ", from, kernel.NotFolder)
+                return false
+            }
+            facts = found
+        }
+        match there {
+            Ok(there): {
+                if !there.IsFolder() {
+                    var line = call.Quoted(to)
+                    line.AddText(" exists but is not a directory")
+                    call.Warn(line)
+                    return false
+                }
+            }
+            Err(_): {
+                isNew = true
+                const kept = copier.Rules.KeepRights || copier.Rules.KeepOwner
+                const rights = facts.Rights() | (kernel.AllRights if copier.Rules.DropRights else 0)
+                match kernel.MakeFolder(call.Folder, to, kernel.OwnerRights if kept else rights | kernel.OwnerRights) {
+                    Ok: {}
+                    Err(code): {
+                        tell(&call, "cannot make directory ", to, code)
+                        return false
+                    }
+                }
+                if copier.Rules.Verbose {
+                    var line = from.Copy()
+                    line.AddText(" -> ")
+                    line.Add(to)
+                    call.Line(line)
+                }
+            }
+        }
+        made.Push(ParentMade { from = $from to = $to facts = facts isNew = isNew })
+    }
+    var fresh = false
+    // A folder that was just made holds nothing.
+    for one in made { fresh = one.isNew }
+    var good = copier.Copy(&call, name, path, fresh)
+    const hidden = kernel.HiddenRights() if len(made) > 0 else 0
+    for one in made {
+        copier.from = one.from.Copy()
+        copier.to = one.to.Copy()
+        const there = Place { Folder = call.Folder Name = one.to.Copy() }
+        if copier.Rules.keepsSome() {
+            const here = Place { Folder = call.Folder Name = one.from.Copy() }
+            const step = Step {
+                top = true facts = one.facts fresh = one.isNew there = one.facts saved = kernel.New() opened = -1
+            }
+            if !copier.keepOfFolder(&call, here, there, step) { good = false }
+        } else {
+            const rights = kernel.AllRights if copier.Rules.DropRights else one.facts.Rights()
+            if one.isNew && (rights & ~hidden & kernel.OwnerRights) != kernel.OwnerRights {
+                discard kernel.SetNameRights(call.Folder, one.to, rights & ~hidden)
+            }
+        }
+    }
+    good
+}
+
+struct ParentMade {
+    from kernel.Block
+    to kernel.Block
+    facts kernel.Facts
+    isNew bool
+}

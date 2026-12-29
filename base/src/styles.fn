@@ -1,0 +1,223 @@
+package userland.base
+
+import userland.kernel
+
+// The ways in which names can be shown.
+const Literal i32 = 0
+const ShellWord i32 = 1
+const ShellWordAlways i32 = 2
+const ShellEscape i32 = 3
+const ShellEscapeAlways i32 = 4
+const InC i32 = 5
+const InCMaybe i32 = 6
+const Escape i32 = 7
+const InLanguage i32 = 8
+const InLanguageOrC i32 = 9
+
+// How a name came out.
+struct Styled {
+    // It has quotes around it.
+    Quoted bool
+    // How many columns of a terminal it takes.
+    Width usize
+    // It holds something that has no width, such as the end of a line.
+    Odd bool
+}
+
+// Whether a style leaves a printable character of ASCII as it is, wherever it stands.
+fn isTame(byte u8, style i32) bool {
+    if style == Literal return true
+    if style <= ShellEscapeAlways { return !isSpecial(byte) && byte != 39 }
+    if style == Escape return byte != 32 && byte != 92
+    byte != 34 && byte != 39 && byte != 92
+}
+
+fn isAlways(style i32) bool {
+    style == ShellWordAlways || style == ShellEscapeAlways || style == InC || style >= InLanguage
+}
+
+methods Call {
+    // Adds a name that ends at `to` in one of the styles. The characters in `marks` count as
+    // unusual too, such as a colon when one follows the name. With `hide` what cannot be shown becomes a question mark.
+    fn AddStyled(
+        &self, &out kernel.Block, names kernel.Block, from usize, to usize, style i32, marks kernel.Block, hide bool
+    ) Styled {
+        // Most names are plain, and looking at each byte once is all they need.
+        if kernel.Printable(names, from, to) == to && to > from {
+            var tame = true
+            if style != Literal {
+                for at in from..to {
+                    const byte = names[at]
+                    if !isTame(byte, style) || isMarked(byte, marks) { tame = false }
+                }
+                const first = names[from]
+                if style > Literal && style <= ShellEscapeAlways && (first == 35 || first == 126) { tame = false }
+                if to == from + 1 && (first == 123 || first == 125) { tame = false }
+            }
+            if tame && (style == Literal || !isAlways(style)) {
+                out.AddPart(names, from, to)
+                return Styled { Quoted = false Width = to - from Odd = false }
+            }
+            if tame && (style == ShellWordAlways || style == ShellEscapeAlways) {
+                out.Push(39)
+                out.AddPart(names, from, to)
+                out.Push(39)
+                return Styled { Quoted = true Width = to - from + 2 Odd = false }
+            }
+        }
+        const name = names.Part(from, to)
+        const start = len(out)
+        var quoted = isAlways(style)
+        if style == Literal { out.Add(name) }
+        if style == ShellWord || style == ShellWordAlways {
+            quoted = self.addShellWord(&out, name, style == ShellWordAlways, marks)
+        }
+        if style == ShellEscape || style == ShellEscapeAlways {
+            self.AddShellName(&out, name, style == ShellEscapeAlways, marks)
+            quoted = len(out) != start + len(name)
+        }
+        if style >= InC { quoted = self.addWord(&out, name, style, marks) }
+        if hide { self.hideOdd(&out, start) }
+        Styled { Quoted = quoted Width = self.WidthOf(out, start, len(out)) Odd = self.isOdd(out, start) }
+    }
+
+    // The quotes of a shell without its way to write control characters, which stay as they are.
+    fn addShellWord(&self, &out kernel.Block, name kernel.Block, always bool, marks kernel.Block) bool {
+        var plain = !name.IsEmpty()
+        var single = false
+        var twofold = true
+        for at in 0..len(name) {
+            const byte = name[at]
+            if isSpecial(byte) || byte == 9 || byte == 10 || byte == 13 || isMarked(byte, marks) { plain = false }
+            if at == 0 && (byte == 35 || byte == 126) { plain = false }
+            if len(name) == 1 && (byte == 123 || byte == 125) { plain = false }
+            if byte == 39 { single = true }
+            if byte == 33 || byte == 34 || byte == 36 || byte == 92 || byte == 96 { twofold = false }
+        }
+        if plain && !single && !always {
+            out.Add(name)
+            return false
+        }
+        const quote u8 = 34 if single && twofold else 39
+        out.Push(quote)
+        for byte in name {
+            if byte == 39 && quote == 39 { out.AddText("'\\'") }
+            out.Push(byte)
+        }
+        out.Push(quote)
+        true
+    }
+
+    // The quotes of C or of the language, or a backslash before what is unusual.
+    fn addWord(&self, &out kernel.Block, name kernel.Block, style i32, marks kernel.Block) bool {
+        self.KnowLanguage()
+        const wide = self.Language.Wide
+        const local = style == InLanguage || style == InLanguageOrC && wide
+        if style == InCMaybe {
+            var plain = true
+            var at usize = 0
+            while at < len(name) {
+                const step = self.shown(name, at)
+                if step == 0 || name[at] == 34 || isMarked(name[at], marks) {
+                    plain = false
+                    break
+                }
+                at += step
+            }
+            if plain {
+                out.Add(name)
+                return false
+            }
+        }
+        // The quotes of this style are enough for them.
+        const marked = style != InCMaybe
+        // A name before a colon stands alone, so its spaces are clear.
+        const alone = isMarked(58, marks)
+        const quoted = style != Escape
+        if quoted { out.AddText(("‘" if wide else "'") if local else "\"") }
+        var at usize = 0
+        while at < len(name) {
+            const byte = name[at]
+            const step = self.shown(name, at)
+            if step == 0 {
+                addEscape(&out, byte)
+                at += 1
+                continue
+            }
+            var slash = byte == 92 || marked && isMarked(byte, marks)
+            if quoted && !local && byte == 34 { slash = true }
+            if local && !wide && byte == 39 { slash = true }
+            if local && wide && step == 3 && byte == 0xe2 && name[at + 1] == 0x80 && name[at + 2] == 0x99 { slash = true }
+            if style == Escape && byte == 32 && !alone { slash = true }
+            if slash { out.Push(92) }
+            out.AddPart(name, at, at + step)
+            at += step
+        }
+        if quoted { out.AddText(("’" if wide else "'") if local else "\"") }
+        quoted
+    }
+
+    // Puts a question mark in place of each character that cannot be shown.
+    fn hideOdd(&self, &out kernel.Block, start usize) void {
+        if kernel.Printable(out, start, len(out)) == len(out) return
+        const text = out.Part(start, len(out))
+        out.Truncate(start)
+        self.KnowLanguage()
+        var at usize = 0
+        while at < len(text) {
+            var step = self.shown(text, at)
+            if step > 0 {
+                out.AddPart(text, at, at + step)
+                at += step
+                continue
+            }
+            out.Push(63)
+            step = 1
+            if self.Language.Wide {
+                const rune = kernel.Decode(text, at, len(text))
+                if rune.Cut { step = len(text) - at }
+                if rune.Size > 0 { step = rune.Size }
+            }
+            at += step
+        }
+    }
+
+    fn isOdd(&self, text kernel.Block, start usize) bool {
+        if kernel.Printable(text, start, len(text)) == len(text) return false
+        self.KnowLanguage()
+        // With one byte for each character, what cannot be shown counts as nothing.
+        if !self.Language.Wide return false
+        var at = start
+        while at < len(text) {
+            const step = self.shown(text, at)
+            if step == 0 return true
+            at += step
+        }
+        false
+    }
+
+    // How many columns of a terminal a text takes.
+    fn WidthOf(&self, text kernel.Block, from usize, to usize) usize {
+        if kernel.Printable(text, from, to) == to return to - from
+        self.KnowLanguage()
+        var width usize = 0
+        var at = from
+        while at < to {
+            const byte = text[at]
+            if byte < 128 || !self.Language.Wide {
+                if byte >= 32 && byte < 127 { width += 1 }
+                at += 1
+                continue
+            }
+            const rune = kernel.Decode(text, at, to)
+            if rune.Size == 0 {
+                at += 1
+                continue
+            }
+            const columns = usize.From(self.Language.Width(rune.Code)) else { 0 }
+            width += columns
+            at += rune.Size
+        }
+        width
+    }
+}

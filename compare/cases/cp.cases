@@ -1,0 +1,200 @@
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -bn a b
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -b --update=none a b
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -ls a z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --reflink=always --sparse=always a z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -t d -T a
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -t d -t e a
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -T a b c
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -T a
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -rl d z; stat -c %h z/x
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -rs d z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -rs $PWD/d z; readlink z/x
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -P l a
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -P l b; readlink b
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -f l a
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --remove-destination l a; cat a
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -d l h; ls -l h | cut -c1-10
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -l a h; echo $?
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -l a b
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -lf a b; stat -c %h b
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -s a b
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -sf a b; readlink b
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -bf a a; ls
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -b a a
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --backup=numbered -f a a; ls
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -bfv a h; ls
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -bv a b
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -rbv d/x b
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -i a b d </dev/null; echo $?
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; echo n | cp -iv a b; echo $?
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; chmod 444 b; echo y | cp -i a b; cat b
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; chmod 444 b; echo y | cp -if a b; cat b
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; chmod 444 b; echo n | cp -i a b; echo $?
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; chmod 444 b; cp a b; cp -fv a b
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; chmod 444 b; cp -n a b
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -r --copy-contents b z; cat z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -rL dl z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -rL d ld e; ls e
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp dl z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -r dl z; readlink z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -rH dl z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -r . d/n; rm -r d/n
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -r . z; rm -r z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; ln -s . d/loop; cp -rL d z; echo $?
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; chmod 000 d; cp -r d z; ls -ld z | cut -c1-10
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; chmod 000 d/x; cp -rv d z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; chmod 555 e; cp -r d e
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; mkdir f; echo q>f/x; cp d/x f/x e; cat e/x
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; mkdir -p f/d; cp -r d f/d e; ls -R e
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; mkdir -p e/d/x; cp -r d e
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; mkdir -p e/d; ln -s a e/d/x; cp -r d e; cat e/d/x
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; mkdir e/a; cp a e
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; echo k>e/d; cp -r d e
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -r ld ld2; cp -r d ld; rm -r d/d
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -rT d ld; ls d
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -r d l
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --keep-directory-symlink -rT d ld; echo $?
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --backup -rT d e; ls -R e
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --backup -r d/x e/; cp --backup -r d/x e; ls e
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; touch -d 2001-01-01 b; cp -uv b a; cp -uv a b
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --update=older -v a b; cp --update=none -v a b; cp --update=all -v a b
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --debug -u a b
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --debug --update=none a b
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --debug -r d z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --debug --sparse=always a z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --debug --reflink=never a z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --debug /proc/version z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -Z a z; cp --context=x a z; cp -a --context a z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --preserve=context a z; echo $?
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --preserve=ownershipp a z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --preserve= a z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --preserve=mode,foo a z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --no-preserve a z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --no-preserve=x a z; echo $?
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --no-preserve=mode a z; chmod 755 a; cp --no-preserve=mode a y; ls -l y | cut -c1-10
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; chmod 755 a; cp a y; ls -l y b | cut -c1-10; umask 077; cp a x; ls -l x | cut -c1-10; cp -p a w; ls -l w | cut -c1-10
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; chmod 6755 a; cp a y; stat -c %a y; cp -p a x; stat -c %a x; cp a b; stat -c %a b; cp -p a b; stat -c %a b
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; chmod 1777 d; chmod 2755 e; cp -r d y; stat -c %a y; cp -r e x; stat -c %a x; cp -rp d w; stat -c %a w
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; umask 027; mkdir -m 777 g; cp -r g y; stat -c %a y; cp -r --no-preserve=mode g x; stat -c %a x
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --parents ./d//x e; find e
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --parents -r d/../d e; find e
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --parents -rv $PWD/d/ e; find e | sed "s,$PWD,,"
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --parents ../o/a e; find e
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; mkdir -m 700 g; echo 1>g/a; cp --parents g/a e; stat -c %a e/g; cp --parents -p g/a d; stat -c %a d/g
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --strip-trailing-slashes a/ z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --strip-trailing-slashes ld/ z; echo $?
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -r d/ z/; ls z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp a none/
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -r d none/n/
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -v 'a' $'n\nx'; cp -v a 'q"q'"'"
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp /dev/null z; cp /dev/null b; stat -c %s b
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; SIMPLE_BACKUP_SUFFIX=.k cp -b a b; ls
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; VERSION_CONTROL=t cp -b a b; ls
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; VERSION_CONTROL=q cp -b a b; ls
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --suffix= -b a b; ls
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -S a/b -b a b; ls
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; touch b.~5~ b.~x~; cp -b a b; ls
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; touch b.~5~; cp --backup=simple a b; ls
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --no-clobber --backup=none a b
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -ni a b </dev/null; cat b; cp -in a b; cat b
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --update=none-fail -v a b z; echo $?
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -r a a d; ls d
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -r d d e
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -r d ./d e
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -r d/x e/x; cp -a a h e; stat -c %h e/a
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -dr a h e; stat -c %h e/a; cp --preserve=links a h z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -a p z; cp -a p z; echo $?
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -r p a; ls -l a | cut -c1-10
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --help >/dev/full; echo $?
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -v a z >/dev/full; echo $?
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -t
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --target a b
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --sparse
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -q a b
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --re a b
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -l l z; ls -l z | cut -c1-10; stat -c %h z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -rl l z; ls -l z | cut -c1-10; stat -c %h z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -rl ld z; ls -l z | cut -c1-10
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -lL l z; ls -l z | cut -c1-10; stat -c %h z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -s l z; readlink z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -a l z; cp -dl l y; readlink y
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp a dl/
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp a dl/x
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp a a/x
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp a a/
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp a b a/x
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp a e/z/x
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp a loop
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; ln -s q q; cp a q; cp q z; cp -f a q; cat q
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --remove-destination a dl; cat dl
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -f a dl; ls -l dl | cut -c1-10
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; POSIXLY_CORRECT=1 cp a dl; cat none
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --parents -v g/a e; mkdir -p g/k/j; echo 1 > g/k/j/x; cp --parents -v g/k/j/x e; cp -v --parents g/k/j/x e; chmod 500 g/k; cp -av --parents g/k/j/x d; stat -c %a d/g d/g/k
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --parents -T a e
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --parents a none
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --parents a e/none
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -r --parents d/. e; find e
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -aL ld ld e; ls e
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; mkdir g; echo 1>g/a; ln -s ../d g/1; ln -s ../d g/2; cp -aL g z; ls -R z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; mkdir g; echo 1>g/a; ln -s ../d g/1; ln -s ../d g/2; cp -rL g z; ls -R z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -r d d/x e
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -r d/x d e
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; mkdir g; cp -r d g z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; mkdir -p g/d; echo 2>g/d/y; cp -rv d g/d e; ls e/d
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -av a l h ld p e; stat -c '%n %h' e/*
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; truncate -s 1M s; echo x>>s; cp s z; stat -c '%s %b' s z; cp --sparse=never s y; stat -c '%s %b' y; cp --sparse=always s x; stat -c '%s %b' x; cp --debug s w; cp --debug --sparse=always s w; cp --debug --sparse=never s w
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; truncate -s 1M s; cp --debug s w; stat -c '%s %b' w
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; head -c 300000 /dev/zero > s; cp --sparse=always s x; stat -c '%s %b' x; cp s y; stat -c '%s %b' y; cat s | cp --sparse=always /dev/stdin z; stat -c '%s %b' z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cat a | cp --debug /dev/stdin z; cat z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --debug -l a z; cp --debug -s a y; cp --debug d/x b
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --debug --attributes-only a z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; : > s; cp --debug s z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --debug --reflink=never --sparse=never a z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; chmod 600 a; cp --attributes-only -p a b; cat b; stat -c %a b
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --attributes-only --remove-destination a b; cat b
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -p --attributes-only a z; touch -d 2001-01-01 a; cp -p a z; stat -c %y z; cp --preserve=timestamps a y; stat -c %y y; cp -a --no-preserve=timestamps a x; stat -c %Y x | cut -c1-3
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --no-preserve=mode,timestamps -p a z; cp --no-preserve=links -a a h e; stat -c %h e/a
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; chmod 755 b; cp --no-preserve=mode a b; stat -c %a b; chmod 755 b; cp --no-preserve=mode -p a b; stat -c %a b; cp --no-preserve=mode -rp e z; stat -c %a z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -v --backup=numbered -r d e; cp -v --backup=numbered -r d e; ls -R e
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -v -b a d; cp -v -b b d/a; ls d; cat d/a~
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -b a~ a; echo 1>a~; cp -b a~ a; cp -b b a; ls
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp --backup -f a ./a; ls; cp --backup -f l l; ls; cp -bf l a; ls -F
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -bP l l; cp -bfP l l; ls
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -r a/. z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -r a a/b z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -i a b d/x </dev/null
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; echo y | cp -i a b c d; ls d
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; echo y | cp -iv a d; echo y | cp -iv b d/x; cat d/x
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; echo ye | cp -i a b; cat b; echo Yes | cp -i a b; cat b; echo ' y' | cp -i b d/x; cat d/x
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; echo y | cp -iu a b; cat b; echo y | cp -i --update=none a b; cat b; cp -f -i a b </dev/null; cp -i -f a b </dev/null
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -n -u -v a b; cp -u -n -v a b; cp -n --update=all -v a b; cat b
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; chmod 000 b; cp -i --update=none a b
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; echo y | cp -ir d b
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; mkdir e/d; echo k > e/d/x; echo y | cp -irv d e; cat e/d/x
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -rs $PWD/d z; cp -rs $PWD/d z; ls -R z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -lr d z; cp -lr d z; cp -lrf d z; stat -c %h z/d/x
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -s $PWD/a l; cp -sf l l; cp -sf a a; cat a
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -l l l; cp -l a l; cp -lf a l; ls -l l | cut -c1-10; cp -lf a a; cat a
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -ur d e; touch -d 2001-01-01 d/x; cp -urv d e; touch -d 2040-01-01 d/x; cp -urv d e
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -r --remove-destination -v d e; cp -r --remove-destination -v d e
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -rfv d e; chmod 000 e/d/x; cp -rfv d e; chmod 000 e/d/x; cp -rv d e
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp /dev/null e; stat -c %F e/null; cp -r /dev/null z; cp -a /dev/null y
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -r p e; cp p2 e; mkfifo p3; cp -rv p3 a
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -rL /dev/fd/0 z </dev/null; echo $?
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; python3 -c "import socket;socket.socket(socket.AF_UNIX).bind('k')"; cp k z; cp -r k z; stat -c %F z; cp -a k y
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp ~/x z; cp '~' z; cp 'a b' z; cp "a'b" z; cp $'\xff' z; cp 'x:y' z
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -R -L d/x z; cp -RP l y; ls -l y | cut -c1-10; cp -RHP l x; ls -l x | cut -c1-10; cp -RPH l w; ls -l w | cut -c1-10; cp -H l v; ls -l v | cut -c1-10; cp -P -L l u; ls -l u | cut -c1-10
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -d l d; ls -l d/l | cut -c1-10; cp -dv l a; cp -dv dl b; ls -l b | cut -c1-10
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp a l; cp -v b l; cat a; cp -r --keep-directory-symlink e/. ld; ls ld
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; mkdir -p t/ld u; mkdir u/r; ln -s r u/ld; echo 1 > t/ld/f; cp -r t/. u; cp -r --keep-directory-symlink t/. u; ls -R u
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; mkdir -p t/ld; ln -s none u; cp -r t u; cp -rT t u
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -r . e; rm -r e; mkdir e; cp -r e/.. e; rm -r e
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -r .. $PWD/e; rm -r e
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; cp -r d ./d/../d/k; rm -r d/k
+echo a >a; mkdir d; chmod 640 a; python3 -c "import os,struct; os.setxattr('d','system.posix_acl_default',struct.pack('<I',2)+b''.join(struct.pack('<HHI',*e) for e in ((1,7,2**32-1),(2,6,1),(4,5,2**32-1),(16,7,2**32-1),(32,0,2**32-1))))" 2>/dev/null; for o in "" -p -a "--preserve=ownership" "--preserve=timestamps"; do cp $o a "d/a$o"; done; mkdir t; echo x >t/x; for o in -r -rp -a; do cp $o t "d/t$o"; done; cd d; for n in a a-p a-a a--preserve=ownership a--preserve=timestamps t-r t-r/x t-rp t-rp/x t-a t-a/x; do stat -c '%n %a' $n; python3 -c "import os,sys; print([(n, os.getxattr(sys.argv[1], n)) for n in sorted(os.listxattr(sys.argv[1])) if 'acl' in n])" $n; done
+umask 077; echo a >a; chmod 644 a; mkdir t; echo b >t/b; chmod 666 t/b; chmod 755 t; cp a b; cp -p a c; cp -a t u; cp -r t v; stat -c '%n %a' b c u u/b v v/b
+echo a >a; mkdir d; chmod 2775 d; cp -p a d/b; cp -a a d/c; cp a d/e; chmod 4755 a; cp -p a d/f; cp a d/g; chmod 1644 a; cp -a a d/h; stat -c '%n %a' d/*
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; mkdir -p e/a; echo y | cp -i a e; echo n | cp -i a e; echo n | cp -iv a e; echo $?; cp -n a e; echo $?; cp --update=none-fail a e; cp -u a e; cp --update=none a e; cp -ib a e </dev/null; echo y | cp -ib a e; ls e
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; mkdir -p e/a; echo y | cp -iT a e; echo n | cp -iT a e; echo $?; cp -nT a e; echo $?; echo y | cp -ir d a; echo n | cp -ir d a; echo $?; echo y | cp -irT d a; cp -nrT d a; echo $?; cp -urT d a; echo n | cp -ri d b; echo n | cp -riT ld d; echo y | cp -riT ld d
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; mkdir -p e/a; touch -d 1990-01-01 a; cp -u a e; echo $?; cp --update=older -i a e </dev/null; echo $?; mkdir e/l; echo n | cp -id l e; echo y | cp -id l e; echo n | cp -if a e; echo y | cp -i --remove-destination a e
+echo a>a; echo b>b; mkdir d e; echo x>d/x; ln -s a l; ln -s d ld; ln -s none dl; mkfifo p; ln a h; echo n | cp -i --debug a b; echo $?; echo n | cp -iv a b; echo n | cp -i --debug -r a b; echo n | cp -ib --debug a b; mkdir -p e/a; echo n | cp -i --debug a e; echo n | cp -id --debug l b

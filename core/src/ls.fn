@@ -1,0 +1,655 @@
+package userland.core
+
+import std.array
+import userland.base
+import userland.kernel
+
+const authorKey i32 = 501
+const blockSizeKey i32 = 502
+const colorKey i32 = 503
+const toFolderKey i32 = 504
+const kindKey i32 = 505
+const formatKey i32 = 506
+const fullTimeKey i32 = 507
+const foldersKey i32 = 508
+const hideKey i32 = 509
+const linkKey i32 = 510
+const signKey i32 = 511
+const quoteKey i32 = 512
+const showOddKey i32 = 513
+const siKey i32 = 514
+const sortByKey i32 = 515
+const timeKey i32 = 516
+const timeStyleKey i32 = 517
+const zeroKey i32 = 518
+
+fn lsOptions() array.Array<base.Known> {
+    var known = array.New<base.Known>()
+    known.Push($base.Letter(99, "", base.No))
+    known.Push($base.Letter(102, "", base.No))
+    known.Push($base.Letter(103, "", base.No))
+    known.Push($base.Letter(108, "", base.No))
+    known.Push($base.Letter(109, "", base.No))
+    known.Push($base.Letter(111, "", base.No))
+    known.Push($base.Letter(112, "", base.No))
+    known.Push($base.Letter(116, "", base.No))
+    known.Push($base.Letter(117, "", base.No))
+    known.Push($base.Letter(118, "", base.No))
+    known.Push($base.Letter(120, "", base.No))
+    known.Push($base.Letter(67, "", base.No))
+    known.Push($base.Letter(70, "", base.No))
+    known.Push($base.Letter(83, "", base.No))
+    known.Push($base.Letter(85, "", base.No))
+    known.Push($base.Letter(88, "", base.No))
+    known.Push($base.Letter(49, "", base.No))
+    known.Push($base.Letter(97, "all", base.No))
+    known.Push($base.Letter(98, "escape", base.No))
+    known.Push($base.Letter(100, "directory", base.No))
+    known.Push($base.Letter(68, "dired", base.No))
+    known.Push($base.Long(fullTimeKey, "full-time", base.No))
+    known.Push($base.Long(foldersKey, "group-directories-first", base.No))
+    known.Push($base.Letter(104, "human-readable", base.No))
+    known.Push($base.Letter(105, "inode", base.No))
+    known.Push($base.Letter(107, "kibibytes", base.No))
+    known.Push($base.Letter(110, "numeric-uid-gid", base.No))
+    known.Push($base.Letter(71, "no-group", base.No))
+    known.Push($base.Letter(113, "hide-control-chars", base.No))
+    known.Push($base.Letter(114, "reverse", base.No))
+    known.Push($base.Letter(115, "size", base.No))
+    known.Push($base.Letter(119, "width", base.Must))
+    known.Push($base.Letter(65, "almost-all", base.No))
+    known.Push($base.Letter(66, "ignore-backups", base.No))
+    known.Push($base.Long(70, "classify", base.May))
+    known.Push($base.Long(kindKey, "file-type", base.No))
+    known.Push($base.Long(siKey, "si", base.No))
+    known.Push($base.Letter(72, "dereference-command-line", base.No))
+    known.Push($base.Long(toFolderKey, "dereference-command-line-symlink-to-dir", base.No))
+    known.Push($base.Long(hideKey, "hide", base.Must))
+    known.Push($base.Letter(73, "ignore", base.Must))
+    known.Push($base.Long(signKey, "indicator-style", base.Must))
+    known.Push($base.Letter(76, "dereference", base.No))
+    known.Push($base.Letter(78, "literal", base.No))
+    known.Push($base.Letter(81, "quote-name", base.No))
+    known.Push($base.Long(quoteKey, "quoting-style", base.Must))
+    known.Push($base.Letter(82, "recursive", base.No))
+    known.Push($base.Long(formatKey, "format", base.Must))
+    known.Push($base.Long(showOddKey, "show-control-chars", base.No))
+    known.Push($base.Long(sortByKey, "sort", base.Must))
+    known.Push($base.Letter(84, "tabsize", base.Must))
+    known.Push($base.Long(timeKey, "time", base.Must))
+    known.Push($base.Long(timeStyleKey, "time-style", base.Must))
+    known.Push($base.Long(zeroKey, "zero", base.No))
+    known.Push($base.Long(colorKey, "color", base.May))
+    known.Push($base.Long(linkKey, "hyperlink", base.May))
+    known.Push($base.Long(blockSizeKey, "block-size", base.Must))
+    known.Push($base.Letter(90, "context", base.No))
+    known.Push($base.Long(authorKey, "author", base.No))
+    known.Push($base.Long(base.HelpKey, "help", base.No))
+    known.Push($base.Long(base.VersionKey, "version", base.No))
+    known
+}
+
+const lsHelp String = " [OPTION]... [FILE]...\nShows files, and what is in folders. Without a FILE it shows the folder you are in.\n\nWhich files:\n  -a, --all                    also those that start with a point\n  -A, --almost-all             the same without . and ..\n  -B, --ignore-backups         not those that end in ~\n  -d, --directory              folders themselves, not what is in them\n  -f                           all of them, in the order of the folder\n      --hide=PATTERN           not those that fit PATTERN, unless -a or -A is there\n  -I, --ignore=PATTERN         not those that fit PATTERN\n  -R, --recursive              also what is in the folders inside\n  -L, --dereference            what links lead to, in place of the links\n  -H, --dereference-command-line   the same for links on the command line\n      --dereference-command-line-symlink-to-dir   the same for those that lead to a folder\n\nHow they are shown:\n  -1                           one in each line\n  -C, -x, -m                   in columns, across, or with commas\n  -l                           with rights, owner, size and time\n  -g, -o, -G, --no-group       as -l without the owner, without the group; only without the group\n  -n, --numeric-uid-gid        as -l with the numbers of owner and group\n      --author                 with -l, the author too\n  -i, --inode                  with the number of the file\n  -s, --size                   with the space on the disk\n  -Z, --context                with the label of SELinux\n      --format=WORD            across, commas, horizontal, long, single-column, verbose or vertical\n  -F, --classify[=WHEN]        with a sign for the kind: one of */=>@|\n      --file-type              the same without *\n  -p, --indicator-style=WORD   with / for folders; WORD is none, slash, file-type or classify\n      --color[=WHEN]           with colors: always, auto or never\n      --hyperlink[=WHEN]       with links that a terminal opens\n  -w, --width=COLS, -T, --tabsize=COLS   the width of the line and of tabs\n      --zero                   end each line with a zero byte\n  -D, --dired                  with the places of the names, for Emacs\n\nSizes and times:\n  -h, --human-readable         sizes such as 1K and 2.3M\n      --si                     the same in steps of 1000\n  -k, --kibibytes              space on the disk in 1024 bytes\n      --block-size=SIZE        sizes in units of SIZE, such as M or 1K\n      --time-style=STYLE       full-iso, long-iso, iso, locale or +FORMAT\n      --full-time              as -l with --time-style=full-iso\n  -c, -u, --time=WORD          the time of the last change of the facts or of the last use;\n                               WORD is atime, ctime, mtime or birth\n\nThe order:\n  -S, -t, -v, -X, -U           by size, time, version, ending, or as the folder has them\n      --sort=WORD              none, name, size, time, version, extension or width\n  -r, --reverse                the other way round\n      --group-directories-first   folders before files\n\nNames:\n  -b, --escape                 with \\ before what is unusual\n  -N, --literal                as they are\n  -q, --hide-control-chars     with ? for what cannot be shown\n      --show-control-chars     with what cannot be shown\n  -Q, --quote-name             in quotes\n      --quoting-style=WORD     literal, locale, clocale, shell, shell-always, shell-escape,\n                               shell-escape-always, c, c-maybe or escape\n\n      --help                   show this help\n      --version                show the version\n"
+
+// The words for the ways to show names, in the order of their numbers.
+fn styleWords() [10]String {
+    [
+        "literal", "shell", "shell-always", "shell-escape", "shell-escape-always", "c", "c-maybe", "escape", "locale",
+        "clocale"
+    ]
+}
+
+// 1 for always, 0 for never, 2 for a terminal alone, below zero for a wrong word.
+fn chosenWhen(&call base.Call, option String, given base.Given) i32 {
+    if !given.HasValue return 1
+    call.Choose(
+        option, given.Value, ["always", "yes", "force", "never", "no", "none", "auto", "tty", "if-tty"],
+        [1, 1, 1, 0, 0, 0, 2, 2, 2]
+    )
+}
+
+fn isShown(&call base.Call, when i32) bool { when == 1 || when == 2 && kernel.IsTerminal(call.Out) }
+
+// Reads a width. Without a good number the message is printed.
+fn readWidth(&call base.Call, what String, word kernel.Block, &into i64) bool {
+    var at usize = 0
+    const number = readCount(word, &at)
+    if !number.Good || at < len(word) {
+        var line = kernel.FromText(what)
+        line.Add(call.Word(word))
+        call.Warn(line)
+        return false
+    }
+    into = 0
+    if number.Huge {
+        // A line can be as long as it likes. For tabs the reader of the environment asks for a number.
+        if what != "ignoring invalid tab size in environment variable TABSIZE: " return true
+        var line = kernel.FromText(what)
+        line.Add(call.Word(word))
+        call.Warn(line)
+        return false
+    }
+    const width = i64.From(number.Value) else { return true }
+    into = width
+    true
+}
+
+// Shows files and folders, as the command `ls` does.
+fn Ls(&call base.Call, words [String]) i32 {
+    const read = base.Read(words, lsOptions())
+    var format i32 = -1
+    var sort i32 = -1
+    var time i32 = -1
+    var style i32 = -1
+    var signs = NoSigns
+    var links i32 = -1
+    var dots i32 = 0
+    var hide i32 = -1
+    var colors = false
+    var zero = false
+    var width i64 = 0
+    var hasWidth = false
+    var tab i64 = 8
+    var hasTab = false
+    var blockScale = ScaleOf(1)
+    var fileScale = ScaleOf(1)
+    var hasScale = false
+    var kilo = false
+    var timeStyle = kernel.New()
+    var hasStyle = false
+    var given = newLister()
+    for one in read.Options {
+        const key = one.Key
+        if key == base.Wrong {
+            call.Misused(one.Value)
+            return 2
+        }
+        if key == base.HelpKey return call.Help(lsHelp, "", 2)
+        if key == base.VersionKey return call.SayVersion(2)
+        match key {
+            97: { dots = 2 }
+            65: { dots = 1 }
+            98: { style = base.Escape }
+            99: { time = ChangedTime }
+            117: { time = ReadTime }
+            100: { given.OnlyNames = true }
+            102: {
+                dots = 2
+                sort = Unsorted
+            }
+            103: {
+                format = LongLines
+                given.ShowUser = false
+            }
+            111: {
+                format = LongLines
+                given.ShowGroup = false
+            }
+            71: { given.ShowGroup = false }
+            110: {
+                format = LongLines
+                given.BareNumbers = true
+            }
+            108: { format = LongLines }
+            109: { format = WithCommas }
+            67: { format = InColumns }
+            120: { format = Across }
+            49: { if format != LongLines { format = OnePerLine } }
+            104: {
+                blockScale = HumanScale(1024)
+                fileScale = HumanScale(1024)
+                hasScale = true
+            }
+            siKey: {
+                blockScale = HumanScale(1000)
+                fileScale = HumanScale(1000)
+                hasScale = true
+            }
+            blockSizeKey: {
+                if !askedScale(&call, one.Value, &blockScale) return 2
+                fileScale = blockScale.Copy()
+                hasScale = true
+            }
+            107: { kilo = true }
+            105: { given.Numbers = true }
+            115: { given.Blocks = true }
+            90: { given.Context = true }
+            112: { signs = Slashes }
+            kindKey: { signs = KindSigns }
+            70: {
+                const when = chosenWhen(&call, "--classify", one)
+                if when < 0 return 1
+                if isShown(&call, when) { signs = AllSigns }
+            }
+            signKey: {
+                signs = call.Choose("--indicator-style", one.Value, ["none", "slash", "file-type", "classify"], [0, 1, 2, 3])
+                if signs < 0 return 1
+            }
+            113: { hide = 1 }
+            showOddKey: { hide = 0 }
+            114: { given.Reverse = true }
+            116: { sort = ByTime }
+            118: { sort = ByVersion }
+            83: { sort = BySize }
+            85: { sort = Unsorted }
+            88: { sort = ByEnding }
+            119: {
+                if !readWidth(&call, "invalid line width: ", one.Value, &width) return 2
+                hasWidth = true
+            }
+            84: {
+                var at usize = 0
+                const number = readCount(one.Value, &at)
+                if number.Good && at == len(one.Value) && (number.Huge || number.Value > 0x7fffffffffffffff) {
+                    var line = kernel.FromText("invalid tab size: ")
+                    line.Add(call.Word(one.Value))
+                    line.AddText(": Value too large for defined data type")
+                    call.Warn(line)
+                    return 2
+                }
+                if !readWidth(&call, "invalid tab size: ", one.Value, &tab) return 2
+                hasTab = true
+            }
+            66: {
+                given.Ignored.Push($kernel.FromText("*~"))
+                given.Ignored.Push($kernel.FromText(".*~"))
+            }
+            68: {
+                format = LongLines
+                given.Linked = false
+                given.Dired = true
+            }
+            72: { links = GivenLinks }
+            76: { links = AllLinks }
+            toFolderKey: { links = GivenFolders }
+            73: { given.Ignored.Push($one.Value.Copy()) }
+            hideKey: { given.Hidden.Push($one.Value.Copy()) }
+            78: { style = base.Literal }
+            81: { style = base.InC }
+            82: { given.Recurse = true }
+            authorKey: { given.ShowAuthor = true }
+            foldersKey: { given.FoldersFirst = true }
+            fullTimeKey: {
+                format = LongLines
+                timeStyle = kernel.FromText("full-iso")
+                hasStyle = true
+            }
+            timeStyleKey: {
+                timeStyle = one.Value.Copy()
+                hasStyle = true
+            }
+            formatKey: {
+                format = call.Choose(
+                    "--format", one.Value, [
+                        "verbose", "long", "commas", "horizontal", "across", "vertical", "single-column"
+                    ], [4, 4, 2, 1, 1, 0, 3]
+                )
+                if format < 0 return 1
+            }
+            sortByKey: {
+                sort = call.Choose(
+                    "--sort", one.Value, ["none", "size", "time", "version", "extension", "name", "width"],
+                    [6, 2, 1, 3, 4, 0, 5]
+                )
+                if sort < 0 return 1
+            }
+            timeKey: {
+                time = call.Choose(
+                    "--time", one.Value, [
+                        "atime", "access", "use", "ctime", "status", "mtime", "modification", "birth", "creation"
+                    ], [2, 2, 2, 1, 1, 0, 0, 3, 3]
+                )
+                if time < 0 return 1
+            }
+            colorKey: {
+                const when = chosenWhen(&call, "--color", one)
+                if when < 0 return 1
+                colors = isShown(&call, when)
+            }
+            linkKey: {
+                const when = chosenWhen(&call, "--hyperlink", one)
+                if when < 0 return 1
+                given.Linked = isShown(&call, when)
+            }
+            quoteKey: {
+                style = call.Choose("--quoting-style", one.Value, styleWords(), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+                if style < 0 return 1
+            }
+            zeroKey: {
+                zero = true
+                if format != LongLines { format = OnePerLine }
+                hide = 0
+                colors = false
+                style = base.Literal
+            }
+            _: {}
+        }
+    }
+    if !hasScale {
+        blockScale = ScaleOf(512 if kernel.HasVariable("POSIXLY_CORRECT") else 1024)
+        var scale = ScaleOf(1)
+        for name in ["LS_BLOCK_SIZE", "BLOCK_SIZE", "BLOCKSIZE"] {
+            if !kernel.HasVariable(name) { continue }
+            const found = readScale(kernel.VariableBytes(name), &scale)
+            if found == goodSize { blockScale = scale.Copy() }
+            // This one is for the space on the disk alone.
+            if name != "BLOCKSIZE" { fileScale = blockScale.Copy() }
+            break
+        }
+        if kilo { blockScale = ScaleOf(1024) }
+    }
+    const terminal = format < 0 && kernel.IsTerminal(call.Out) || style < 0 && kernel.IsTerminal(call.Out) ||
+        hide < 0 && kernel.IsTerminal(call.Out)
+    if format < 0 { format = InColumns if terminal else OnePerLine }
+    const rows = format == InColumns || format == Across || format == WithCommas
+    if (rows || colors) && !hasWidth {
+        width = asColumns(kernel.TerminalWidth(call.Out))
+        if width == 0 {
+            width = 80
+            const asked = kernel.VariableBytes("COLUMNS")
+            if !asked.IsEmpty() {
+                var found i64 = 0
+                if readWidth(&call, "ignoring invalid width in environment variable COLUMNS: ", asked, &found) {
+                    width = found
+                }
+            }
+        }
+    }
+    if rows && !hasTab && kernel.HasVariable("TABSIZE") {
+        var found i64 = 0
+        if readWidth(&call, "ignoring invalid tab size in environment variable TABSIZE: ", kernel.VariableBytes("TABSIZE"), &found) {
+            tab = found
+        }
+    }
+    if style < 0 {
+        style = base.ShellEscape if terminal else base.Literal
+        if kernel.HasVariable("QUOTING_STYLE") {
+            const asked = kernel.VariableBytes("QUOTING_STYLE")
+            var found i32 = -1
+            var number i32 = 0
+            for word in styleWords() {
+                if asked.Same(kernel.FromText(word)) { found = number }
+                number += 1
+            }
+            if found >= 0 {
+                style = found
+            } else {
+                var line = kernel.FromText("ignoring invalid value of environment variable QUOTING_STYLE: ")
+                line.Add(call.Word(asked))
+                call.Warn(line)
+            }
+        }
+    }
+    if given.Dired && format == LongLines && !given.Linked && zero {
+        call.WarnText("--dired and --zero are incompatible")
+        return 2
+    }
+    if sort < 0 { sort = ByTime if time >= 0 && format != LongLines else ByName }
+    var recent = kernel.New()
+    var old = kernel.New()
+    if format == LongLines {
+        if !hasStyle {
+            const known = kernel.HasVariable("TIME_STYLE")
+            timeStyle = kernel.VariableBytes("TIME_STYLE") if known else kernel.FromText("locale")
+        }
+        const code = chooseTimes(&call, timeStyle, &recent, &old)
+        if code != 0 return code
+    }
+    var paints = openColors(&call) if colors else NoColors()
+    given.Format = format
+    given.Sort = sort
+    given.Time = time if time >= 0 else WrittenTime
+    given.Style = style
+    given.HideOdd = hide == 1 || hide < 0 && terminal
+    given.Signs = signs
+    // The signs after names must not be taken for a part of them.
+    if signs == KindSigns { given.marks = kernel.FromText("*=>@|") }
+    if signs == AllSigns { given.marks = kernel.FromText("=>@|") }
+    given.Dots = dots
+    given.LineWidth = width
+    // A color would reach over the tab, so there are none.
+    given.Tab = 0 if paints.On else tab
+    given.LineEnd = 0 if zero else 10
+    given.BlockScale = $blockScale
+    given.FileScale = $fileScale
+    given.Dired = given.Dired && format == LongLines && !given.Linked
+    if links < 0 { links = NoLinks if given.OnlyNames || signs == AllSigns || format == LongLines else GivenFolders }
+    given.Links = links
+    if paints.On || sort != Unsorted { given.collation = kernel.OpenCollation() }
+    var times = newTimeStyle($recent, $old)
+    if format == LongLines {
+        var sample = kernel.New()
+        times.Add(&sample, kernel.Moment { Seconds = 0 Nanos = 0 Spare = 0 })
+        times.Width = call.WidthOf(sample, 0, len(sample))
+        given.collation = kernel.OpenCollation()
+    }
+    given.run(&call, read.Names, &paints, &times)
+}
+
+// The formats for a word of --time-style. Zero, or the exit code when the word is wrong.
+fn chooseTimes(&call base.Call, word kernel.Block, &recent kernel.Block, &old kernel.Block) i32 {
+    var style = word.Copy()
+    const posix = kernel.FromText("posix-")
+    while len(style) >= 6 && kernel.Compare(style, 0, 6, posix, 0, 6) == 0 {
+        if kernel.IsPosixTime() { style = kernel.FromText("locale") }
+        if len(style) >= 6 && kernel.Compare(style, 0, 6, posix, 0, 6) == 0 { style.DropFirst(6) }
+    }
+    if !style.IsEmpty() && style[0] == 43 {
+        style.DropFirst(1)
+        const line = kernel.Find(style, 0, len(style), 10)
+        old = style.Part(0, line)
+        recent = old.Copy()
+        if line < len(style) {
+            if kernel.Find(style, line + 1, len(style), 10) < len(style) {
+                var text = kernel.FromText("invalid time style format ")
+                text.Add(call.Word(style))
+                call.Warn(text)
+                return 2
+            }
+            recent = style.Part(line + 1, len(style))
+        }
+        return 0
+    }
+    const names = ["full-iso", "long-iso", "iso", "locale"]
+    const none usize = 0
+    var found usize = 4
+    var clear = true
+    for index in none..4 {
+        const name = kernel.FromText(names[index])
+        if len(style) > len(name) || kernel.Compare(style, 0, len(style), name, 0, len(style)) != 0 { continue }
+        if len(style) == len(name) {
+            found = index
+            clear = true
+            break
+        }
+        if found < 4 { clear = false }
+        found = index
+    }
+    if found == 4 || !clear {
+        var text = kernel.FromText("invalid argument " if found == 4 else "ambiguous argument ")
+        text.Add(call.Word(style))
+        text.AddText(" for ")
+        text.Add(call.Word(kernel.FromText("time style")))
+        text.AddText("\nValid arguments are:\n  - [posix-]full-iso\n  - [posix-]long-iso\n  - [posix-]iso\n  - [posix-]locale\n  - +FORMAT (e.g., +%H:%M) for a 'date'-style format")
+        call.Misused(text)
+        return 2
+    }
+    old = kernel.FromText(["%Y-%m-%d %H:%M:%S.%N %z", "%Y-%m-%d %H:%M", "%Y-%m-%d ", longForm][found])
+    recent = kernel.FromText(["%Y-%m-%d %H:%M:%S.%N %z", "%Y-%m-%d %H:%M", "%m-%d %H:%M", shortForm][found])
+    0
+}
+
+fn newLister() Lister {
+    const mask u64 = 0
+    Lister {
+        Format = OnePerLine Sort = ByName Time = WrittenTime Reverse = false Links = NoLinks Dots = 0
+        Ignored = array.New<kernel.Block>() Hidden = array.New<kernel.Block>() Signs = NoSigns Style = base.Literal
+        HideOdd = false Numbers = false Blocks = false Context = false ShowUser = true ShowGroup = true
+        ShowAuthor = false BareNumbers = false Recurse = false FoldersFirst = false OnlyNames = false Dired = false
+        Linked = false LineWidth = 80 Tab = 8 LineEnd = 10 BlockScale = ScaleOf(1024) FileScale = ScaleOf(1)
+        folders = array.New<Item>() foldersQuoted = false later = array.New<Later>() above = array.New<kernel.Facts>()
+        users = array.New<Person>() groups = array.New<Person>() collation = kernel.NoCollation() bare = ~mask
+        started = false places = array.New<u64>() folderPlaces = array.New<u64>()
+        host = kernel.New() marks = kernel.New() code = 0
+    }
+}
+
+methods Lister {
+    fn run(&self, &call base.Call, given array.Array<kernel.Block>, &colors Colors, &times TimeStyle) i32 {
+        var out = base.NewWriter(call.Out)
+        var files = noFilesYet(call.Folder)
+        var found = kernel.NoFacts()
+        if given.IsEmpty() {
+            if self.OnlyNames {
+                self.addGiven(&call, &files, &out, colors, kernel.FromText("."), &found)
+            } else {
+                self.later.Push(Later { Path = kernel.FromText(".") Given = true Closes = false })
+            }
+        }
+        for name in given { self.addGiven(&call, &files, &out, colors, name, &found) }
+        const headers = len(given) > 1 || self.Recurse
+        if !files.Items.IsEmpty() {
+            self.arrange(&call, &files)
+            self.show(&call, &files, &out, &colors, &times)
+            self.started = true
+        }
+        self.folders.Clear()
+        self.foldersQuoted = false
+        self.sortFolders(&call, &files, colors)
+        const some = self.started
+        while !self.later.IsEmpty() && out.Failed == 0 {
+            const next = self.later.Pop() else { break }
+            if next.Closes {
+                discard self.above.Pop()
+                continue
+            }
+            self.showFolder(&call, next, headers || some, &files, &out, &colors, &times)
+        }
+        if colors.On { colors.AddLast(&out.Held) }
+        if self.Dired { self.showPlaces(&out) }
+        out.Flush()
+        if out.Failed != 0 {
+            call.WarnCode("write error", out.Failed)
+            return 2
+        }
+        self.code
+    }
+
+    // Puts the folders of the command line in the order in which files are shown, the last one first.
+    fn sortFolders(&self, &call base.Call, &files Files, colors Colors) void {
+        if len(self.later) < 2 return
+        files.Items.Clear()
+        files.Names.Clear()
+        var found = kernel.NoFacts()
+        for index in 0..len(self.later) {
+            const start = len(files.Names)
+            files.Names.Add(self.later[index].Path)
+            files.Names.Push(0)
+            var item = Item {
+                Start = start End = len(files.Names) - 1 Kind = 0x4000
+                Time = kernel.Moment { Seconds = 0 Nanos = 0 Spare = 0 }
+            }
+            if self.Sort == ByTime || self.Sort == BySize { discard self.ask(call, &files, colors, &item, &found, true) }
+            files.Items.Push(item)
+        }
+        self.arrange(&call, &files)
+        var sorted = array.New<Later>()
+        for at in 0..len(files.Order) {
+            const index = files.Order[len(files.Order) - 1 - at]
+            sorted.Push(Later { Path = self.later[index].Path.Copy() Given = true Closes = false })
+        }
+        self.later = $sorted
+        files.Items.Clear()
+    }
+
+    fn showFolder(
+        &self, &call base.Call, next Later, header bool, &files Files, &out base.Writer, &colors Colors, &times TimeStyle
+    ) void {
+        const path = next.Path.Copy()
+        const folder = kernel.Open(call.Folder, path, kernel.OnlyFolder | kernel.NoWait, 0) else code {
+            self.tell(&call, &out, "cannot open directory ", path, code, 2 if next.Given else 1)
+            return
+        }
+        if self.Recurse {
+            const facts = kernel.About(folder) else { kernel.NoFacts() }
+            for one in self.above {
+                if one.SameFile(facts) {
+                    out.Flush()
+                    var line = call.Named(path)
+                    line.AddText(": not listing already-listed directory")
+                    call.Warn(line)
+                    self.code = 2
+                    discard kernel.Close(folder)
+                    return
+                }
+            }
+            self.above.Push(facts)
+            self.later.Push(Later { Path = kernel.New() Given = false Closes = true })
+        }
+        files.Folder = folder
+        files.Path = path.Copy()
+        files.Items.Clear()
+        files.Targets.Clear()
+        if header { self.showHeader(&call, &out, colors, path) }
+        const code = self.gather(&call, &files, &out, &colors, &times)
+        if code != 0 { self.tell(&call, &out, "reading directory ", path, code, 2 if next.Given else 1) }
+        self.arrange(&call, &files)
+        if self.Recurse {
+            for at in 0..len(files.Order) {
+                const item = files.Items[files.Order[len(files.Order) - 1 - at]]
+                if item.Kind != 0x4000 { continue }
+                const name = files.Names.Part(item.Start, item.End)
+                if name[0] == 46 && (len(name) == 1 || len(name) == 2 && name[1] == 46) { continue }
+                var inner = path.Copy()
+                join(&inner, name)
+                self.later.Push(Later { Path = $inner Given = false Closes = false })
+            }
+        }
+        if self.Format == LongLines || self.Blocks { self.showTotal(files, &out) }
+        self.show(&call, &files, &out, &colors, &times)
+        discard kernel.Close(folder)
+        self.started = true
+    }
+
+    fn showHeader(&self, &call base.Call, &out base.Writer, colors Colors, path kernel.Block) void {
+        if self.started { out.Held.Push(10) }
+        self.started = true
+        if self.Dired { out.Held.AddText("  ") }
+        if self.Linked { self.addLink(&call, &out, path) }
+        if self.Dired { self.folderPlaces.Push(out.Total + u64.From(len(out.Held)) - colors.Bytes) }
+        var text = kernel.New()
+        discard call.AddStyled(&text, path, 0, len(path), self.Style, kernel.FromText(":"), self.HideOdd)
+        out.Held.Add(text)
+        if self.Dired { self.folderPlaces.Push(out.Total + u64.From(len(out.Held)) - colors.Bytes) }
+        if self.Linked { closeLink(&out.Held) }
+        out.Held.AddText(":\n")
+    }
+
+    fn showTotal(self, files Files, &out base.Writer) void {
+        var blocks u64 = 0
+        for item in files.Items { if item.Known { blocks += item.Blocks } }
+        if self.Dired { out.Held.AddText("  ") }
+        out.Held.AddText("total ")
+        self.BlockScale.Add(&out.Held, blocks * 512, self.collation)
+        out.Held.Push(self.LineEnd)
+    }
+
+    // The places of names in the output, which Emacs reads.
+    fn showPlaces(self, &out base.Writer) void {
+        for turn in 0..2 {
+            const count = len(self.places) if turn == 0 else len(self.folderPlaces)
+            if count == 0 { continue }
+            out.Held.AddText("//DIRED//" if turn == 0 else "//SUBDIRED//")
+            for at in 0..count {
+                out.Held.Push(32)
+                out.Held.AddNumber(self.places[at] if turn == 0 else self.folderPlaces[at], 0)
+                out.Pass()
+            }
+            out.Held.Push(10)
+        }
+        out.Held.AddText("//DIRED-OPTIONS// --quoting-style=")
+        const style = usize.From(self.Style) else { 0 }
+        out.Held.AddText(styleWords()[style])
+        out.Held.Push(10)
+    }
+}

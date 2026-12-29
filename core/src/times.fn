@@ -1,0 +1,212 @@
+package userland.core
+
+import std.array
+import userland.base
+import userland.kernel
+
+// How the time of a file is shown.
+struct TimeStyle {
+    // For times of the last six months, and for others.
+    recent kernel.Block
+    old kernel.Block
+    // The usual form is put together here, without the C library.
+    usual bool
+    language kernel.Collation
+    months array.Array<kernel.Block>
+    now kernel.Moment
+    // The last time that was asked for, since files often come in groups.
+    last i64
+    day kernel.Day
+    known bool
+    // The width of a time, for files that have none.
+    Width usize
+
+    // Adds a time.
+    fn Add(&self, &out kernel.Block, time kernel.Moment) void {
+        if !self.known || self.last != time.Seconds {
+            const day = kernel.LocalDay(time.Seconds) else {
+                addSeconds(&out, time.Seconds)
+                return
+            }
+            self.day = day
+            self.last = time.Seconds
+            self.known = true
+        }
+        if isAfter(time, self.now) { self.now = kernel.Now() }
+        // Half of a year of 365.2425 days.
+        const half = kernel.Moment { Seconds = self.now.Seconds - 15778476 Nanos = self.now.Nanos Spare = 0 }
+        const isRecent = isAfter(time, half) && isAfter(self.now, time)
+        if self.usual {
+            self.addUsual(&out, isRecent)
+            return
+        }
+        if isRecent {
+            addFormat(&out, self.recent, self.day, time.Nanos, self.language)
+        } else {
+            addFormat(&out, self.old, self.day, time.Nanos, self.language)
+        }
+    }
+
+    fn addUsual(self, &out kernel.Block, isRecent bool) void {
+        const day = self.day
+        const month = usize.From(day.Month) else { 0 }
+        out.Add(self.months[month])
+        out.Push(32)
+        addTwo(&out, day.Date, 32)
+        if isRecent {
+            out.Push(32)
+            addTwo(&out, day.Hour, 48)
+            out.Push(58)
+            addTwo(&out, day.Minute, 48)
+            return
+        }
+        out.AddText("  ")
+        const year = u64.From(i64.From(day.Year) + 1900) else {
+            addSeconds(&out, i64.From(day.Year) + 1900)
+            return
+        }
+        out.AddNumber(year, 0)
+    }
+}
+
+fn isAfter(one kernel.Moment, other kernel.Moment) bool {
+    one.Seconds > other.Seconds || one.Seconds == other.Seconds && one.Nanos > other.Nanos
+}
+
+fn addTwo(&out kernel.Block, value i32, blank u8) void {
+    const number = u8.From(value) else { return }
+    if number >= 10 || blank != 0 { out.Push(48 + number / 10 if number >= 10 else blank) }
+    out.Push(48 + number % 10)
+}
+
+fn addSeconds(&out kernel.Block, value i64) void {
+    if value >= 0 {
+        const seconds = u64.From(value) else { return }
+        out.AddNumber(seconds, 0)
+        return
+    }
+    out.Push(45)
+    const back i64 = 0 - value
+    const seconds = u64.From(back) else { return }
+    out.AddNumber(seconds, 0)
+}
+
+const shortForm String = "%b %e %H:%M"
+const longForm String = "%b %e  %Y"
+
+fn newTimeStyle($recent kernel.Block, $old kernel.Block) TimeStyle {
+    kernel.OpenZone()
+    const language = kernel.OpenCollation()
+    const usual = recent.Same(kernel.FromText(shortForm)) && old.Same(kernel.FromText(longForm))
+    var style = TimeStyle {
+        recent = $recent old = $old usual = usual language = $language months = array.New<kernel.Block>()
+        now = kernel.Now() last = 0 day = kernel.NoDay() known = false Width = 0
+    }
+    if usual { style.months = monthNames(style.language) }
+    style
+}
+
+// The short names of the months, all equally wide.
+fn monthNames(language kernel.Collation) array.Array<kernel.Block> {
+    var names = array.New<kernel.Block>()
+    var call = base.NewCall("ls")
+    var most usize = 0
+    for index in 0..12 {
+        const name = language.Month(index)
+        const width = call.WidthOf(name, 0, len(name))
+        if width > most { most = width }
+        names.Push($name)
+    }
+    const none usize = 0
+    for index in none..12 {
+        var width = call.WidthOf(names[index], 0, len(names[index]))
+        while width < most {
+            names[index].Push(32)
+            width += 1
+        }
+    }
+    names
+}
+
+// Adds a time in a format of strftime. Parts of a second, zones with colons and quarters are known here,
+// since the C library lacks them.
+fn addFormat(&out kernel.Block, format kernel.Block, day kernel.Day, nanos u32, language kernel.Collation) void {
+    var at usize = 0
+    // What the C library does goes to it in one piece.
+    var piece = kernel.New()
+    while at < len(format) {
+        const start = at
+        if format[at] != 37 || at + 1 == len(format) {
+            piece.Push(format[at])
+            if format[at] == 37 { piece.Push(37) }
+            at += 1
+            continue
+        }
+        at += 1
+        var flag u8 = 0
+        while at < len(format) && isFlag(format[at]) {
+            flag = format[at]
+            at += 1
+        }
+        var width usize = 0
+        while at < len(format) && isDigit(format[at]) {
+            if width < 10000 { width = width * 10 + usize.From(format[at] - 48) }
+            at += 1
+        }
+        var colons usize = 0
+        while at < len(format) && format[at] == 58 {
+            colons += 1
+            at += 1
+        }
+        const letter = format[at] if at < len(format) else 0
+        if at < len(format) { at += 1 }
+        const known = letter == 78 || letter == 113 || colons > 0 && colons < 4 && letter == 122
+        if !known {
+            piece.AddPart(format, start, at)
+            continue
+        }
+        language.AddTime(&out, day, piece)
+        piece.Clear()
+        if letter == 78 { addNanos(&out, nanos, width, flag) }
+        if letter == 113 { addTwo(&out, day.Month / 3 + 1, 0) }
+        if letter == 122 { addZone(&out, day.Ahead, colons) }
+    }
+    language.AddTime(&out, day, piece)
+}
+
+fn isFlag(byte u8) bool { byte == 45 || byte == 95 || byte == 48 || byte == 94 || byte == 35 || byte == 43 }
+
+// The first digits of the nanoseconds, nine when no number is given.
+fn addNanos(&out kernel.Block, nanos u32, width usize, flag u8) void {
+    var digits = kernel.New()
+    digits.AddNumber(u64.From(nanos) + 1000000000, 0)
+    const most usize = 9 if width == 0 || width > 9 else width
+    var last = most + 1
+    if flag == 45 { while last > 2 && digits[last - 1] == 48 { last -= 1 } }
+    out.AddPart(digits, 1, last)
+    const wanted = width if width > most else most
+    if flag != 45 { for _ in last..wanted + 1 { out.Push(32 if flag == 95 else 48) } }
+}
+
+// A zone such as +01:00, with seconds for two colons, and only what is not zero for three.
+fn addZone(&out kernel.Block, ahead i64, colons usize) void {
+    out.Push(45 if ahead < 0 else 43)
+    const back i64 = 0 - ahead
+    const size = u64.From(back if ahead < 0 else ahead) else { 0 }
+    addPair(&out, size / 3600)
+    const minutes = size / 60 % 60
+    const seconds = size % 60
+    if colons < 3 || minutes != 0 || seconds != 0 {
+        out.Push(58)
+        addPair(&out, minutes)
+    }
+    if colons == 2 || colons == 3 && seconds != 0 {
+        out.Push(58)
+        addPair(&out, seconds)
+    }
+}
+
+fn addPair(&out kernel.Block, value u64) void {
+    if value < 10 { out.Push(48) }
+    out.AddNumber(value, 0)
+}

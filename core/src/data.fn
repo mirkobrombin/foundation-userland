@@ -1,0 +1,567 @@
+package userland.core
+
+import userland.base
+import userland.kernel
+
+// Files up to this size are read and written. For longer ones the system is asked to do the copy.
+const smallFile u64 = 65536
+
+// How the bytes of a file were copied, for --debug.
+struct Told {
+    offload String
+    reflink String
+    holes String
+}
+
+// What a folder does to the files that are made in it.
+struct Home {
+    // They belong to the group of this process and their rights depend on nothing else.
+    Own bool
+    // They get a list of rights from the folder.
+    Lists bool
+}
+
+methods Copier {
+    fn copyData(&self, &call base.Call, from Place, to Place, &step Step, follow bool) bool {
+        var file = step.opened
+        if file < 0 {
+            const flags = kernel.ReadOnly if follow || self.Rules.Follow != FollowNever else kernel.NoFollow
+            const opened = kernel.Open(from.Folder, from.Name, flags, 0) else code {
+                var line = kernel.FromText("cannot open ")
+                line.Add(call.Quoted(self.from))
+                line.AddText(" for reading: ")
+                line.AddText(kernel.Message(code))
+                call.Warn(line)
+                return false
+            }
+            file = opened
+        }
+        const good = self.copyOpen(&call, file, to, &step)
+        if step.opened < 0 { discard kernel.Close(file) }
+        good
+    }
+
+    fn copyOpen(&self, &call base.Call, file i32, to Place, &step Step) bool {
+        if step.opened < 0 {
+            const now = kernel.About(file) else code {
+                tell(&call, "cannot fstat ", self.from, code)
+                return false
+            }
+            if !now.SameFile(step.facts) {
+                self.tellReplaced(&call)
+                return false
+            }
+            step.facts = now
+        }
+        const out = self.openCopy(&call, to, &step)
+        if out < 0 {
+            if self.Rules.Debug { sayHow(&call, "unknown", "unknown", "unknown") }
+            return false
+        }
+        var good = true
+        if !self.Rules.OnlyAttributes {
+            var told = Told { offload = "unknown" reflink = "unsupported" holes = "no" }
+            good = self.fill(&call, file, out, to, step, &told)
+            if good && self.Rules.Debug { sayHow(&call, told.offload, told.reflink, told.holes) }
+        }
+        if good && (self.Rules.keepsSome() || self.Rules.DropRights) { good = self.keep(&call, file, out, step) }
+        match kernel.Close(out) {
+            Ok: {}
+            Err(code): {
+                tell(&call, "failed to close ", self.to, code)
+                good = false
+            }
+        }
+        good
+    }
+
+    fn tellReplaced(&self, &call base.Call) void {
+        var line = kernel.FromText("skipping file ")
+        line.Add(call.Quoted(self.from))
+        line.AddText(", as it was replaced while being copied")
+        call.Warn(line)
+    }
+
+    // Opens the file that takes the copy. Below zero it did not work, and a message was printed.
+    fn openCopy(&self, &call base.Call, to Place, &step Step) i32 {
+        if !step.fresh {
+            const cut u32 = 0 if self.Rules.OnlyAttributes else kernel.Truncate
+            match kernel.Open(to.Folder, to.Name, kernel.WriteOnly | cut, 0) {
+                Ok(out): { return out }
+                Err(code): {
+                    if !self.Rules.Force {
+                        tell(&call, "cannot create regular file ", self.to, code)
+                        return -1
+                    }
+                }
+            }
+            if !self.removeThere(&call, to) return -1
+            step.fresh = true
+        }
+        // The rights that the owner alone gets until the copy has its final owner.
+        var rights = step.facts.Rights() & kernel.AllRights
+        if self.Rules.DropRights { rights = kernel.PlainRights }
+        if self.Rules.KeepRights || self.Rules.KeepOwner {
+            if self.above.IsEmpty() { self.home = self.homeOf(call.Folder, folderOf(self.to)) }
+            // A file that belongs to this user anyway can have its rights from the start.
+            const mine = step.facts.IsFile() && self.home.Own && step.facts.User == self.me && step.facts.Group == self.group
+            if !mine || step.facts.Rights() != rights { rights = rights & kernel.OwnerRights }
+        }
+        const flags = kernel.WriteOnly | kernel.Create
+        match kernel.Open(to.Folder, to.Name, flags | kernel.Exclusive, rights) {
+            Ok(out): { return out }
+            Err(code): {
+                var why = code
+                if code == kernel.Exists {
+                    const there = kernel.AboutName(to.Folder, to.Name, false) else { kernel.NoFacts() }
+                    if there.IsLink() {
+                        if !self.Rules.ThroughLinks {
+                            tell(&call, "not writing through dangling symlink ", self.to, 0)
+                            return -1
+                        }
+                        match kernel.Open(to.Folder, to.Name, flags, rights) {
+                            Ok(out): { return out }
+                            Err(other): { why = other }
+                        }
+                    }
+                }
+                if code == kernel.IsFolder && !to.Name.IsEmpty() && to.Name[len(to.Name) - 1] == 47 {
+                    why = kernel.NotFolder
+                }
+                tell(&call, "cannot create regular file ", self.to, why)
+            }
+        }
+        - 1
+    }
+
+    // What new files get from the folder they are made in.
+    fn homeOf(self, folder i32, name kernel.Block) Home {
+        const facts = kernel.AboutName(folder, name, true) else { return Home { Own = false Lists = true } }
+        const names = kernel.AttributeNamesOf(folder, name, true) else { kernel.New() }
+        const lists = hasWord(names, "system.posix_acl_default")
+        Home { Own = (facts.Rights() & 0x400) == 0 && !lists Lists = lists }
+    }
+
+    // Copies the bytes of a file into an empty one.
+    fn fill(&self, &call base.Call, file i32, out i32, to Place, step Step, &told Told) bool {
+        const size = step.facts.Size
+        const plain = step.facts.IsFile()
+        const asked = self.Rules.Clone != Never && self.Rules.Holes != Never
+        if !asked { told.reflink = "no" }
+        if asked && plain && (self.Rules.Clone == Always || self.unshared != step.facts.Device()) {
+            match kernel.Clone(out, file) {
+                Ok: {
+                    told.reflink = "yes"
+                    return true
+                }
+                Err(code): {
+                    if self.Rules.Clone == Always {
+                        tellBoth(&call, "failed to clone ", self.to, " from ", self.from, "", code)
+                        // An empty file that nobody asked for would be left.
+                        if step.fresh { discard kernel.Remove(to.Folder, to.Name, false) }
+                        return false
+                    }
+                    self.unshared = step.facts.Device()
+                }
+            }
+        }
+        const holes = plain && step.facts.Blocks < size / 512
+        if holes || self.Rules.Holes == Always {
+            // Only a file can have holes.
+            const there = kernel.About(out) else { step.facts }
+            if !there.IsFile() return self.fillByHand(&call, file, out, ~kernel.NoSize, false, false, &told)
+        }
+        const avoided = self.Rules.Clone == Never || self.Rules.Holes != Auto
+        if avoided { told.offload = "avoided" }
+        if holes { told.holes = "SEEK_HOLE" }
+        const zeros = self.Rules.Holes == Always
+        if zeros { told.holes = "SEEK_HOLE + zeros" if holes else "zeros" }
+        if holes && self.Rules.Holes != Never return self.fillParts(&call, file, out, size, &told)
+        // Reading is as fast as the call of the system here, and says at once where the file ends.
+        const small = plain && size > 0 && size <= smallFile && !self.Rules.Debug
+        if avoided || small return self.fillByHand(&call, file, out, ~kernel.NoSize, small, zeros, &told)
+        self.fillInside(&call, file, out, ~kernel.NoSize, &told)
+    }
+
+    // Lets the system copy up to `most` bytes from where both files stand.
+    fn fillInside(&self, &call base.Call, file i32, out i32, most u64, &told Told) bool {
+        const step u64 = 1073741824
+        var left = most
+        var any = false
+        while left > 0 {
+            const part = usize.From(left if left < step else step)
+            const size = kernel.CopyRange(out, file, part) else code {
+                const refused = code == kernel.CrossDevice || code == kernel.Invalid || code == kernel.Unsupported ||
+                    code == kernel.NoSuchCall || code == kernel.NotAllowed || code == kernel.BadFile ||
+                    code == kernel.IsFolder || code == 26
+                if !any && refused {
+                    told.offload = "unsupported"
+                    return self.fillByHand(&call, file, out, left, false, false, &told)
+                }
+                tellBoth(&call, "error copying ", self.from, " to ", self.to, "", code)
+                return false
+            }
+            // Some files of the system hold text but tell no size, and only reading finds it.
+            if size == 0 return true if any else self.fillByHand(&call, file, out, left, false, false, &told)
+            any = true
+            told.offload = "yes"
+            left -= u64.From(size)
+        }
+        true
+    }
+
+    // Reads and writes up to `most` bytes. `whole` says that the file fits in one turn and that a short
+    // turn is its end.
+    fn fillByHand(&self, &call base.Call, file i32, out i32, most u64, whole bool, zeros bool, &told Told) bool {
+        const chunk usize = 262144
+        var left = most
+        // Bytes of a hole that is still open.
+        var hole u64 = 0
+        var first = true
+        while left > 0 {
+            self.room.Clear()
+            const part = usize.From(left if left < u64.From(chunk) else u64.From(chunk))
+            const size = kernel.Read(file, &self.room, part) else code {
+                tell(&call, "error reading ", self.from, code)
+                return false
+            }
+            if size == 0 { break }
+            left -= u64.From(size)
+            var code i32 = 0
+            if zeros { code = self.writeParts(out, &hole) } else {
+                match kernel.Write(out, self.room, 0, size) {
+                    Ok: {}
+                    Err(why): { code = why }
+                }
+            }
+            if code != 0 {
+                tell(&call, "error writing ", self.to, code)
+                return false
+            }
+            if whole && size < chunk return true
+            first = false
+        }
+        if hole > 0 return self.endHole(&call, out)
+        true
+    }
+
+    // Writes what was read but leaves out parts that hold only zeros.
+    fn writeParts(&self, out i32, &hole u64) i32 {
+        const piece usize = 4096
+        var at usize = 0
+        const size = len(self.room)
+        while at < size {
+            // Pieces of one kind go together.
+            const empty = isEmpty(self.room, at, at + piece if at + piece < size else size)
+            var end = at
+            while end < size {
+                const next = end + piece if end + piece < size else size
+                if isEmpty(self.room, end, next) != empty { break }
+                end = next
+            }
+            if empty {
+                const moved = kernel.SeekTo(out, u64.From(end - at), kernel.FromNow) else code { return code }
+                discard moved
+                hole += u64.From(end - at)
+            } else {
+                match kernel.Write(out, self.room, at, end) {
+                    Ok: {}
+                    Err(code): { return code }
+                }
+                hole = 0
+            }
+            at = end
+        }
+        0
+    }
+
+    // Gives a file that ends in a hole its size.
+    fn endHole(&self, &call base.Call, out i32) bool {
+        const end = kernel.Seek(out, 0, kernel.FromNow) else { 0 }
+        match kernel.SetSize(out, end) {
+            Ok: true
+            Err(code): {
+                tell(&call, "failed to extend ", self.to, code)
+                false
+            }
+        }
+    }
+
+    // Copies the parts of a file that hold data and leaves holes between them.
+    fn fillParts(&self, &call base.Call, file i32, out i32, size u64, &told Told) bool {
+        const zeros = self.Rules.Holes == Always
+        var at u64 = 0
+        var ended = false
+        while at < size && !ended {
+            const start = kernel.SeekTo(file, at, kernel.ToData) else {
+                ended = true
+                size
+            }
+            if ended { break }
+            const stop = kernel.SeekTo(file, start, kernel.ToHole) else { size }
+            var end = stop
+            if end > size { end = size }
+            discard kernel.SeekTo(file, start, kernel.FromStart)
+            discard kernel.SeekTo(out, start, kernel.FromStart)
+            const good = self.fillByHand(&call, file, out, end - start, false, zeros, &told) if self.Rules.Holes == Always ||
+                self.Rules.Clone == Never else self.fillInside(&call, file, out, end - start, &told)
+            if !good return false
+            at = end
+        }
+        match kernel.SetSize(out, size) {
+            Ok: true
+            Err(code): {
+                tell(&call, "failed to extend ", self.to, code)
+                false
+            }
+        }
+    }
+
+    // Gives an open copy the times, owner, attributes and rights of its source.
+    fn keep(&self, &call base.Call, file i32, out i32, step Step) bool {
+        const facts = step.facts
+        var good = true
+        if self.Rules.KeepTimes {
+            match kernel.SetTimes(out, facts.Read, facts.Written) {
+                Ok: {}
+                Err(code): {
+                    tell(&call, "preserving times for ", self.to, code)
+                    good = false
+                }
+            }
+        }
+        var rights = facts.Rights()
+        // Asking for the owner takes less time than setting it, and a new file mostly has the right one.
+        const now = kernel.About(out) else { kernel.NoFacts() }
+        const owned = now.Mode != 0 && now.User == facts.User && now.Group == facts.Group
+        if self.Rules.KeepOwner && !owned {
+            match kernel.SetOwner(out, facts.User, facts.Group) {
+                Ok: {}
+                Err(code): {
+                    if self.root || code != kernel.NotAllowed && code != kernel.Invalid {
+                        tell(&call, "failed to preserve ownership for ", self.to, code)
+                        return false
+                    }
+                    discard kernel.SetOwner(out, kernel.SameOwner, facts.Group)
+                    // A program that runs as its owner must not do so for another one.
+                    rights = rights & kernel.AllRights if self.Rules.KeepRights else rights
+                }
+            }
+        }
+        var failed i32 = 0
+        const names = self.attributesOf(file, &failed)
+        if self.Rules.KeepAttributes {
+            if failed != 0 && self.Rules.MustAttributes {
+                tell(&call, "listing attributes of ", self.from, failed)
+                good = false
+            }
+            if !self.keepAttributes(&call, file, out, names, false) { good = false }
+        }
+        if self.Rules.KeepRights {
+            if self.home.Lists {
+                // The folder gave a list of rights to the copy that the file does not have.
+                for word in ["system.posix_acl_access", "system.posix_acl_default"] {
+                    if !hasWord(names, word) { discard kernel.DropAttribute(out, kernel.FromText(word)) }
+                }
+            }
+            if !owned || now.Rights() != rights || self.home.Lists {
+                match kernel.SetRights(out, rights) {
+                    Ok: {}
+                    Err(code): {
+                        tell(&call, "preserving permissions for ", self.to, code)
+                        good = false
+                    }
+                }
+            }
+            discard self.keepAttributes(&call, file, out, names, true)
+        } else {
+            if self.Rules.KeepOwner && step.fresh {
+                const wanted = kernel.PlainRights if self.Rules.DropRights else facts.Rights() & kernel.AllRights
+                discard kernel.SetRights(out, wanted & ~kernel.HiddenRights())
+            }
+        }
+        good
+    }
+
+    // Copies the attributes of an open file: the lists of rights, or all others.
+    // The names of the attributes of a file, when some are to be kept.
+    fn attributesOf(self, file i32, &failed i32) kernel.Block {
+        if !self.Rules.KeepAttributes && !self.Rules.KeepRights return kernel.New()
+        match kernel.AttributeNames(file) {
+            Ok(names): names.Copy()
+            Err(code): {
+                if code != kernel.Unsupported && code != kernel.NoSuchCall { failed = code }
+                kernel.New()
+            }
+        }
+    }
+
+    fn keepAttributes(&self, &call base.Call, file i32, out i32, names kernel.Block, rights bool) bool {
+        const must = !rights && self.Rules.MustAttributes
+        const system = kernel.FromText("system.posix_acl_")
+        var good = true
+        var at usize = 0
+        while at < len(names) {
+            const end = kernel.Find(names, at, len(names), 0)
+            const name = names.Part(at, end)
+            at = end + 1
+            const isRights = len(name) > len(system) &&
+                kernel.Compare(name, 0, len(system), system, 0, len(system)) == 0
+            if isRights != rights { continue }
+            const value = kernel.Attribute(file, name) else { continue }
+            match kernel.SetAttribute(out, name, value) {
+                Ok: {}
+                Err(code): {
+                    if must {
+                        var text = kernel.FromText("setting attribute ")
+                        text.Add(call.Quoted(name))
+                        text.AddText(" for ")
+                        text.Add(call.Quoted(self.to))
+                        text.AddText(": ")
+                        text.AddText(kernel.Message(code))
+                        call.Warn(text)
+                        good = false
+                    }
+                }
+            }
+        }
+        good
+    }
+
+    fn copyFolder(&self, &call base.Call, from Place, to Place, step Step, device u64) bool {
+        for one in self.above {
+            if one.SameFile(step.facts) {
+                tell(&call, "cannot copy cyclic symbolic link ", self.from, 0)
+                return false
+            }
+        }
+        match self.wasCopied(&call, step.top, step.facts) {
+            Some(done): { return done }
+            None: {}
+        }
+        // The rights the folder gets at the end, when they are not those it has while it is filled.
+        var later u32 = 0
+        var hasLater = false
+        if step.fresh {
+            var rights = step.facts.Rights()
+            if self.Rules.DropRights { rights = rights | kernel.AllRights }
+            if self.Rules.KeepRights || self.Rules.KeepOwner { rights = rights & kernel.OwnerRights }
+            match kernel.MakeFolder(to.Folder, to.Name, rights) {
+                Ok: {}
+                Err(code): {
+                    tell(&call, "cannot create directory ", self.to, code)
+                    return false
+                }
+            }
+            const made = kernel.AboutName(to.Folder, to.Name, false) else code {
+                tell(&call, "cannot stat ", self.to, code)
+                return false
+            }
+            const name = self.to.Copy()
+            self.folders.add(made, name)
+            if (made.Rights() & kernel.OwnerRights) != kernel.OwnerRights {
+                later = made.Rights()
+                hasLater = true
+                match kernel.SetNameRights(to.Folder, to.Name, later | kernel.OwnerRights) {
+                    Ok: {}
+                    Err(code): {
+                        tell(&call, "setting permissions for ", self.to, code)
+                        return false
+                    }
+                }
+            }
+            self.sayCopy(&call, step.saved)
+        }
+        var good = true
+        if !self.Rules.OneSystem || step.top || step.facts.Device() == device {
+            self.above.Push(step.facts)
+            good = self.copyInside(&call, from, to, step, step.facts.Device() if step.top else device)
+            discard self.above.Pop()
+        }
+        if self.Rules.keepsSome() {
+            if !self.keepOfFolder(&call, from, to, step) { good = false }
+        } else {
+            if hasLater { discard kernel.SetNameRights(to.Folder, to.Name, later) }
+        }
+        good
+    }
+
+    fn keepOfFolder(&self, &call base.Call, from Place, to Place, step Step) bool {
+        const out = kernel.Open(to.Folder, to.Name, kernel.OnlyFolder, 0) else {
+            return self.keepOfName(&call, to, step.facts, false)
+        }
+        const file = kernel.Open(from.Folder, from.Name, kernel.OnlyFolder, 0) else {
+            discard kernel.Close(out)
+            return self.keepOfName(&call, to, step.facts, false)
+        }
+        const good = self.keep(&call, file, out, step)
+        discard kernel.Close(file)
+        discard kernel.Close(out)
+        good
+    }
+
+    fn copyInside(&self, &call base.Call, from Place, to Place, step Step, device u64) bool {
+        const flags = kernel.OnlyFolder | (kernel.NoFollow if self.Rules.Follow == FollowNever else 0)
+        const source = kernel.Open(from.Folder, from.Name, flags | kernel.NoWait, 0) else code {
+            tell(&call, "cannot access ", self.from, code)
+            return false
+        }
+        const listing = kernel.ListByNumber(source) else code {
+            tell(&call, "cannot access ", self.from, code)
+            discard kernel.Close(source)
+            return false
+        }
+        const target = kernel.Open(to.Folder, to.Name, kernel.OnlyFolder | kernel.OnlyPlace, 0) else code {
+            tell(&call, "cannot access ", self.to, code)
+            discard kernel.Close(source)
+            return false
+        }
+        const deep = len(self.above) > mostOpen
+        const before = self.home
+        if self.Rules.KeepRights || self.Rules.KeepOwner { self.home = self.homeOf(to.Folder, to.Name) }
+        const fromEnd = len(self.from)
+        const toEnd = len(self.to)
+        var good = true
+        if deep {
+            discard kernel.Close(source)
+            discard kernel.Close(target)
+        }
+        for entry in listing.Entries {
+            const name = listing.Name(entry)
+            join(&self.from, name)
+            join(&self.to, name)
+            const here = Place { Folder = call.Folder if deep else source Name = self.from.Copy() if deep else name.Copy() }
+            const there = Place { Folder = call.Folder if deep else target Name = self.to.Copy() if deep else name }
+            if !self.copyOne(&call, here, there, step.fresh, false, device, entry.Kind) { good = false }
+            self.from.Truncate(fromEnd)
+            self.to.Truncate(toEnd)
+            if self.stopped || call.LineError != 0 { break }
+        }
+        self.home = before
+        if !deep {
+            discard kernel.Close(source)
+            discard kernel.Close(target)
+        }
+        good
+    }
+}
+
+// Whether a list of words that each end in a zero has one.
+fn hasWord(words kernel.Block, word String) bool {
+    const wanted = kernel.FromText(word)
+    var at usize = 0
+    while at < len(words) {
+        const end = kernel.Find(words, at, len(words), 0)
+        if end - at == len(wanted) && kernel.Compare(words, at, end, wanted, 0, len(wanted)) == 0 return true
+        at = end + 1
+    }
+    false
+}
+
+fn sayHow(&call base.Call, offload String, reflink String, holes String) void {
+    call.Line(kernel.FromText(
+            "copy offload: " + offload + ", reflink: " + reflink + ", sparse detection: " + holes
+        ))
+}
+
+fn isEmpty(room kernel.Block, from usize, to usize) bool { kernel.OnlyZeros(room, from, to) }

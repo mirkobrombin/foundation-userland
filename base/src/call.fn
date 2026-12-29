@@ -20,6 +20,41 @@ struct Call {
     // Use KnowLanguage before.
     Language kernel.Language
     knows bool
+    // Lines for the output that wait for more. They go out before any message, as people expect them.
+    lines kernel.Block
+    // Whether the output is a terminal, once it was asked: 1 yes, 0 no, -1 not asked.
+    shows i32
+    // The number of the first error of such lines, or 0.
+    LineError i32
+
+    // Adds a line to the output. Somebody who watches a terminal sees it at once.
+    fn Line(&self, line kernel.Block) void {
+        if self.shows < 0 { self.shows = 1 if kernel.IsTerminal(self.Out) else 0 }
+        self.lines.Add(line)
+        self.lines.Push(10)
+        if self.shows == 1 || len(self.lines) >= 65536 { self.FlushLines() }
+    }
+
+    // Writes the lines that wait.
+    fn FlushLines(&self) void {
+        if self.lines.IsEmpty() return
+        if self.LineError == 0 {
+            match kernel.Write(self.Out, self.lines, 0, len(self.lines)) {
+                Ok: {}
+                Err(code): { self.LineError = code }
+            }
+        }
+        self.lines.Clear()
+    }
+
+    // Writes the last lines and tells about a failure. The exit code of the command stays when there is
+    // none.
+    fn EndLines(&self, code i32) i32 {
+        self.FlushLines()
+        if self.LineError == 0 return code
+        self.WarnCode("write error", self.LineError)
+        1
+    }
 
     fn KnowLanguage(&self) void {
         if self.knows return
@@ -56,6 +91,7 @@ struct Call {
 
     // Prints a message after the name of the command.
     fn Warn(&self, message kernel.Block) void {
+        self.FlushLines()
         var line = self.Name()
         line.AddText(": ")
         line.Add(message)
@@ -65,6 +101,7 @@ struct Call {
 
     // Prints a message that holds its own end.
     fn WarnLine(&self, message kernel.Block) void {
+        self.FlushLines()
         var line = self.Name()
         line.AddText(": ")
         line.Add(message)
@@ -134,6 +171,7 @@ fn NewCall($command String) Call {
     Call {
         Command = $command shownName = kernel.New() Folder = kernel.Here In = 0 Out = 1 Err = 2
         Language = kernel.NoLanguage() knows = false
+        lines = kernel.New() shows = -1 LineError = 0
     }
 }
 

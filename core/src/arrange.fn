@@ -1,0 +1,139 @@
+package userland.core
+
+import std.array
+import userland.base
+import userland.kernel
+
+methods Lister {
+    // Chooses the order in which the files are shown.
+    fn arrange(self, &call base.Call, &files Files) void {
+        files.Order.Clear()
+        const count = len(files.Items)
+        if self.Sort == Unsorted {
+            for index in 0..count { files.Order.Push(index) }
+            return
+        }
+        // The bytes that decide. Names alone need none of their own.
+        var keys = kernel.New()
+        var entries = array.New<kernel.Entry>()
+        entries.Reserve(count)
+        const plain = self.Sort == ByName && self.collation.Plain
+        var spare = kernel.New()
+        if self.Sort == ByWidth && self.pads() {
+            files.AnyQuoted = self.foldersQuoted
+            for item in files.Items {
+                if files.AnyQuoted { break }
+                spare.Clear()
+                const styled = call.AddStyled(
+                    &spare, files.Names, item.Start, item.End, self.Style, self.marks, self.HideOdd
+                )
+                if styled.Quoted { files.AnyQuoted = true }
+            }
+        }
+        for index in 0..count {
+            const start = len(keys)
+            if !plain { self.addKey(&call, files, &keys, files.Items[index], &spare) }
+            const from = files.Items[index].Start if plain else start
+            const to = files.Items[index].End if plain else len(keys)
+            const size = u32.From(to - from) else { continue }
+            const line = u32.From(index) else { break }
+            entries.Push(kernel.Entry { Head = 0 At = from Size = size Line = line })
+        }
+        const hands = kernel.Cores() if count >= 16384 else 1
+        if plain {
+            kernel.Order(&entries, files.Names, hands)
+        } else {
+            kernel.Order(&entries, keys, hands)
+            if !self.collation.Plain { self.settle(files, &entries, keys) }
+        }
+        for at in 0..count {
+            const entry = entries[count - 1 - at if self.Reverse else at]
+            files.Order.Push(usize.From(entry.Line))
+        }
+        if self.FoldersFirst {
+            var folders = array.New<usize>()
+            var others = array.New<usize>()
+            for index in files.Order {
+                if files.Items[index].Kind == 0x4000 || (files.Items[index].TargetMode & 0xf000) == 0x4000 {
+                    folders.Push(index)
+                } else {
+                    others.Push(index)
+                }
+            }
+            for index in others { folders.Push(index) }
+            files.Order = $folders
+        }
+    }
+
+    fn addKey(self, &call base.Call, files Files, &keys kernel.Block, item Item, &spare kernel.Block) void {
+        match self.Sort {
+            ByTime: {
+                // The newest first. Times before 1970 are below zero, which the highest bit turns around.
+                const seconds = u64.From(item.Time.Seconds & 0x7fffffffffffffff) else { 0 }
+                const high u64 = 0 if item.Time.Seconds < 0 else 0x8000000000000000
+                keys.AddWide(~(seconds | high))
+                keys.AddWide(~u64.From(item.Time.Nanos))
+            }
+            BySize: { keys.AddWide(~item.Size) }
+            ByWidth: {
+                spare.Clear()
+                const styled = call.AddStyled(
+                    &spare, files.Names, item.Start, item.End, self.Style, self.marks, self.HideOdd
+                )
+                const space u64 = 1 if files.AnyQuoted && !styled.Quoted else 0
+                keys.AddWide(space if styled.Odd else u64.From(styled.Width) + 1 + space)
+            }
+            ByVersion: { addVersion(&keys, files.Names, item.Start, item.End) }
+            ByEnding: {
+                const point = kernel.FindLast(files.Names, item.Start, item.End, 46)
+                if point < item.End { self.addWord(files, &keys, point, item.End, &spare) }
+                keys.Push(0)
+            }
+            _: {}
+        }
+        if self.Sort == ByVersion {
+            keys.AddPart(files.Names, item.Start, item.End)
+        } else {
+            self.addWord(files, &keys, item.Start, item.End, &spare)
+        }
+    }
+
+    fn addWord(self, files Files, &keys kernel.Block, from usize, to usize, &spare kernel.Block) void {
+        if self.collation.Plain {
+            keys.AddPart(files.Names, from, to)
+        } else {
+            self.collation.AddOrdered(&keys, files.Names, from, to, &spare)
+        }
+    }
+
+    // Puts names with equal bytes in the order that the language gives them.
+    fn settle(self, files Files, &entries array.Array<kernel.Entry>, keys kernel.Block) void {
+        var left = kernel.New()
+        var right = kernel.New()
+        for index in 1..len(entries) {
+            var at = index
+            while at > 0 && sameEntry(entries[at - 1], entries[at], keys) {
+                const one = files.Items[usize.From(entries[at - 1].Line)]
+                const other = files.Items[usize.From(entries[at].Line)]
+                var order i32 = 0
+                if self.Sort == ByEnding {
+                    const first = kernel.FindLast(files.Names, one.Start, one.End, 46)
+                    const second = kernel.FindLast(files.Names, other.Start, other.End, 46)
+                    order = self.collation.Compare(
+                        files.Names, first, one.End, files.Names, second, other.End, &left, &right
+                    )
+                }
+                if order == 0 {
+                    order = self.collation.Compare(
+                        files.Names, one.Start, one.End, files.Names, other.Start, other.End, &left, &right
+                    )
+                }
+                if order <= 0 { break }
+                const held = entries[at - 1]
+                entries[at - 1] = entries[at]
+                entries[at] = held
+                at -= 1
+            }
+        }
+    }
+}

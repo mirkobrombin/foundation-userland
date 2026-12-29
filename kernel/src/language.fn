@@ -7,6 +7,7 @@ extern c fn languageItem(item i32, language *void) *const u8 as nl_langinfo_l
 extern c fn printsIn(code u32, language *void) i32 as iswprint_l
 extern c fn spaceIn(code u32, language *void) i32 as iswspace_l
 extern c fn widthOf(code u32) i32 as wcwidth
+extern c fn matches(pattern *const u8, name *const u8, flags i32) i32 as fnmatch
 
 // What the C library knows of the language in LC_ALL, LC_CTYPE or LANG. Opening one reads files,
 // so a command does it only when it meets a character that is not ASCII.
@@ -42,6 +43,20 @@ struct Language {
         }
     }
 
+    // Whether a name fits a pattern with * and ?. A point at the start has to be in the pattern.
+    fn Matches(self, pattern Block, name Block) bool {
+        const one = ended(pattern)
+        const other = ended(name)
+        // SAFETY: abi: both texts end in a zero, and this thread gets its own language back at once.
+        unsafe {
+            var before = null<*void>()
+            if !isNull(self.handle) { before = useLanguage(self.handle) }
+            const found = matches(one.items, other.items, 4)
+            if !isNull(self.handle) { discard useLanguage(before) }
+            return found == 0
+        }
+    }
+
     fn drop(&self) void {
         // SAFETY: lifetime: the language is closed once.
         unsafe { if !isNull(self.handle) { closeLanguage(self.handle) } }
@@ -62,6 +77,22 @@ fn OpenLanguage() Language {
         const name = languageItem(14, handle)
         const wide = *name == 85 && *(name + 1) == 84 && *(name + 2) == 70
         return Language { handle = handle Wide = wide }
+    }
+}
+
+// Whether an answer that starts with this byte is a yes in the language of the messages.
+fn SaysYes(first u8) bool {
+    // SAFETY: abi: 32 is the mask of messages, and 0x50000 the item with the pattern of a yes, such as
+    // ^[+1sSyY], which ends in a zero and stays until the language is closed.
+    unsafe {
+        const handle = openLanguage(32, cString(""), null<*void>())
+        if isNull(handle) return first == 121 || first == 89
+        var at = languageItem(0x50000, handle)
+        while *at != 0 && *at != 91 { at = at + 1 }
+        while *at != 0 && *at != 93 && *at != first { at = at + 1 }
+        const yes = *at == first && first != 93 && first != 0
+        closeLanguage(handle)
+        return yes
     }
 }
 

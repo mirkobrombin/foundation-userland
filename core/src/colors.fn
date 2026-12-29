@@ -1,0 +1,370 @@
+package userland.core
+
+import std.array
+import userland.base
+import userland.kernel
+
+const Left usize = 0
+const Right usize = 1
+const End usize = 2
+const Reset usize = 3
+const Normal usize = 4
+const Plain usize = 5
+const AFolder usize = 6
+const ALink usize = 7
+const APipe usize = 8
+const ASocket usize = 9
+const ABlock usize = 10
+const ACharacter usize = 11
+const Missing usize = 12
+const Orphan usize = 13
+const Program usize = 14
+const ADoor usize = 15
+const AsUser usize = 16
+const AsGroup usize = 17
+const Sticky usize = 18
+const Open usize = 19
+const OpenSticky usize = 20
+const Capable usize = 21
+const ManyNames usize = 22
+const ClearLine usize = 23
+
+// The names that LS_COLORS has for them, in the same order.
+const lookNames String = "lcrcecrsnofidilnpisobdcdmiorexdosusgstowtwcamhcl"
+
+struct Paint {
+    Set bool
+    Text kernel.Block
+}
+
+// Files whose names have this end.
+struct Ending {
+    End kernel.Block
+    Text kernel.Block
+    // Capitals count, since another entry differs in them alone.
+    Exact bool
+    // A later entry for the same end took its place.
+    Gone bool = false
+}
+
+struct Colors {
+    On bool
+    looks array.Array<Paint>
+    endings array.Array<Ending>
+    // A link has the color of what it leads to.
+    AsTarget bool
+    // Something was colored.
+    Used bool
+    // How many bytes the colors added to the output.
+    Bytes u64
+
+    // Whether files of a kind are told apart: 0 and 00 mean no color.
+    fn Shows(self, look usize) bool {
+        const size = len(self.looks[look].Text)
+        if size == 0 || size > 2 return size > 0
+        for byte in self.looks[look].Text { if byte != 48 return true }
+        false
+    }
+
+    // Everything goes back to the usual color.
+    fn AddEnd(&self, &out kernel.Block) void {
+        const before = len(out)
+        self.addEnd(&out)
+        self.Bytes += u64.From(len(out) - before)
+    }
+
+    // Clears the rest of the line.
+    fn AddClear(&self, &out kernel.Block) void {
+        out.Add(self.looks[ClearLine].Text)
+        self.Bytes += u64.From(len(self.looks[ClearLine].Text))
+    }
+
+    fn addEnd(self, &out kernel.Block) void {
+        if self.looks[End].Set {
+            out.Add(self.looks[End].Text)
+            return
+        }
+        self.addSign(&out, self.looks[Reset].Text)
+    }
+
+    fn addSign(self, &out kernel.Block, text kernel.Block) void {
+        out.Add(self.looks[Left].Text)
+        out.Add(text)
+        out.Add(self.looks[Right].Text)
+    }
+
+    // Starts a color. The first one in the output comes after a reset.
+    fn addFirst(&self, &out kernel.Block, text kernel.Block) void {
+        const before = len(out)
+        if !self.Used { self.addEnd(&out) }
+        self.Used = true
+        self.addSign(&out, text)
+        self.Bytes += u64.From(len(out) - before)
+    }
+
+    // The color of what is no name.
+    fn AddNormal(&self, &out kernel.Block) void {
+        if self.On && self.Shows(Normal) {
+            const text = self.looks[Normal].Text.Copy()
+            self.addFirst(&out, text)
+        }
+    }
+
+    // Starts the color of a name. False says that it has none.
+    fn Start(&self, &out kernel.Block, look usize, name kernel.Block) bool {
+        var text = kernel.New()
+        var some = self.looks[look].Set
+        if some { text = self.looks[look].Text.Copy() }
+        if look == Plain {
+            for index in 0..len(self.endings) {
+                const at = len(self.endings) - 1 - index
+                if hasEnd(self.endings[at], name) {
+                    text = self.endings[at].Text.Copy()
+                    some = true
+                    break
+                }
+            }
+        }
+        if !some return false
+        if self.Shows(Normal) {
+            const before = len(out)
+            self.addSign(&out, kernel.New())
+            self.Bytes += u64.From(len(out) - before)
+        }
+        self.addFirst(&out, text)
+        true
+    }
+
+    // At the end of the output signs of the user's own need a last one.
+    fn AddLast(self, &out kernel.Block) void {
+        if !self.Used return
+        const usual = self.looks[Left].Text.Same(signOf("^[[")) && self.looks[Right].Text.Same(kernel.FromText("m"))
+        if !usual { self.addSign(&out, kernel.New()) }
+    }
+
+    // The look of a file.
+    fn Of(self, kind u32, rights u32, known bool, links u32, capable bool) usize {
+        match kind {
+            0x4000: {
+                if !known return AFolder
+                const open = (rights & 2) != 0
+                const sticky = (rights & 0x200) != 0
+                if open && sticky && self.Shows(OpenSticky) return OpenSticky
+                if open && self.Shows(Open) return Open
+                if sticky && self.Shows(Sticky) return Sticky
+                AFolder
+            }
+            0x8000: {
+                if !known return Plain
+                if (rights & 0x800) != 0 && self.Shows(AsUser) return AsUser
+                if (rights & 0x400) != 0 && self.Shows(AsGroup) return AsGroup
+                if capable && self.Shows(Capable) return Capable
+                if (rights & 0x49) != 0 && self.Shows(Program) return Program
+                if links > 1 && self.Shows(ManyNames) return ManyNames
+                Plain
+            }
+            0xa000: ALink
+            0x1000: APipe
+            0xc000: ASocket
+            0x6000: ABlock
+            0x2000: ACharacter
+            _: Orphan
+        }
+    }
+}
+
+fn lowered(byte u8) u8 { byte + 32 if byte >= 65 && byte <= 90 else byte }
+
+fn hasEnd(ending Ending, name kernel.Block) bool {
+    const size = len(ending.End)
+    if ending.Gone || len(name) < size return false
+    const start = len(name) - size
+    for at in 0..size {
+        const one = ending.End[at]
+        const other = name[start + at]
+        if one != other && (ending.Exact || lowered(one) != lowered(other)) return false
+    }
+    true
+}
+
+fn NoColors() Colors {
+    Colors {
+        On = false looks = array.New<Paint>() endings = array.New<Ending>() AsTarget = false Used = false Bytes = 0
+    }
+}
+
+fn usualColors() Colors {
+    var colors = NoColors()
+    colors.On = true
+    for text in [
+        "^[[", "m", "-", "0", "-", "-", "01;34", "01;36", "33", "01;35", "01;33", "01;33", "-", "-", "01;32", "01;35",
+        "37;41", "30;43", "37;44", "34;42", "30;42", "-", "-", "^[[K"
+    ] {
+        const set = text != "-"
+        colors.looks.Push(Paint { Set = set Text = signOf(text) if set else kernel.New() })
+    }
+    colors
+}
+
+// Terminals that show colors, as the list of dircolors has them.
+fn termHasColors() bool {
+    match kernel.Variable("COLORTERM") {
+        Some(value): { if value != "" return true }
+        None: {}
+    }
+    const term = kernel.Variable("TERM") else { return false }
+    const name = kernel.FromText(term)
+    const language = kernel.NoLanguage()
+    for pattern in [
+        "Eterm", "ansi", "*color*", "con[0-9]*x[0-9]*", "cons25", "console", "cygwin", "*direct*", "dtterm", "gnome",
+        "hurd", "jfbterm", "konsole", "kterm", "linux", "linux-c", "mlterm", "putty", "rxvt*", "screen*", "st",
+        "terminator", "tmux*", "vt100", "vt220", "xterm*"
+    ] {
+        if language.Matches(kernel.FromText(pattern), name) return true
+    }
+    false
+}
+
+// The colors that the environment asks for. They are off when it cannot be read, with a message, or
+// when the terminal has none.
+fn openColors(&call base.Call) Colors {
+    const asked = kernel.VariableBytes("LS_COLORS")
+    if asked.IsEmpty() return usualColors() if termHasColors() else NoColors()
+    var colors = usualColors()
+    var at usize = 0
+    var good = true
+    while good && at < len(asked) {
+        if asked[at] == 58 {
+            at += 1
+            continue
+        }
+        if asked[at] == 42 {
+            at += 1
+            var end = kernel.New()
+            var text = kernel.New()
+            good = readSign(asked, &at, &end, 61) && at < len(asked) && asked[at] == 61
+            if good {
+                at += 1
+                good = readSign(asked, &at, &text, 58)
+            }
+            if good { colors.endings.Push(Ending { End = $end Text = $text Exact = false }) }
+            continue
+        }
+        if at + 2 >= len(asked) || asked[at + 2] != 61 {
+            good = false
+            continue
+        }
+        const name = asked.Part(at, at + 2)
+        at += 3
+        const known = kernel.FromText(lookNames)
+        var look usize = 0
+        while look < 24 && (known[look * 2] != name[0] || known[look * 2 + 1] != name[1]) { look += 1 }
+        var text = kernel.New()
+        good = look < 24 && readSign(asked, &at, &text, 58)
+        if good {
+            colors.looks[look] = Paint { Set = true Text = $text }
+        } else {
+            var line = kernel.FromText("unrecognized prefix: ")
+            line.Add(call.Word(name))
+            call.Warn(line)
+        }
+    }
+    if !good {
+        call.WarnText("unparsable value for LS_COLORS environment variable")
+        return NoColors()
+    }
+    if colors.looks[ALink].Text.Same(kernel.FromText("target")) { colors.AsTarget = true }
+    for index in 0..len(colors.endings) {
+        for other in 0..index {
+            if colors.endings[index].End.Same(colors.endings[other].End) { colors.endings[other].Gone = true }
+        }
+    }
+    for index in 0..len(colors.endings) {
+        for other in 0..index {
+            if colors.endings[index].Gone || colors.endings[other].Gone { continue }
+            const one = colors.endings[index].End.Copy()
+            if len(one) != len(colors.endings[other].End) { continue }
+            if sameLetters(one, colors.endings[other].End) {
+                if !colors.endings[index].Text.Same(colors.endings[other].Text) {
+                    colors.endings[index].Exact = true
+                    colors.endings[other].Exact = true
+                }
+            }
+        }
+    }
+    colors
+}
+
+fn sameLetters(one kernel.Block, other kernel.Block) bool {
+    for at in 0..len(one) { if lowered(one[at]) != lowered(other[at]) return false }
+    true
+}
+
+// A sign written as in LS_COLORS.
+fn signOf(text String) kernel.Block {
+    var out = kernel.New()
+    var at usize = 0
+    discard readSign(kernel.FromText(text), &at, &out, 58)
+    out
+}
+
+// Reads a text of LS_COLORS up to a sign or the end, with \ and ^ for bytes that are hard to write.
+fn readSign(text kernel.Block, &at usize, &out kernel.Block, end u8) bool {
+    while at < len(text) && text[at] != end && text[at] != 58 {
+        const byte = text[at]
+        at += 1
+        if byte == 94 {
+            if at == len(text) return false
+            const next = text[at]
+            at += 1
+            if next == 63 {
+                out.Push(127)
+                continue
+            }
+            if next < 64 || next > 126 return false
+            out.Push(next & 31)
+            continue
+        }
+        if byte != 92 {
+            out.Push(byte)
+            continue
+        }
+        if at == len(text) return false
+        const next = text[at]
+        at += 1
+        if next >= 48 && next <= 55 {
+            var value = u32.From(next - 48)
+            while at < len(text) && text[at] >= 48 && text[at] <= 55 {
+                value = (value * 8 + u32.From(text[at] - 48)) & 255
+                at += 1
+            }
+            const code = u8.From(value) else { 0 }
+            out.Push(code)
+            continue
+        }
+        if (next | 32) == 120 {
+            var value u64 = 0
+            while at < len(text) && hexOf(text[at]) < 16 {
+                value = (value * 16 + hexOf(text[at])) & 255
+                at += 1
+            }
+            const code = u8.From(value) else { 0 }
+            out.Push(code)
+            continue
+        }
+        out.Push(match next {
+            97: 7
+            98: 8
+            101: 27
+            102: 12
+            110: 10
+            114: 13
+            116: 9
+            118: 11
+            63: 127
+            95: 32
+            _: next
+        })
+    }
+    true
+}

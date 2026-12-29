@@ -1,0 +1,397 @@
+package userland.kernel
+
+import std.array
+
+const NoFollow u32 = 0x20000
+const OnlyFolder u32 = 0x10000
+const NoWait u32 = 0x800
+// Opens a name without reading or writing it, only to start other names from it.
+const OnlyPlace u32 = 0x200000
+
+const NotAllowed i32 = 1
+const Denied i32 = 13
+const NoSuchCall i32 = 38
+const NoData i32 = 61
+const NotTerminal i32 = 25
+
+fn MakeFolder(folder i32, name Block, rights u32) Result<void, i32> {
+    const path = ended(name)
+    // SAFETY: abi: the name ends in a zero.
+    unsafe { return quiet(outcome(syscall("mkdirat", folder, path.items, rights))) }
+}
+
+// Makes a pipe with a name, a socket or a device. The mode holds the kind.
+fn MakeNode(folder i32, name Block, mode u32, device u64) Result<void, i32> {
+    const path = ended(name)
+    // SAFETY: abi: the name ends in a zero.
+    unsafe { return quiet(outcome(syscall("mknodat", folder, path.items, mode, device))) }
+}
+
+// Makes a symbolic link that holds a target.
+fn MakeLink(folder i32, name Block, target Block) Result<void, i32> {
+    const path = ended(name)
+    const text = ended(target)
+    // SAFETY: abi: both texts end in a zero.
+    unsafe { return quiet(outcome(syscall("symlinkat", text.items, folder, path.items))) }
+}
+
+// Gives a file one more name. With `follow` a link stands for what it leads to.
+fn AddName(from i32, name Block, folder i32, other Block, follow bool) Result<void, i32> {
+    const path = ended(name)
+    const text = ended(other)
+    // SAFETY: abi: both names end in a zero.
+    unsafe {
+        return quiet(outcome(syscall("linkat", from, path.items, folder, text.items, 0x400 if follow else 0)))
+    }
+}
+
+fn Rename(from i32, name Block, folder i32, other Block) Result<void, i32> {
+    const path = ended(name)
+    const text = ended(other)
+    // SAFETY: abi: both names end in a zero.
+    unsafe { return quiet(outcome(syscall("renameat2", from, path.items, folder, text.items, 0))) }
+}
+
+// What a symbolic link holds.
+fn LinkTarget(folder i32, name Block) Result<Block, i32> {
+    const path = ended(name)
+    var room usize = 256
+    while true {
+        var text = WithRoom(room)
+        // SAFETY: bounds: the block has that much room.
+        unsafe {
+            const size = outcome(syscall("readlinkat", folder, path.items, text.items, room)) else code {
+                return .Err(code)
+            }
+            if size < room {
+                text.count = size
+                return .Ok($text)
+            }
+        }
+        room *= 2
+    }
+    .Err(Invalid)
+}
+
+fn SetRights(file i32, mode u32) Result<void, i32> {
+    // SAFETY: abi: only numbers cross.
+    unsafe { return quiet(outcome(syscall("fchmod", file, mode))) }
+}
+
+fn SetNameRights(folder i32, name Block, mode u32) Result<void, i32> {
+    const path = ended(name)
+    // SAFETY: abi: the name ends in a zero.
+    unsafe { return quiet(outcome(syscall("fchmodat", folder, path.items, mode))) }
+}
+
+// Stands for the user or the group that a file has already.
+const SameOwner u32 = 0xffffffff
+
+fn SetOwner(file i32, user u32, group u32) Result<void, i32> {
+    // SAFETY: abi: only numbers cross.
+    unsafe { return quiet(outcome(syscall("fchown", file, user, group))) }
+}
+
+// Changes the owner of a name, or of the link itself when it is one.
+fn SetNameOwner(folder i32, name Block, user u32, group u32) Result<void, i32> {
+    const path = ended(name)
+    // SAFETY: abi: the name ends in a zero.
+    unsafe { return quiet(outcome(syscall("fchownat", folder, path.items, user, group, 0x100))) }
+}
+
+fn timesOf(read Moment, written Moment) [4]i64 {
+    [read.Seconds, i64.From(read.Nanos), written.Seconds, i64.From(written.Nanos)]
+}
+
+fn SetTimes(file i32, read Moment, written Moment) Result<void, i32> {
+    const times = timesOf(read, written)
+    // SAFETY: bounds: the call reads two pairs of numbers. A null name stands for the open file.
+    unsafe { return quiet(outcome(syscall("utimensat", file, 0, addressOf(times[0]), 0))) }
+}
+
+// Changes the times of a name, or of the link itself when it is one.
+fn SetNameTimes(folder i32, name Block, read Moment, written Moment) Result<void, i32> {
+    const path = ended(name)
+    const times = timesOf(read, written)
+    // SAFETY: bounds: the call reads two pairs of numbers, and the name ends in a zero.
+    unsafe { return quiet(outcome(syscall("utimensat", folder, path.items, addressOf(times[0]), 0x100))) }
+}
+
+// Lets a file share the blocks of another one. Few file systems can.
+fn Clone(to i32, from i32) Result<void, i32> {
+    // SAFETY: abi: FICLONE takes the number of a file.
+    unsafe { return quiet(outcome(syscall("ioctl", to, 0x40049409, from))) }
+}
+
+// Whether this user may write a file by its name, with the rights the process has now.
+fn MayWrite(folder i32, name Block) bool {
+    const path = ended(name)
+    // SAFETY: abi: the name ends in a zero.
+    unsafe { return syscall("faccessat2", folder, path.items, 2, 0x200) == 0 }
+}
+
+fn IsRoot() bool { Me() == 0 }
+
+// The number of the user that this process acts for.
+fn Me() u32 {
+    // SAFETY: abi: nothing crosses.
+    unsafe {
+        const number = u32.From(syscall("geteuid")) else { return SameOwner }
+        return number
+    }
+}
+
+// The group that this process acts for.
+fn MyGroup() u32 {
+    // SAFETY: abi: nothing crosses.
+    unsafe {
+        const number = u32.From(syscall("getegid")) else { return SameOwner }
+        return number
+    }
+}
+
+// How many columns a terminal has, or 0 when it does not say.
+fn TerminalWidth(file i32) usize {
+    var size [4]u16 = [0; 4]
+    // SAFETY: bounds: struct winsize is four numbers of two bytes: rows, columns and two more.
+    unsafe { if syscall("ioctl", file, 0x5413, addressOf(size[0])) < 0 return 0 }
+    usize.From(size[1])
+}
+
+fn IsTerminal(file i32) bool {
+    var facts [16]u32 = [0; 16]
+    // SAFETY: bounds: TCGETS writes 36 bytes and there are 64.
+    unsafe { return syscall("ioctl", file, 0x5401, addressOf(facts[0])) == 0 }
+}
+
+// The rights that new files do not get. It is read and not set, since setting it for a moment would
+// change it for every thread.
+fn HiddenRights() u32 {
+    const file = Open(Here, FromText("/proc/self/status"), ReadOnly, 0) else { return 0 }
+    var text = New()
+    discard Read(file, &text, 4096)
+    discard Close(file)
+    const word = FromText("Umask:\t")
+    var at usize = 0
+    while at + len(word) < len(text) {
+        if Compare(text, at, at + len(word), word, 0, len(word)) == 0 {
+            var mask u32 = 0
+            at += len(word)
+            while at < len(text) && text[at] >= 48 && text[at] < 56 {
+                mask = mask * 8 + u32.From(text[at] - 48)
+                at += 1
+            }
+            return mask
+        }
+        at = Find(text, at, len(text), 10) + 1
+    }
+    0
+}
+
+// A name in a folder. Kind is what the folder tells about the file: 8 a file, 4 a folder, 10 a link,
+// 0 nothing.
+struct Named {
+    Number u64
+    Kind u8
+    Start usize
+    End usize
+}
+
+// The names in a folder. Each ends in a zero, so that the system can read it where it stands.
+struct Listing {
+    Names Block
+    Entries array.Array<Named>
+
+    fn Name(self, entry Named) Block { self.Names.Part(entry.Start, entry.End) }
+}
+
+// All names in an open folder but `.` and `..`, as the file system gives them.
+fn List(folder i32) Result<Listing, i32> { listed(folder, false) }
+
+// All names in an open folder, with `.` and `..` where the file system has them.
+fn ListAll(folder i32) Result<Listing, i32> { listed(folder, true) }
+
+fn listed(folder i32, all bool) Result<Listing, i32> {
+    var found = Listing { Names = New() Entries = array.New<Named>() }
+    var raw = New()
+    while true {
+        raw.Clear()
+        const size = readFolder(folder, &raw, 32768) else code {
+            // An open folder that was removed since has nothing left to list.
+            if code == NoEntry { break }
+            return .Err(code)
+        }
+        if size == 0 { break }
+        var at usize = 0
+        while at < size {
+            // Eight bytes of number, eight of position, two of size, one of kind, then the name.
+            const next = at + usize.From(raw[at + 16]) + usize.From(raw[at + 17]) * 256
+            const start = at + 19
+            const end = Find(raw, start, next, 0)
+            const dots = raw[start] == 46 && (end == start + 1 || end == start + 2 && raw[start + 1] == 46)
+            if all || !dots {
+                const first = len(found.Names)
+                found.Names.AddPart(raw, start, end + 1)
+                found.Entries.Push(Named {
+                    Number = wordAt(raw, at) Kind = raw[at + 18] Start = first End = first + end - start
+                })
+            }
+            at = next
+        }
+    }
+    .Ok($found)
+}
+
+fn readFolder(folder i32, &into Block, most usize) Result<usize, i32> {
+    into.Reserve(most)
+    // SAFETY: bounds: there is room for that many bytes at the start of an empty block.
+    unsafe {
+        const size = outcome(syscall("getdents64", folder, into.items, most)) else code { return .Err(code) }
+        into.count = size
+        return .Ok(size)
+    }
+}
+
+// The eight bytes at a position as the number that a processor reads from them.
+fn wordAt(values Block, at usize) u64 {
+    requireRange(values.count, at, at + 8)
+    // SAFETY: bounds: the eight bytes lie in the block. x86-64 and ARM64 read them from any place.
+    unsafe { return *pointerCast<*const u64>(values.items + at) }
+}
+
+// All names in an open folder in the order of the numbers of their files, in which a disk finds them
+// faster.
+fn ListByNumber(folder i32) Result<Listing, i32> {
+    match List(folder) {
+        Ok(found): {
+            var listing = found
+            sortByNumber(&listing)
+            .Ok($listing)
+        }
+        Err(code): .Err(code)
+    }
+}
+
+fn sortByNumber(&listing Listing) void {
+    var sorted = true
+    for index in 1..len(listing.Entries) {
+        if listing.Entries[index - 1].Number > listing.Entries[index].Number { sorted = false }
+    }
+    if sorted return
+    array.Sort(&listing.Entries, fn(a Named, b Named) i32 {
+        if a.Number == b.Number return 0
+        return -1 if a.Number < b.Number else 1
+    })
+}
+
+// The number of the error of an answer that does not fit.
+const tooSmall i32 = 34
+
+// A name with a zero after it for a call that takes no folder.
+fn placed(folder i32, name Block) Block {
+    var path = New()
+    if folder != Here && (name.count == 0 || name[0] != 47) {
+        const number = u64.From(folder) else { panic("no open folder") }
+        path.AddText("/proc/self/fd/")
+        path.AddNumber(number, 0)
+        path.Push(47)
+    }
+    path.Add(name)
+    path.Push(0)
+    path
+}
+
+// The names of the attributes of a file by its name, each with a zero after it.
+fn AttributeNamesOf(folder i32, name Block, follow bool) Result<Block, i32> {
+    const path = placed(folder, name)
+    var room usize = 1024
+    while room <= 65536 {
+        var names = WithRoom(room)
+        // SAFETY: bounds: the path ends in a zero, and the block has that much room.
+        unsafe {
+            var answer isize = 0
+            if follow {
+                answer = syscall("listxattr", path.items, names.items, room)
+            } else {
+                answer = syscall("llistxattr", path.items, names.items, room)
+            }
+            match outcome(answer) {
+                Ok(size): {
+                    names.count = size
+                    return .Ok($names)
+                }
+                Err(code): { if code != tooSmall return .Err(code) }
+            }
+        }
+        room *= 64
+    }
+    .Err(tooSmall)
+}
+
+// Takes an attribute away from an open file.
+fn DropAttribute(file i32, name Block) Result<void, i32> {
+    const word = ended(name)
+    // SAFETY: abi: the name ends in a zero.
+    unsafe { return quiet(outcome(syscall("fremovexattr", file, word.items))) }
+}
+
+// The value of an attribute of a file by its name.
+fn AttributeOf(folder i32, name Block, what String, follow bool) Result<Block, i32> {
+    const path = placed(folder, name)
+    const word = ended(FromText(what))
+    var value = WithRoom(4096)
+    // SAFETY: bounds: both names end in a zero, and the block has that much room.
+    unsafe {
+        var answer isize = 0
+        if follow {
+            answer = syscall("getxattr", path.items, word.items, value.items, 4096)
+        } else {
+            answer = syscall("lgetxattr", path.items, word.items, value.items, 4096)
+        }
+        const size = outcome(answer) else code { return .Err(code) }
+        value.count = size
+    }
+    .Ok($value)
+}
+
+// The names of the attributes of an open file, each with a zero after it.
+fn AttributeNames(file i32) Result<Block, i32> {
+    // The system clears as much memory as it is offered, so it is offered little at first.
+    var room usize = 1024
+    while room <= 65536 {
+        var names = WithRoom(room)
+        // SAFETY: bounds: the block has that much room.
+        unsafe {
+            match outcome(syscall("flistxattr", file, names.items, room)) {
+                Ok(size): {
+                    names.count = size
+                    return .Ok($names)
+                }
+                Err(code): { if code != tooSmall return .Err(code) }
+            }
+        }
+        room *= 64
+    }
+    .Err(tooSmall)
+}
+
+fn Attribute(file i32, name Block) Result<Block, i32> {
+    const path = ended(name)
+    var value = WithRoom(65536)
+    // SAFETY: bounds: the system keeps a value within 65536 bytes.
+    unsafe {
+        const size = outcome(syscall("fgetxattr", file, path.items, value.items, 65536)) else code {
+            return .Err(code)
+        }
+        value.count = size
+    }
+    .Ok($value)
+}
+
+fn SetAttribute(file i32, name Block, value Block) Result<void, i32> {
+    const path = ended(name)
+    // SAFETY: bounds: the call reads the bytes of the value and the name ends in a zero.
+    unsafe {
+        return quiet(outcome(syscall("fsetxattr", file, path.items, value.items, value.count, 0)))
+    }
+}

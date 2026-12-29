@@ -3,6 +3,12 @@ package userland.base
 import userland.kernel
 
 // Characters that a shell reads in its own way wherever they stand in a word.
+// Whether a character is one of those that a caller wants quoted too.
+fn isMarked(byte u8, marks kernel.Block) bool {
+    for one in marks { if one == byte return true }
+    false
+}
+
 fn isSpecial(byte u8) bool {
     if byte >= 38 && byte <= 42 || byte >= 59 && byte <= 63 return true
     if byte >= 32 && byte <= 36 return byte != 35
@@ -51,8 +57,8 @@ methods Call {
     }
 
     // Adds a name as a shell reads it back. Quotes appear when the name needs them, or always.
-    // `colon` makes a colon ask for quotes too, as messages want it.
-    fn AddShellName(&self, &out kernel.Block, name kernel.Block, always bool, colon bool) void {
+    // The characters in `marks` ask for quotes too, as messages want it for a colon.
+    fn AddShellName(&self, &out kernel.Block, name kernel.Block, always bool, marks kernel.Block) void {
         const size = len(name)
         var plain = size > 0
         var single = false
@@ -66,7 +72,7 @@ methods Call {
                 twofold = false
                 at += 1
             } else {
-                if isSpecial(byte) || colon && byte == 58 { plain = false }
+                if isSpecial(byte) || isMarked(byte, marks) { plain = false }
                 if at == 0 && (byte == 35 || byte == 126) { plain = false }
                 if size == 1 && (byte == 123 || byte == 125) { plain = false }
                 if byte == 39 { single = true }
@@ -112,14 +118,14 @@ methods Call {
     // A name for a message: as it is, or in quotes when it holds something unusual.
     fn Named(&self, name kernel.Block) kernel.Block {
         var out = kernel.New()
-        self.AddShellName(&out, name, false, true)
+        self.AddShellName(&out, name, false, kernel.FromText(":"))
         out
     }
 
     // A name in quotes a shell can read, for messages that always show them.
     fn Quoted(&self, name kernel.Block) kernel.Block {
         var out = kernel.New()
-        self.AddShellName(&out, name, true, false)
+        self.AddShellName(&out, name, true, kernel.New())
         out
     }
 

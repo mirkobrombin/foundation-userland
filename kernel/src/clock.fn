@@ -1,0 +1,84 @@
+package userland.kernel
+
+extern c fn readZone() void as tzset
+extern c fn localTime(seconds *const i64, into *Day) *Day as localtime_r
+extern c fn timeText(into *u8, most usize, format *const u8, day *const Day, language *void) usize as strftime_l
+
+// A moment in the time of a place, as struct tm of the C library has it.
+@layout(c)
+struct Day {
+    Second i32
+    Minute i32
+    Hour i32
+    Date i32
+    // From 0 to 11.
+    Month i32
+    // Counted from 1900.
+    Year i32
+    WeekDay i32
+    YearDay i32
+    Summer i32
+    Spare i32
+    // Seconds that the place is ahead of UTC.
+    Ahead i64
+    // Where the C library keeps the short name of the zone.
+    Zone usize
+}
+
+fn Now() Moment {
+    var now = Moment { Seconds = 0 Nanos = 0 Spare = 0 }
+    // SAFETY: abi: struct timespec is two numbers of eight bytes. The second fits in the first half here,
+    // since it is below a thousand million.
+    unsafe { discard syscall("clock_gettime", 0, addressOf(now)) }
+    now
+}
+
+// Reads the time zone from the environment. LocalDay needs it once.
+fn OpenZone() void {
+    // SAFETY: abi: nothing crosses.
+    unsafe { readZone() }
+}
+
+fn NoDay() Day {
+    Day {
+        Second = 0 Minute = 0 Hour = 0 Date = 0 Month = 0 Year = 0 WeekDay = 0 YearDay = 0 Summer = 0
+        Spare = 0 Ahead = 0 Zone = 0
+    }
+}
+
+// The day and hour of a moment in the time zone of the user, or nothing for one too far away.
+fn LocalDay(seconds i64) Option<Day> {
+    // SAFETY: abi: both structures have the layout of the C library.
+    unsafe {
+        var day = NoDay()
+        if isNull(localTime(addressOf(seconds), addressOf(day))) return .None
+        return .Some(day)
+    }
+}
+
+methods Collation {
+    // Adds a day in one of the formats of strftime.
+    fn AddTime(self, &out Block, day Day, format Block) void {
+        if format.IsEmpty() return
+        var asked = format.Copy()
+        // An answer of nothing may also mean that there was no room, so one byte more is always there.
+        asked.Push(43)
+        asked.Push(0)
+        var room usize = 256
+        while room <= 65536 {
+            out.Reserve(room)
+            // SAFETY: bounds: there is that much room, and the format ends in a zero.
+            unsafe {
+                var language = self.handle
+                if isNull(language) { language = openLanguage(4, cString("C"), null<*void>()) }
+                const size = timeText(out.items + out.count, room, asked.items, addressOf(day), language)
+                if isNull(self.handle) { closeLanguage(language) }
+                if size > 0 {
+                    out.count += size - 1
+                    return
+                }
+            }
+            room *= 16
+        }
+    }
+}

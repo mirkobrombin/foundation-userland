@@ -1,0 +1,819 @@
+package userland.core
+
+import std.array
+import std.map
+import userland.base
+import userland.kernel
+
+const AsData i32 = 0
+const AsLink i32 = 1
+const AsName i32 = 2
+
+// Which links stand for what they lead to.
+const FollowUndecided i32 = 0
+const FollowNever i32 = 1
+const FollowGiven i32 = 2
+const FollowAlways i32 = 3
+
+const UpdateAll i32 = 0
+const UpdateOlder i32 = 1
+const UpdateNone i32 = 2
+const UpdateRefuse i32 = 3
+
+const Auto i32 = 0
+const Always i32 = 1
+const Never i32 = 2
+
+// How files are copied. `cp` reads it from its options.
+struct CopyRules {
+    // AsData, AsLink for a symbolic link in place of a copy, AsName for one more name of the file.
+    Way i32 = 0
+    Recursive bool = false
+    // Read pipes and devices inside a folder, as if they were files.
+    ReadSpecial bool = false
+    Follow i32 = 0
+    Backup i32 = 0
+    Suffix kernel.Block
+    Force bool = false
+    RemoveFirst bool = false
+    Ask bool = false
+    Update i32 = 0
+    Verbose bool = false
+    Debug bool = false
+    KeepRights bool = false
+    DropRights bool = false
+    KeepOwner bool = false
+    KeepTimes bool = false
+    KeepNames bool = false
+    KeepAttributes bool = false
+    // An attribute that cannot be kept is an error.
+    MustAttributes bool = false
+    OnlyAttributes bool = false
+    Clone i32 = 0
+    Holes i32 = 0
+    OneSystem bool = false
+    KeepFolderLinks bool = false
+    // Writes through a link that leads nowhere, as POSIX asks.
+    ThroughLinks bool = false
+
+    fn keepsSome(self) bool { self.KeepRights || self.KeepOwner || self.KeepTimes || self.KeepAttributes }
+}
+
+fn NewCopyRules() CopyRules { CopyRules { Suffix = kernel.FromText("~") } }
+
+// Where a file is: a name, and the open folder it starts from.
+struct Place {
+    Folder i32
+    Name kernel.Block
+}
+
+// Files that were met before, each with a name.
+struct Known {
+    first map.Map<u64, usize>
+    entries array.Array<Met>
+
+    // The last entry that may be of a file, or the length of the list. The others follow through `next`.
+    fn start(self, facts kernel.Facts) usize {
+        const at = self.first.Get(facts.Number, fn(one usize) usize { one }) else { len(self.entries) }
+        at
+    }
+
+    // The entry of a file, or the length of the list.
+    fn find(self, facts kernel.Facts) usize {
+        var at = self.start(facts)
+        while at < len(self.entries) {
+            if self.entries[at].isFile(facts) return at
+            at = self.entries[at].next
+        }
+        len(self.entries)
+    }
+
+    fn add(&self, facts kernel.Facts, name kernel.Block) void {
+        const at = len(self.entries)
+        const before = self.first.Set(facts.Number, at) else { 0xffffffffffff }
+        self.entries.Push(Met { device = facts.Device() name = name.Copy() next = before })
+    }
+}
+
+struct Met {
+    device u64
+    name kernel.Block
+    // The entry before it with the same number, or a place past the end.
+    next usize
+
+    fn isFile(self, facts kernel.Facts) bool { self.device == facts.Device() }
+}
+
+fn noFiles() Known {
+    Known { first = map.New<u64, usize>($map.Words()) entries = array.New<Met>() }
+}
+
+// Copies files and folders. One of them serves a whole command, so that it knows what it made.
+struct Copier {
+    Rules CopyRules
+    // The names of the file in hand, as messages show them. They grow and shrink on the way.
+    from kernel.Block
+    to kernel.Block
+    // The names that the folder in hand was given by.
+    topFrom kernel.Block
+    topTo kernel.Block
+    room kernel.Block
+    // The folder that all copies go into, or nothing.
+    target kernel.Block
+    // Files with several names that are copied already, with the names of the copies.
+    linked Known
+    // What this command was given and what it made of it, to notice the same file twice.
+    given Known
+    made Known
+    // The folders that are being copied now, from the first to the innermost.
+    above array.Array<kernel.Facts>
+    // The folders that were made. One that turns up as a source would have no end.
+    folders Known
+    // A folder was about to go into itself, so the rest of the name in hand is left out.
+    stopped bool
+    // The device whose files share no blocks.
+    unshared u64
+    // The number of names given. Doubles need no search when there is one.
+    many bool
+    root bool
+    me u32
+    group u32
+    // The folder in hand.
+    home Home
+}
+
+fn NewCopier($rules CopyRules, $target kernel.Block, many bool) Copier {
+    const mask u64 = 0
+    Copier {
+        Rules = $rules from = kernel.New() to = kernel.New() topFrom = kernel.New()
+        topTo = kernel.New() room = kernel.New() target = $target linked = noFiles() given = noFiles() made = noFiles()
+        above = array.New<kernel.Facts>() folders = noFiles() stopped = false unshared = ~mask many = many
+        root = kernel.IsRoot() me = kernel.Me() group = kernel.MyGroup() home = Home { Own = false Lists = false }
+    }
+}
+
+// A copy in progress of one file.
+struct Step {
+    top bool
+    // What the file is, or what it leads to when links are followed.
+    facts kernel.Facts
+    // Whether the copy gets a new name, and the facts of what stands there when it does not.
+    fresh bool
+    there kernel.Facts
+    // The name of the backup that was made of it.
+    saved kernel.Block
+    // The number of the file when it was opened before, or -1.
+    opened i32
+}
+
+// Adds a name after a folder.
+fn join(&path kernel.Block, name kernel.Block) void {
+    if !path.IsEmpty() && path[len(path) - 1] != 47 { path.Push(47) }
+    path.Add(name)
+}
+
+// Folders deeper than this are named from the start again, so that a deep tree does not use up the
+// files a process may open.
+const mostOpen usize = 100
+
+methods Copier {
+    // Copies a file or a folder to a name. `fresh` says that nothing can have that name yet. False
+    // says that something went wrong, and that a message told so.
+    fn Copy(&self, &call base.Call, from kernel.Block, to kernel.Block, fresh bool) bool {
+        self.from = from.Copy()
+        self.to = to.Copy()
+        self.topFrom = from.Copy()
+        self.topTo = to.Copy()
+        self.stopped = false
+        const folder = call.Folder
+        const here = Place { Folder = folder Name = from.Copy() }
+        const there = Place { Folder = folder Name = to.Copy() }
+        self.copyOne(&call, here, there, fresh, true, 0, 0)
+    }
+
+    fn copyOne(
+        &self, &call base.Call, from Place, to Place, fresh bool, top bool, device u64, kind u8
+    ) bool {
+        const follow = self.Rules.Follow == FollowAlways || top && self.Rules.Follow == FollowGiven
+        var step = Step {
+            top = top facts = kernel.NoFacts() fresh = fresh there = kernel.NoFacts() saved = kernel.New()
+            opened = -1
+        }
+        // The folder said that it is a file, so opening it at once saves a look at its name.
+        if fresh && kind == 8 && self.Rules.Way == AsData {
+            const file = kernel.Open(from.Folder, from.Name, kernel.NoFollow | kernel.NoWait, 0) else { -1 }
+            step.opened = file
+        }
+        if step.opened >= 0 {
+            const facts = kernel.About(step.opened) else code {
+                tell(&call, "cannot stat ", self.from, code)
+                discard kernel.Close(step.opened)
+                return false
+            }
+            step.facts = facts
+        } else {
+            const facts = kernel.AboutName(from.Folder, from.Name, follow) else code {
+                tell(&call, "cannot stat ", self.from, code)
+                return false
+            }
+            step.facts = facts
+        }
+        const good = self.copyKnown(&call, from, to, &step, device, follow)
+        if step.opened >= 0 { discard kernel.Close(step.opened) }
+        good
+    }
+
+    fn copyKnown(&self, &call base.Call, from Place, to Place, &step Step, device u64, follow bool) bool {
+        if step.facts.IsFolder() && !self.Rules.Recursive {
+            tell(&call, "-r not specified; omitting directory ", self.from, 0)
+            return false
+        }
+        const isFile = !step.facts.IsFolder()
+        if step.top && self.many && isFile && self.Rules.Backup == 0 && self.wasGiven(&call, from, step.facts) {
+            return true
+        }
+        if !step.fresh {
+            match self.meet(&call, from, to, &step, follow) {
+                Some(done): { return done }
+                None: {}
+            }
+        }
+        const good = self.make(&call, from, to, &step, device, follow)
+        if !good && !step.saved.IsEmpty() {
+            var path = to.Name.Part(0, folderEnd(to.Name))
+            path.Add(baseOf(step.saved))
+            kernel.Rename(to.Folder, path, to.Folder, to.Name) else { return false }
+            if self.Rules.Verbose {
+                var line = call.Quoted(path)
+                line.AddText(" -> ")
+                line.Add(call.Quoted(self.to))
+                line.AddText(" (unbackup)")
+                call.Line(line)
+            }
+        }
+        good
+    }
+
+    // Whether the same name was given before for the same file.
+    fn wasGiven(&self, &call base.Call, from Place, facts kernel.Facts) bool {
+        var at = self.given.start(facts)
+        while at < len(self.given.entries) {
+            if self.given.entries[at].isFile(facts) {
+                const before = Place { Folder = from.Folder Name = self.given.entries[at].name.Copy() }
+                if sameName(before, from, kernel.New()) {
+                    warnTwice(&call, "file ", self.from)
+                    return true
+                }
+            }
+            at = self.given.entries[at].next
+        }
+        self.given.add(facts, from.Name)
+        false
+    }
+
+    // Looks for a folder among those that were given or made. The answer is whether the copy is done,
+    // and None when it may go on.
+    fn wasCopied(&self, &call base.Call, top bool, facts kernel.Facts) Option<bool> {
+        const at = self.folders.find(facts)
+        if at == len(self.folders.entries) {
+            const name = self.to.Copy()
+            if top { self.folders.add(facts, name) }
+            return .None
+        }
+        const folder = call.Folder
+        const before = Place { Folder = folder Name = self.folders.entries[at].name.Copy() }
+        if sameName(Place { Folder = folder Name = self.from.Copy() }, before, self.target) {
+            self.stopped = true
+            tellBoth(&call, "cannot copy a directory, ", self.topFrom, ", into itself, ", self.topTo, "", 0)
+            return .Some(false)
+        }
+        if baseOf(self.to).Same(baseOf(before.Name)) && folderOf(self.to).Same(folderOf(before.Name)) {
+            warnTwice(&call, "directory ", self.from)
+            return .Some(true)
+        }
+        if self.Rules.Follow == FollowAlways || top && self.Rules.Follow == FollowGiven return .None
+        tellBoth(&call, "will not create hard link ", self.to, " to directory ", before.Name, "", 0)
+        .Some(false)
+    }
+
+    // Looks at what has the name of the copy already. The answer is whether the copy is done, and None
+    // when it is still to be made.
+    fn meet(&self, &call base.Call, from Place, to Place, &step Step, follow bool) Option<bool> {
+        const asFile = step.facts.IsFile() || !self.Rules.Recursive && !step.facts.IsLink() || self.Rules.ReadSpecial
+        const through = asFile && self.Rules.Way == AsData && self.Rules.Backup == 0 && !self.Rules.RemoveFirst
+        match kernel.AboutName(to.Folder, to.Name, through) {
+            Ok(facts): { step.there = facts }
+            Err(code): {
+                if code == kernel.NoEntry {
+                    if through && self.isMadeLink(to) {
+                        tellThrough(&call, self.from, self.to)
+                        return .Some(false)
+                    }
+                    step.fresh = true
+                    return .None
+                }
+                if code != kernel.Loop || !self.Rules.Force {
+                    tell(&call, "cannot stat ", self.to, code)
+                    return .Some(false)
+                }
+                const link = kernel.AboutName(to.Folder, to.Name, false) else {
+                    tell(&call, "cannot stat ", self.to, code)
+                    return .Some(false)
+                }
+                step.there = link
+            }
+        }
+        const folder = step.facts.IsFolder()
+        const keeps = self.Rules.Update == UpdateNone || self.Rules.Update == UpdateRefuse
+        if !folder && self.Rules.Update == UpdateNone return .Some(self.skip(&call))
+        if !folder && keeps {
+            tell(&call, "not replacing ", self.to, 0)
+            return .Some(false)
+        }
+        if !keeps { match self.clash(&call, from, to, step, follow) {
+                Some(done): {
+                    if !done {
+                        tellBoth(&call, "", self.from, " and ", self.to, " are the same file", 0)
+                    }
+                    return .Some(done)
+                }
+                None: {}
+            } }
+        if !folder {
+            const older = self.Rules.Update == UpdateOlder && !isNewer(step.facts.Written, step.there.Written)
+            if older {
+                if !self.Rules.KeepNames || step.facts.Links < 2 return .Some(self.skip(&call))
+                // The names of one file stay names of one file, also when the copy was there before.
+                const name = self.to.Copy()
+                const at = self.linked.find(step.facts)
+                if at == len(self.linked.entries) {
+                    self.linked.add(step.facts, name)
+                    return .Some(self.skip(&call))
+                }
+                const first = self.linked.entries[at].name.Copy()
+                const facts = kernel.AboutName(call.Folder, first, false) else { step.there }
+                if facts.SameFile(step.there) return .Some(self.skip(&call))
+                return .Some(self.linkAgain(&call, to, first))
+            }
+            if self.Rules.Ask && !self.mayReplace(&call, to, step.there) {
+                discard self.skip(&call)
+                return .Some(false)
+            }
+            if step.there.IsFolder() && self.Rules.Backup == 0 {
+                tellBoth(
+                    &call, "cannot overwrite directory ", self.to, " with non-directory ", self.from, "", 0
+                )
+                return .Some(false)
+            }
+            if self.many && self.Rules.Backup != backupNumbered {
+                if self.wasMade(step.there) {
+                    tellBoth(&call, "will not overwrite just-created ", self.to, " with ", self.from, "", 0)
+                    return .Some(false)
+                }
+            }
+        }
+        if folder && !step.there.IsFolder() {
+            var fits = false
+            if self.Rules.KeepFolderLinks && self.Rules.ReadSpecial && step.there.IsLink() {
+                const behind = kernel.AboutName(to.Folder, to.Name, true) else { step.there }
+                fits = behind.IsFolder()
+                if fits { step.there = behind }
+            }
+            if !fits && self.Rules.Backup != 0 return self.save(&call, from, to, &step)
+            if !fits {
+                tellBoth(
+                    &call, "cannot overwrite non-directory ", self.to, " with directory ", self.from, "", 0
+                )
+                return .Some(false)
+            }
+        }
+        // A folder is never renamed out of the way.
+        if folder || step.there.IsFolder() return .None
+        if self.Rules.Backup != 0 return self.save(&call, from, to, &step)
+        const several = self.Rules.KeepNames && step.there.Links > 1
+        const plain = self.Rules.Follow == FollowNever && !step.facts.IsFile()
+        const drops = self.Rules.Way == AsData && !self.Rules.OnlyAttributes && (several || plain || !asFile)
+        if self.Rules.RemoveFirst || drops {
+            if !self.removeThere(&call, to) return .Some(false)
+            step.fresh = true
+        }
+        if !step.fresh && through && self.isMadeLink(to) {
+            tellThrough(&call, self.from, self.to)
+            return .Some(false)
+        }
+        .None
+    }
+
+    // Whether a name is a link that this command made. What it leads to is not to be written.
+    fn isMadeLink(self, to Place) bool {
+        if !self.many return false
+        const facts = kernel.AboutName(to.Folder, to.Name, false) else { return false }
+        facts.IsLink() && self.wasMade(facts)
+    }
+
+    // Leaves a file as it is, which is no error.
+    fn skip(&self, &call base.Call) bool {
+        if self.Rules.Debug {
+            var line = kernel.FromText("skipped ")
+            line.Add(call.Quoted(self.to))
+            call.Line(line)
+        }
+        true
+    }
+
+    // Whether this command made the file that has the name of the copy.
+    fn wasMade(self, facts kernel.Facts) bool {
+        var at = self.made.start(facts)
+        while at < len(self.made.entries) {
+            if self.made.entries[at].isFile(facts) && self.made.entries[at].name.Same(self.to) return true
+            at = self.made.entries[at].next
+        }
+        false
+    }
+
+    fn removeThere(&self, &call base.Call, to Place) bool {
+        match kernel.Remove(to.Folder, to.Name, false) {
+            Ok: {}
+            Err(code): {
+                if code != kernel.NoEntry {
+                    tell(&call, "cannot remove ", self.to, code)
+                    return false
+                }
+            }
+        }
+        if self.Rules.Verbose {
+            var line = kernel.FromText("removed ")
+            line.Add(call.Quoted(self.to))
+            call.Line(line)
+        }
+        true
+    }
+
+    // Renames what is in the way. Nothing stands there afterwards.
+    fn save(&self, &call base.Call, from Place, to Place, &step Step) Option<bool> {
+        const name = backupName(to.Folder, to.Name, self.Rules.Backup, self.Rules.Suffix)
+        if self.Rules.Backup != backupNumbered {
+            const old = kernel.AboutName(to.Folder, name, true) else { kernel.NoFacts() }
+            if old.Number != 0 && old.SameFile(step.facts) && sameEnd(from.Name, step.there, name, self.Rules.Suffix) {
+                tellBoth(
+                    &call, "backing up ", self.to, " might destroy source;  ", self.from, " not copied", 0
+                )
+                return .Some(false)
+            }
+        }
+        match kernel.Rename(to.Folder, to.Name, to.Folder, name) {
+            Ok: {
+                step.saved = self.to.Part(0, folderEnd(self.to))
+                step.saved.Add(baseOf(name))
+            }
+            Err(code): {
+                if code != kernel.NoEntry {
+                    tell(&call, "cannot backup ", self.to, code)
+                    return .Some(false)
+                }
+            }
+        }
+        step.fresh = true
+        .None
+    }
+
+    fn mayReplace(&self, &call base.Call, to Place, there kernel.Facts) bool {
+        call.FlushLines()
+        var text = kernel.New()
+        if there.IsLink() || kernel.MayWrite(to.Folder, to.Name) {
+            text.AddText("overwrite ")
+            text.Add(call.Quoted(self.to))
+            return call.Ask(text)
+        }
+        const changes = self.Rules.Force || self.Rules.RemoveFirst
+        text.AddText("replace " if changes else "unwritable ")
+        text.Add(call.Quoted(self.to))
+        text.AddText(", overriding mode " if changes else " (mode ")
+        addOctal(&text, there.Rights(), 4)
+        text.AddText(" (" if changes else ", ")
+        addRights(&text, there.Rights())
+        text.AddText(")" if changes else "); try anyway")
+        call.Ask(text)
+    }
+
+    // Whether the copy would land on the file itself. True says that it is done already, false that it
+    // would destroy the file, and None that the two are apart.
+    fn clash(&self, &call base.Call, from Place, to Place, step Step, follow bool) Option<bool> {
+        const same = step.facts.SameFile(step.there)
+        if step.facts.IsFolder() {
+            const behind = kernel.AboutName(to.Folder, to.Name, true) else { step.there }
+            return .Some(false) if behind.SameFile(step.facts) else .None
+        }
+        // The common case needs no other look at the disk.
+        if !same && !step.facts.IsLink() && !step.there.IsLink() return .None
+        if self.Rules.Way == AsName && same return .Some(true)
+        const here = kernel.AboutName(from.Folder, from.Name, false) else { step.facts }
+        const there = kernel.AboutName(to.Folder, to.Name, false) else { step.there }
+        const removes = self.Rules.Backup != 0 || self.Rules.RemoveFirst
+        const entry = here.SameFile(there) && (here.Links == 1 || sameName(from, to, self.target))
+        if entry {
+            // Both names are one. Only a backup keeps the file.
+            if self.Rules.Way != AsData && here.IsLink() return .None
+            if self.Rules.Backup != 0 && self.Rules.Force && self.from.Same(self.to) return .None
+            return .Some(false)
+        }
+        if here.IsLink() && !there.IsLink() {
+            // The link may lead to the very file that the copy replaces.
+            const end = kernel.AboutName(from.Folder, from.Name, true) else { return .None }
+            if !end.SameFile(there) return .None
+            if self.Rules.Way == AsName return .Some(true)
+            // The backup keeps the file, and the link takes its name.
+            return .None if self.Rules.Backup != 0 && step.facts.IsLink() else .Some(false)
+        }
+        if self.Rules.Way == AsLink return .Some(false) if same && !there.IsLink() else .None
+        if !same || removes || self.Rules.Way == AsName return .None
+        // Two names of one link are as they should be.
+        if step.facts.IsLink() return .Some(true)
+        .Some(false)
+    }
+
+    fn sayCopy(&self, &call base.Call, saved kernel.Block) void {
+        if !self.Rules.Verbose return
+        var line = call.Quoted(self.from)
+        line.AddText(" -> ")
+        line.Add(call.Quoted(self.to))
+        if !saved.IsEmpty() {
+            line.AddText(" (backup: ")
+            line.Add(call.Quoted(saved))
+            line.Push(41)
+        }
+        call.Line(line)
+    }
+
+    fn make(&self, &call base.Call, from Place, to Place, &step Step, device u64, follow bool) bool {
+        if step.facts.IsFolder() return self.copyFolder(&call, from, to, step, device)
+        self.sayCopy(&call, step.saved)
+        const several = self.Rules.KeepNames && self.Rules.Way == AsData &&
+            (step.facts.Links > 1 || step.top && self.many || self.Rules.Follow != FollowNever)
+        if several {
+            const at = self.linked.find(step.facts)
+            if at < len(self.linked.entries) return self.linkAgain(&call, to, self.linked.entries[at].name.Copy())
+        }
+        const good = self.makeOne(&call, from, to, &step, follow)
+        const name = self.to.Copy()
+        if good && several { self.linked.add(step.facts, name) }
+        if good && step.top && self.many {
+            const facts = kernel.AboutName(to.Folder, to.Name, false) else { return good }
+            self.made.add(facts, name)
+        }
+        good
+    }
+
+    // Gives the copy of a file one more name, as the file has.
+    fn linkAgain(&self, &call base.Call, to Place, copy kernel.Block) bool {
+        match kernel.AddName(call.Folder, copy, to.Folder, to.Name, false) {
+            Ok: { return true }
+            Err(code): {
+                if code == kernel.Exists {
+                    if !self.removeThere(&call, to) return false
+                    match kernel.AddName(call.Folder, copy, to.Folder, to.Name, false) {
+                        Ok: { return true }
+                        Err(_): {}
+                    }
+                }
+                tellBoth(&call, "cannot create hard link ", self.to, " to ", copy, "", code)
+            }
+        }
+        false
+    }
+
+    fn makeOne(&self, &call base.Call, from Place, to Place, &step Step, follow bool) bool {
+        if self.Rules.Way == AsLink {
+            if self.from[0] != 47 && !isHere(call.Folder, self.to) {
+                var line = call.Named(self.to)
+                line.AddText(": can make relative symbolic links only in current directory")
+                call.Warn(line)
+                return false
+            }
+            if !self.makeLink(&call, to, self.from.Copy(), "cannot create symbolic link ", true) return false
+            return self.keepOfName(&call, to, step.facts, true)
+        }
+        if self.Rules.Way == AsName return self.makeName(&call, from, to, follow)
+        if step.facts.IsLink() {
+            const target = kernel.LinkTarget(from.Folder, from.Name) else code {
+                tell(&call, "cannot read symbolic link ", self.from, code)
+                return false
+            }
+            if !self.makeLink(&call, to, target, "cannot create symbolic link ", false) return false
+            return self.keepOfName(&call, to, step.facts, step.facts.IsLink())
+        }
+        if step.facts.IsFile() || !self.Rules.Recursive || self.Rules.ReadSpecial {
+            return self.copyData(&call, from, to, &step, follow)
+        }
+        const kept = self.Rules.KeepRights || self.Rules.KeepOwner
+        const rights = step.facts.Rights() & kernel.OwnerRights if kept else step.facts.Rights() & kernel.AllRights
+        const kind = step.facts.Kind()
+        match kernel.MakeNode(to.Folder, to.Name, kind | rights, step.facts.Stands() if kind != kernel.PipeKind else 0) {
+            Ok: {}
+            Err(code): {
+                tell(
+                    &call,
+                    "cannot create fifo " if kind == kernel.PipeKind else "cannot create special file ", self.to,
+                    code
+                )
+                return false
+            }
+        }
+        self.keepOfName(&call, to, step.facts, step.facts.IsLink())
+    }
+
+    fn makeLink(&self, &call base.Call, to Place, target kernel.Block, text String, told bool) bool {
+        var result = kernel.MakeLink(to.Folder, to.Name, target)
+        if self.Rules.Force {
+            match result {
+                Ok: {}
+                Err(code): {
+                    if code == kernel.Exists {
+                        discard kernel.Remove(to.Folder, to.Name, false)
+                        result = kernel.MakeLink(to.Folder, to.Name, target)
+                    }
+                }
+            }
+        }
+        match result {
+            Ok: { return true }
+            Err(code): {
+                if told {
+                    tellBoth(&call, text, self.to, " to ", target, "", code)
+                } else {
+                    tell(&call, text, self.to, code)
+                }
+            }
+        }
+        false
+    }
+
+    fn makeName(&self, &call base.Call, from Place, to Place, follow bool) bool {
+        var result = kernel.AddName(from.Folder, from.Name, to.Folder, to.Name, follow)
+        if self.Rules.Force {
+            match result {
+                Ok: {}
+                Err(code): {
+                    if code == kernel.Exists {
+                        discard kernel.Remove(to.Folder, to.Name, false)
+                        result = kernel.AddName(from.Folder, from.Name, to.Folder, to.Name, follow)
+                    }
+                }
+            }
+        }
+        match result {
+            Ok: { return true }
+            Err(code): { tellBoth(&call, "cannot create hard link ", self.to, " to ", self.from, "", code) }
+        }
+        false
+    }
+
+    // Gives a link, a pipe or a device the owner, times and rights of its source.
+    fn keepOfName(&self, &call base.Call, to Place, facts kernel.Facts, isLink bool) bool {
+        var good = true
+        if self.Rules.KeepTimes {
+            match kernel.SetNameTimes(to.Folder, to.Name, facts.Read, facts.Written) {
+                Ok: {}
+                Err(code): {
+                    tell(&call, "preserving times for ", self.to, code)
+                    good = false
+                }
+            }
+        }
+        if self.Rules.KeepOwner {
+            match kernel.SetNameOwner(to.Folder, to.Name, facts.User, facts.Group) {
+                Ok: {}
+                Err(code): {
+                    if self.root || code != kernel.NotAllowed && code != kernel.Invalid {
+                        tell(&call, "failed to preserve ownership for ", self.to, code)
+                        good = false
+                    } else {
+                        discard kernel.SetNameOwner(to.Folder, to.Name, kernel.SameOwner, facts.Group)
+                    }
+                }
+            }
+        }
+        if isLink return good
+        if self.Rules.KeepRights || self.Rules.KeepOwner {
+            const rights = facts.Rights() if self.Rules.KeepRights else facts.Rights() & kernel.AllRights & ~kernel.HiddenRights()
+            match kernel.SetNameRights(to.Folder, to.Name, rights) {
+                Ok: {}
+                Err(code): {
+                    tell(&call, "preserving permissions for ", self.to, code)
+                    good = false
+                }
+            }
+        }
+        good
+    }
+}
+
+// Prints a message about the file in hand: a text, its name in quotes and the reason.
+fn tell(&call base.Call, text String, name kernel.Block, code i32) void {
+    var line = kernel.FromText(text)
+    line.Add(call.Quoted(name))
+    if code != 0 {
+        line.AddText(": ")
+        line.AddText(kernel.Message(code))
+    }
+    call.Warn(line)
+}
+
+fn tellBoth(
+    &call base.Call, text String, a kernel.Block, between String, b kernel.Block, end String, code i32
+) void {
+    var line = kernel.FromText(text)
+    line.Add(call.Quoted(a))
+    line.AddText(between)
+    line.Add(call.Quoted(b))
+    line.AddText(end)
+    if code != 0 {
+        line.AddText(": ")
+        line.AddText(kernel.Message(code))
+    }
+    call.Warn(line)
+}
+
+fn tellThrough(&call base.Call, from kernel.Block, to kernel.Block) void {
+    tellBoth(&call, "will not copy ", from, " through just-created symlink ", to, "", 0)
+}
+
+fn warnTwice(&call base.Call, what String, name kernel.Block) void {
+    var line = kernel.FromText("warning: source " + what)
+    line.Add(call.Quoted(name))
+    line.AddText(" specified more than once")
+    call.Warn(line)
+}
+
+fn isNewer(a kernel.Moment, b kernel.Moment) bool {
+    a.Seconds > b.Seconds || a.Seconds == b.Seconds && a.Nanos > b.Nanos
+}
+
+// Whether two names are the same name in the same folder. A link to a folder is not that folder, but for
+// the one that the second name starts with, which was given as the target.
+fn sameName(a Place, b Place, target kernel.Block) bool {
+    if !baseOf(a.Name).Same(baseOf(b.Name)) return false
+    const above = folderOf(b.Name)
+    const one = kernel.AboutName(a.Folder, folderOf(a.Name), false) else { return false }
+    const other = kernel.AboutName(b.Folder, above, above.Same(target)) else { return false }
+    one.SameFile(other)
+}
+
+// Whether the folder of a name is the one that names start from.
+fn isHere(folder i32, name kernel.Block) bool {
+    if folderEnd(name) == 0 return true
+    const one = kernel.AboutName(folder, folderOf(name), true) else { return true }
+    const other = kernel.AboutName(folder, kernel.FromText("."), true) else { return false }
+    one.SameFile(other)
+}
+
+// Whether a file is the backup that its own copy would replace.
+fn sameEnd(from kernel.Block, there kernel.Facts, saved kernel.Block, suffix kernel.Block) bool {
+    const name = baseOf(from)
+    name.Same(baseOf(saved)) && len(name) > len(suffix)
+}
+
+// Where the last name of a path starts. Slashes at the end belong to that name.
+fn folderEnd(path kernel.Block) usize {
+    var end = len(path)
+    while end > 1 && path[end - 1] == 47 { end -= 1 }
+    const slash = kernel.FindLast(path, 0, end, 47)
+    slash + 1 if slash < end else 0
+}
+
+fn baseOf(path kernel.Block) kernel.Block { path.Part(folderEnd(path), len(path)) }
+
+fn folderOf(path kernel.Block) kernel.Block {
+    var end = folderEnd(path)
+    if end == 0 return kernel.FromText(".")
+    // With a slash after it, the name of a link would stand for the folder it leads to.
+    while end > 1 && path[end - 1] == 47 { end -= 1 }
+    path.Part(0, end)
+}
+
+fn addOctal(&out kernel.Block, value u32, width u32) void {
+    var step = width
+    while step > 0 {
+        step -= 1
+        const digit = u8.From(value >> step * 3 & 7) else 0
+        out.Push(48 + digit)
+    }
+}
+
+// Adds rights as nine letters, such as rwxr-xr-x.
+fn addRights(&out kernel.Block, rights u32) void {
+    const letters = kernel.FromText("rwxrwxrwx")
+    var bit u32 = 0x100
+    const none usize = 0
+    for at in none..9 {
+        var letter = letters[at] if (rights & bit) != 0 else 45
+        // The bits before the nine change the letter that says who may run the file.
+        const special u32 = (0x800 if at == 2 else 0x400) if at < 8 else 0x200
+        if at % 3 == 2 && (rights & special) != 0 {
+            const small u8 = 116 if at == 8 else 115
+            letter = small if letter == 120 else small - 32
+        }
+        out.Push(letter)
+        bit = bit >> 1
+    }
+}

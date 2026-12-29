@@ -1,0 +1,195 @@
+package userland.core
+
+import userland.base
+import userland.kernel
+
+// How sizes of files and disks are written, as --block-size says it.
+struct Scale {
+    // How many bytes count as one.
+    Size u64
+    // Zero for plain numbers. With 1024 or 1000 a number has the unit that fits it, such as 1.5M.
+    Human u64
+    // Thousands stand apart in the way of the language.
+    Grouped bool
+    // What follows each number.
+    Unit kernel.Block
+
+    fn Copy(self) Scale {
+        Scale { Size = self.Size Human = self.Human Grouped = self.Grouped Unit = self.Unit.Copy() }
+    }
+
+    fn IsPlain(self) bool { self.Size == 1 && self.Human == 0 && !self.Grouped && self.Unit.IsEmpty() }
+
+    // Adds a number of bytes. What is left over counts as one more.
+    fn Add(self, &out kernel.Block, bytes u64, language kernel.Collation) void {
+        if self.Human != 0 {
+            addHuman(&out, bytes, self.Human, language.Point)
+            return
+        }
+        const count = bytes / self.Size + (1 if bytes % self.Size != 0 else 0)
+        if self.Grouped && language.Separator != 0 {
+            var digits = kernel.New()
+            digits.AddNumber(count, 0)
+            for at in 0..len(digits) {
+                if at > 0 && (len(digits) - at) % 3 == 0 { out.Push(language.Separator) }
+                out.Push(digits[at])
+            }
+        } else {
+            out.AddNumber(count, 0)
+        }
+        out.Add(self.Unit)
+    }
+}
+
+fn ScaleOf(size u64) Scale { Scale { Size = size Human = 0 Grouped = false Unit = kernel.New() } }
+
+fn HumanScale(step u64) Scale { Scale { Size = 1 Human = step Grouped = false Unit = kernel.New() } }
+
+// Adds a size with one digit or up to three, and the letter of its unit. It is never less than the real one.
+fn addHuman(&out kernel.Block, bytes u64, step u64, point u8) void {
+    if bytes < step {
+        out.AddNumber(bytes, 0)
+        return
+    }
+    var unit = step
+    var power usize = 0
+    while bytes / unit >= step && power < 5 {
+        unit *= step
+        power += 1
+    }
+    var whole = bytes / unit
+    const left = bytes % unit
+    var tenths = left * 10 / unit
+    if left * 10 % unit != 0 { tenths += 1 }
+    if tenths == 10 {
+        whole += 1
+        tenths = 0
+    }
+    if whole >= 10 && tenths > 0 {
+        whole += 1
+        tenths = 0
+    }
+    if whole >= step && power < 5 {
+        whole = 1
+        tenths = 0
+        power += 1
+    }
+    out.AddNumber(whole, 0)
+    if whole < 10 {
+        out.Push(point)
+        out.AddNumber(tenths, 0)
+    }
+    const units = kernel.FromText("kMGTPE" if step == 1000 else "KMGTPE")
+    out.Push(units[power])
+}
+
+const goodSize i32 = 0
+const badSize i32 = 1
+const badUnit i32 = 2
+const hugeSize i32 = 3
+
+// Reads a size such as 1K, MB, 'KiB or human. The number says what is wrong with it.
+fn readScale(word kernel.Block, &into Scale) i32 {
+    var at usize = 0
+    var grouped = false
+    if !word.IsEmpty() && word[0] == 39 {
+        grouped = true
+        at = 1
+    }
+    for name in ["human-readable", "si"] {
+        const whole = kernel.FromText(name)
+        const size = len(word) - at
+        if size > 0 && size <= len(whole) && kernel.Compare(word, at, len(word), whole, 0, size) == 0 {
+            into = HumanScale(1024 if name == "human-readable" else 1000)
+            return goodSize
+        }
+    }
+    const start = at
+    const number = readCount(word, &at)
+    if !number.Good && at < len(word) && (word[at] == 45 || word[at] == 43 || word[at] == 32) return badSize
+    var value = number.Value
+    var huge = number.Huge
+    var unit = kernel.New()
+    if at < len(word) {
+        const letters = kernel.FromText("KMGTPEZYRQ")
+        var letter = word[at]
+        if letter == 107 || letter == 109 || letter == 103 || letter == 116 { letter -= 32 }
+        const power = kernel.Find(letters, 0, len(letters), letter)
+        if power == len(letters) return badUnit if number.Good else badSize
+        const rest = word.Part(at + 1, len(word))
+        const twofold = rest.IsEmpty() || rest.Same(kernel.FromText("iB"))
+        if !twofold && !rest.Same(kernel.FromText("B")) && !rest.Same(kernel.FromText("D")) return badUnit
+        const step u64 = 1024 if twofold else 1000
+        if !number.Good {
+            value = 1
+            unit.Push(107 if step == 1000 && power == 0 && rest[0] == 66 else letter)
+            if !rest.IsEmpty() && rest[0] != 68 { unit.Add(rest) }
+        }
+        for _ in 0..power + 1 {
+            if value > ~kernel.NoSize / step {
+                huge = true
+            } else {
+                value *= step
+            }
+        }
+    } else {
+        if at == start return badSize
+    }
+    if huge return hugeSize
+    if value == 0 return badSize
+    into = Scale { Size = value Human = 0 Grouped = grouped Unit = $unit }
+    goodSize
+}
+
+struct Count {
+    Value u64
+    Good bool
+    Huge bool
+}
+
+// Reads a number as C writes it, with 0x before one of base 16 and 0 before one of base 8.
+fn readCount(word kernel.Block, &at usize) Count {
+    while at < len(word) && (word[at] == 32 || word[at] >= 9 && word[at] <= 13) { at += 1 }
+    if at < len(word) && word[at] == 43 { at += 1 }
+    var step u64 = 10
+    if at + 1 < len(word) && word[at] == 48 {
+        step = 8
+        if at + 2 < len(word) && (word[at + 1] | 32) == 120 && hexOf(word[at + 2]) < 16 {
+            step = 16
+            at += 2
+        }
+    }
+    var found = Count { Value = 0 Good = false Huge = false }
+    while at < len(word) && hexOf(word[at]) < step {
+        const digit = hexOf(word[at])
+        if found.Value > (~kernel.NoSize - digit) / step {
+            found.Huge = true
+        } else {
+            found.Value = found.Value * step + digit
+        }
+        found.Good = true
+        at += 1
+    }
+    found
+}
+
+fn hexOf(byte u8) u64 {
+    if byte >= 48 && byte <= 57 return u64.From(byte - 48)
+    const letter = byte | 32
+    if letter >= 97 && letter <= 102 return u64.From(letter - 87)
+    16
+}
+
+// Reads the word of --block-size. Without a scale the word is wrong, and the message is printed.
+fn askedScale(&call base.Call, word kernel.Block, &into Scale) bool {
+    const found = readScale(word, &into)
+    if found == goodSize return true
+    var text = kernel.FromText("invalid suffix in " if found == badUnit else ("" if found == hugeSize else "invalid "))
+    text.AddText("--block-size argument ")
+    text.Push(39)
+    text.Add(word)
+    text.Push(39)
+    if found == hugeSize { text.AddText(" too large") }
+    call.Warn(text)
+    false
+}

@@ -144,6 +144,24 @@ fn isBare(names [String]) bool {
     true
 }
 
+// Whether times are written as in C or POSIX, whatever the characters are. A language that this
+// computer does not have counts as C.
+fn IsPosixTime() bool {
+    for name in ["LC_ALL", "LC_TIME", "LANG"] {
+        const value = VariableBytes(name)
+        if value.IsEmpty() { continue }
+        if value.Same(FromText("C")) || value.Same(FromText("POSIX")) return true
+        // SAFETY: abi: as in OpenCollation.
+        unsafe {
+            const handle = openLanguage(15, cString(""), null<*void>())
+            if isNull(handle) return true
+            closeLanguage(handle)
+        }
+        return false
+    }
+    true
+}
+
 // Opens the order that the environment asks for. The bare languages need no files.
 fn OpenCollation() Collation {
     if isBare(["LC_ALL", "LC_COLLATE", "LANG"]) && isBare(["LC_ALL", "LC_NUMERIC", "LANG"]) &&
