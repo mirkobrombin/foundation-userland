@@ -1,0 +1,10 @@
+format foundation.package/v1
+name userland.text
+version 0.1.0
+language 1
+target linux
+source src
+test_source tests
+dependency userland.base 0.1.0 path ../base
+dependency userland.kernel 0.1.0 path ../kernel
+dependency userland.regex 0.1.0 path ../regex

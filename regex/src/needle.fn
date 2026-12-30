@@ -1,0 +1,263 @@
+package userland.regex
+
+import std.array
+import userland.kernel
+
+// One byte of a needle. It can have a second form, for the other case of a letter.
+struct piece {
+    one u8
+    other u8
+}
+
+// Bytes that every match holds, one after the other. Text without them needs no closer look.
+struct needle {
+    pieces array.Array<piece>
+    // The piece that is probably the least common in a text. It is looked for first.
+    rare usize
+    // The pattern is this and nothing else.
+    exact bool
+    // No piece has a second form.
+    plain bool
+    // The bytes of a plain one.
+    bytes kernel.Block
+    // The two least common pieces, to look for both at once.
+    pair kernel.Pair
+    // Where the first of them stands in the needle.
+    lead usize
+}
+
+struct hunt {
+    run array.Array<piece>
+    best array.Array<piece>
+    exact bool
+}
+
+// About how many of 10000 bytes of a usual text are this one.
+fn commonness(byte u8) usize {
+    if byte == 32 return 1500
+    if byte >= 97 && byte <= 122 {
+        const counts = [
+            650, 130, 250, 320, 1000, 180, 170, 400, 600, 15, 60, 340, 200, 570, 620, 170, 10, 500, 530, 750, 240, 90,
+            170, 20, 160, 10
+        ]
+        const many = usize.From(counts[usize.From(byte - 97)]) else 100
+        return many
+    }
+    if byte >= 48 && byte <= 57 return 60
+    if byte >= 65 && byte <= 90 return 30
+    if byte == 44 || byte == 46 || byte == 45 return 90
+    // The first byte of a character outside ASCII says less than those behind it.
+    if byte >= 192 return 100
+    if byte >= 128 return 50
+    40
+}
+
+fn costOf(one piece) usize { commonness(one.one) + (commonness(one.other) if one.other != one.one else 0) }
+
+fn rarest(run array.Array<piece>) usize {
+    var found usize = 0
+    for index in 0..len(run) { if costOf(run[index]) < costOf(run[found]) { found = index } }
+    found
+}
+
+methods hunt {
+    fn flush(&self) void {
+        if len(self.run) > 0 {
+            var better = len(self.best) == 0
+            if !better {
+                const old = costOf(self.best[rarest(self.best)])
+                const fresh = costOf(self.run[rarest(self.run)])
+                better = fresh < old || fresh == old && len(self.run) > len(self.best)
+            }
+            if better {
+                self.best.Clear()
+                for index in 0..len(self.run) {
+                    const one = self.run[index]
+                    self.best.Push(one)
+                }
+            }
+            self.run.Clear()
+        }
+    }
+
+    fn other(&self) void {
+        self.exact = false
+        self.flush()
+    }
+
+    fn letter(&self, language kernel.Language, rules Rules, code u32) void {
+        if !language.Wide || code < 128 {
+            const byte = u8.From(code) else 0
+            if !rules.AnyCase || !language.Wide && code > 127 {
+                self.run.Push(piece { one = byte other = byte })
+                return
+            }
+            // A few letters outside ASCII are another case of these.
+            if language.Wide && (code == 115 || code == 83 || code == 105 || code == 73) {
+                self.other()
+                return
+            }
+            const small = u8.From(language.Lower(code)) else byte
+            const big = u8.From(language.Upper(code)) else byte
+            self.run.Push(piece { one = small other = big })
+            return
+        }
+        var bytes = kernel.New()
+        kernel.AddRune(&bytes, code)
+        if !rules.AnyCase {
+            for one in bytes { self.run.Push(piece { one = one other = one }) }
+            return
+        }
+        // Both cases have to differ in one byte at most, or the bytes could be mixed.
+        self.exact = false
+        const forms = casesOf(language, code)
+        if len(forms) > 2 {
+            self.flush()
+            return
+        }
+        var second = kernel.New()
+        kernel.AddRune(&second, forms[len(forms) - 1])
+        var first = kernel.New()
+        kernel.AddRune(&first, forms[0])
+        if len(first) != len(second) {
+            self.flush()
+            return
+        }
+        for index in 0..len(first) { self.run.Push(piece { one = first[index] other = second[index] }) }
+    }
+
+    fn visit(&self, nodes [Node], root usize, language kernel.Language, rules Rules) void {
+        // Parts that follow each other hang on the left side.
+        var parts = array.New<usize>()
+        var at = root
+        while nodes[at].Kind == Follow {
+            parts.Push(nodes[at].B)
+            at = nodes[at].A
+        }
+        parts.Push(at)
+        for index in 0..len(parts) {
+            const node = nodes[parts[len(parts) - 1 - index]]
+            match node.Kind {
+                Empty: {}
+                Letter: { self.letter(language, rules, codeOf(node.A)) }
+                Group: { self.visit(nodes, node.A, language, rules) }
+                Follow: { self.visit(nodes, parts[len(parts) - 1 - index], language, rules) }
+                Place: { self.exact = false }
+                Broken: {
+                    const byte = u8.From(node.A) else 0
+                    self.exact = false
+                    self.run.Push(piece { one = byte other = byte })
+                }
+                Repeat: {
+                    self.exact = false
+                    if node.B > 0 { self.visit(nodes, node.A, language, rules) }
+                    self.flush()
+                }
+                _: { self.other() }
+            }
+        }
+    }
+}
+
+fn noPair() kernel.Pair { kernel.Pair { First = 0 FirstMask = 0 Second = 0 SecondMask = 0 Gap = 0 } }
+
+fn findNeedle(nodes [Node], root usize, language kernel.Language, rules Rules) needle {
+    var hunt = hunt { run = array.New<piece>() best = array.New<piece>() exact = true }
+    hunt.visit(nodes, root, language, rules)
+    hunt.flush()
+    var bytes = kernel.New()
+    var plain = true
+    var pieces = array.New<piece>()
+    for one in hunt.best {
+        pieces.Push(one)
+        bytes.Push(one.one)
+        if one.one != one.other { plain = false }
+    }
+    const rare = rarest(pieces)
+    var pair = noPair()
+    var lead usize = 0
+    if len(pieces) > 1 {
+        var second usize = 1 if rare == 0 else 0
+        for index in 0..len(pieces) {
+            if index != rare && costOf(pieces[index]) < costOf(pieces[second]) { second = index }
+        }
+        lead = rare if rare < second else second
+        const last = second if rare < second else rare
+        const one = pieces[lead]
+        const other = pieces[last]
+        // Forms of a letter that differ in more than one bit let in too much. A closer look follows anyway.
+        pair = kernel.Pair {
+            First = one.one FirstMask = one.one ^ one.other Second = other.one SecondMask = other.one ^ other.other
+            Gap = last - lead
+        }
+    }
+    needle { pieces = $pieces rare = rare exact = hunt.exact && len(hunt.best) > 0 plain = plain bytes = $bytes pair = pair lead = lead }
+}
+
+methods needle {
+    // Where the needle first stands between two places, or the second place.
+    fn find(self, text kernel.Block, from usize, to usize) usize {
+        const size = len(self.pieces)
+        if to - from < size return to
+        if size == 1 return findEither(text, from, to, self.pieces[0])
+        // One byte alone is found fastest, as long as it is not common.
+        const mark = self.pieces[self.rare]
+        const last = to - (size - 1) + self.rare
+        var place = from + self.rare
+        const first = place
+        var stops usize = 0
+        while stops < 8 || (place - first) / stops > 160 {
+            const stop = findEither(text, place, last, mark)
+            if stop == last return to
+            if self.standsAt(text, stop - self.rare) return stop - self.rare
+            place = stop + 1
+            stops += 1
+        }
+        // The rest of the needle has to fit too.
+        const limit = to - (size - 1) + self.lead + self.pair.Gap
+        var at = place - self.rare + self.lead
+        while at < limit {
+            const stop = kernel.FindPair(text, at, limit, self.pair)
+            if stop == limit return to
+            if size == 2 && self.plain || self.standsAt(text, stop - self.lead) return stop - self.lead
+            at = stop + 1
+        }
+        to
+    }
+
+    fn standsAt(self, text kernel.Block, at usize) bool {
+        for index in 0..len(self.pieces) {
+            const byte = text[at + index]
+            const one = self.pieces[index]
+            if byte != one.one && byte != one.other return false
+        }
+        true
+    }
+}
+
+// Letters whose large form has another small form, such as the final sigma.
+const loneLetters String = "µıſǅǈǋǲͅςϐϑϕϖϰϱϵᲀᲁᲂᲃᲄᲅᲆᲇᲈẛι"
+
+// All characters that are the same as this one when case does not count. The first is the small one.
+fn casesOf(language kernel.Language, code u32) array.Array<u32> {
+    var found = array.New<u32>()
+    const big = language.Upper(code)
+    const small = language.Lower(big)
+    if language.Upper(small) == big { found.Push(small) }
+    for one in [code, big] { if !holdsLetter(found, one) { found.Push(one) } }
+    if language.Wide {
+        const lone = kernel.FromText(loneLetters)
+        var at usize = 0
+        while at < len(lone) {
+            const rune = kernel.Decode(lone, at, len(lone))
+            if language.Upper(rune.Code) == big && !holdsLetter(found, rune.Code) { found.Push(rune.Code) }
+            at += rune.Size
+        }
+    }
+    found
+}
+
+fn holdsLetter(all array.Array<u32>, code u32) bool {
+    for one in all { if one == code return true }
+    false
+}

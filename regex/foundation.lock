@@ -1,0 +1,5 @@
+format foundation.lock/v1
+root userland.regex 0.1.0
+target linux
+package userland.kernel 0.1.0 sha256:71e936270862a501357bf7e27841da371767c7864f1f977cfcd7aa4a65a261ad path ../kernel
+edge userland.regex userland.kernel

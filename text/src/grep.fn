@@ -1,0 +1,502 @@
+package userland.text
+
+import std.array
+import userland.base
+import userland.kernel
+import userland.regex
+
+const binaryKey i32 = 401
+const colorKey i32 = 402
+const excludeKey i32 = 403
+const excludeFromKey i32 = 404
+const excludeFolderKey i32 = 405
+const groupKey i32 = 406
+const noGroupKey i32 = 407
+const includeKey i32 = 408
+const caseKey i32 = 409
+const labelKey i32 = 410
+const lineBufferKey i32 = 411
+
+const inBasic i32 = 1
+const inExtended i32 = 2
+const inFixed i32 = 3
+const inPerl i32 = 4
+
+// What to do with files that hold more than text.
+const tellBinary i32 = 0
+const asText i32 = 1
+const skipBinary i32 = 2
+
+const readFolders i32 = 0
+const enterFolders i32 = 1
+const skipFolders i32 = 2
+
+const listNothing i32 = 0
+const listMatching i32 = 1
+const listOthers i32 = 2
+
+const noLimit u64 = 0xffffffffffffffff
+
+const grepHelp String = " [OPTION]... PATTERNS [FILE]...\nWrites the lines of each FILE that match one of PATTERNS, which stand on lines of their own. Without a\nFILE, or for the name -, it reads the input, and with -r the folder where it runs.\n\nWhat matches:\n  -G, --basic-regexp         PATTERNS are basic regular expressions; this is the default\n  -E, --extended-regexp      PATTERNS are extended regular expressions\n  -F, --fixed-strings        PATTERNS are plain text\n  -e, --regexp=PATTERNS      use PATTERNS; can be given more than once\n  -f, --file=FILE            read PATTERNS from FILE\n  -i, --ignore-case          capital and small letters are the same\n      --no-ignore-case       they are not; this is the default\n  -v, --invert-match         write the lines that do not match\n  -w, --word-regexp          match whole words only\n  -x, --line-regexp          match whole lines only\n  -z, --null-data            lines end in a zero byte\n\nWhat is written:\n  -c, --count                how many lines match, for each FILE\n  -l, --files-with-matches   the names of files with matches\n  -L, --files-without-match  the names of files without any\n  -m, --max-count=N          stop after N lines of a file\n  -o, --only-matching        only the parts of lines that match\n  -q, --quiet, --silent      nothing; the exit code tells whether there was a match\n  -s, --no-messages          no messages about files that cannot be read\n      --color[=WHEN], --colour[=WHEN]  mark matches: always, never or auto\n\nWhat stands before each line:\n  -b, --byte-offset          its place in the file, in bytes\n  -H, --with-filename        the name of the file\n  -h, --no-filename          no name\n      --label=NAME           the name to write for the input\n  -n, --line-number          its number\n  -T, --initial-tab          a tab, so that lines stay in columns\n  -Z, --null                 a zero byte after the name of a file\n\nLines around a match:\n  -A, --after-context=N      write N lines after it\n  -B, --before-context=N     write N lines before it\n  -C, --context=N, -N        write N lines before and after it\n      --group-separator=TEXT write TEXT between groups of lines\n      --no-group-separator   write nothing between them\n\nWhich files:\n  -r, --recursive            all files in folders; links are followed only when they are given by name\n  -R, --dereference-recursive  the same, and follow all links\n  -d, --directories=ACTION   what to do with folders: read, recurse or skip\n  -D, --devices=ACTION       what to do with devices and pipes: read or skip\n      --include=GLOB         look only at files with a name like GLOB\n      --exclude=GLOB         leave out files with a name like GLOB\n      --exclude-from=FILE    leave out names like the lines of FILE\n      --exclude-dir=GLOB     leave out folders with a name like GLOB\n  -a, --text                 treat all files as text\n  -I                         leave out files that are not text\n      --binary-files=TYPE    what other files are: binary, text or without-match\n  -U, --binary               accepted, without effect\n      --line-buffered        write each line at once\n      --help                 show this help\n      --version              show the version\n\nThe exit code is 0 when a line was found, 1 when none was, and 2 after an error.\n"
+
+// What `grep` was asked to do.
+struct grepRules {
+    matcher i32
+    end u8
+    invert bool
+    count bool
+    list i32
+    quiet bool
+    only bool
+    silent bool
+    numbers bool
+    offsets bool
+    names bool
+    tab bool
+    zeroNames bool
+    buffered bool
+    // The most lines of a file.
+    most u64
+    before u64
+    after u64
+    context bool
+    separated bool
+    separator kernel.Block
+    label kernel.Block
+    binary i32
+    folders i32
+    follow bool
+    devices i32
+    files array.Array<filter>
+    inside array.Array<filter>
+}
+
+fn newGrepRules() grepRules {
+    grepRules {
+        matcher = 0 end = 10 invert = false count = false list = listNothing quiet = false only = false silent = false
+        numbers = false offsets = false names = false tab = false zeroNames = false buffered = false most = noLimit
+        before = 0 after = 0 context = false separated = true separator = kernel.FromText("--")
+        label = kernel.FromText("(standard input)") binary = tellBinary folders = readFolders follow = false
+        devices = readFolders files = array.New<filter>() inside = array.New<filter>()
+    }
+}
+
+fn grepOptions() array.Array<base.Known> {
+    var known = array.New<base.Known>()
+    known.Push($base.Letter(71, "basic-regexp", base.No))
+    known.Push($base.Letter(69, "extended-regexp", base.No))
+    known.Push($base.Letter(70, "fixed-regexp", base.No))
+    known.Push($base.Letter(70, "fixed-strings", base.No))
+    known.Push($base.Letter(80, "perl-regexp", base.No))
+    known.Push($base.Letter(65, "after-context", base.Must))
+    known.Push($base.Letter(66, "before-context", base.Must))
+    known.Push($base.Long(binaryKey, "binary-files", base.Must))
+    known.Push($base.Letter(67, "context", base.Must))
+    known.Push($base.Long(colorKey, "color", base.May))
+    known.Push($base.Long(colorKey, "colour", base.May))
+    known.Push($base.Letter(99, "count", base.No))
+    known.Push($base.Letter(68, "devices", base.Must))
+    known.Push($base.Letter(100, "directories", base.Must))
+    known.Push($base.Long(excludeKey, "exclude", base.Must))
+    known.Push($base.Long(excludeFromKey, "exclude-from", base.Must))
+    known.Push($base.Long(excludeFolderKey, "exclude-dir", base.Must))
+    known.Push($base.Letter(102, "file", base.Must))
+    known.Push($base.Letter(108, "files-with-matches", base.No))
+    known.Push($base.Letter(76, "files-without-match", base.No))
+    known.Push($base.Long(groupKey, "group-separator", base.Must))
+    known.Push($base.Long(base.HelpKey, "help", base.No))
+    known.Push($base.Long(includeKey, "include", base.Must))
+    known.Push($base.Letter(105, "ignore-case", base.No))
+    known.Push($base.Long(caseKey, "no-ignore-case", base.No))
+    known.Push($base.Letter(84, "initial-tab", base.No))
+    known.Push($base.Long(labelKey, "label", base.Must))
+    known.Push($base.Long(lineBufferKey, "line-buffered", base.No))
+    known.Push($base.Letter(110, "line-number", base.No))
+    known.Push($base.Letter(120, "line-regexp", base.No))
+    known.Push($base.Letter(109, "max-count", base.Must))
+    known.Push($base.Letter(104, "no-filename", base.No))
+    known.Push($base.Long(noGroupKey, "no-group-separator", base.No))
+    known.Push($base.Letter(115, "no-messages", base.No))
+    known.Push($base.Letter(90, "null", base.No))
+    known.Push($base.Letter(122, "null-data", base.No))
+    known.Push($base.Letter(111, "only-matching", base.No))
+    known.Push($base.Letter(113, "quiet", base.No))
+    known.Push($base.Letter(114, "recursive", base.No))
+    known.Push($base.Letter(82, "dereference-recursive", base.No))
+    known.Push($base.Letter(101, "regexp", base.Must))
+    known.Push($base.Letter(118, "invert-match", base.No))
+    known.Push($base.Letter(113, "silent", base.No))
+    known.Push($base.Letter(97, "text", base.No))
+    known.Push($base.Letter(98, "byte-offset", base.No))
+    known.Push($base.Letter(85, "binary", base.No))
+    known.Push($base.Letter(86, "version", base.No))
+    known.Push($base.Letter(72, "with-filename", base.No))
+    known.Push($base.Letter(119, "word-regexp", base.No))
+    known.Push($base.Letter(73, "", base.No))
+    known.Push($base.Letter(88, "", base.Must))
+    known.Push($base.Letter(121, "", base.No))
+    known.Push($base.Letter(117, "", base.No))
+    for digit in 48..58 {
+        const letter = u8.From(digit) else 0
+        known.Push($base.Letter(letter, "", base.No))
+    }
+    known
+}
+
+// A whole number, or nothing when a text is none. Those that are too large become the largest one.
+fn wholeNumber(text kernel.Block, &below bool) Option<u64> {
+    var at usize = 0
+    while at < len(text) && (text[at] == 32 || text[at] >= 9 && text[at] <= 13) { at += 1 }
+    below = false
+    if at < len(text) && (text[at] == 43 || text[at] == 45) {
+        below = text[at] == 45
+        at += 1
+    }
+    if at == len(text) return .None
+    var value u64 = 0
+    while at < len(text) {
+        if text[at] < 48 || text[at] > 57 return .None
+        if value < 1000000000000000000 { value = value * 10 + u64.From(text[at] - 48) } else { value = noLimit }
+        at += 1
+    }
+    .Some(value)
+}
+
+// Reads a number of lines around a match. False after a message.
+fn contextLines(&call base.Call, text kernel.Block, &lines u64) bool {
+    var below = false
+    match wholeNumber(text, &below) {
+        Some(value): {
+            if !below || value == 0 {
+                lines = value
+                return true
+            }
+        }
+        None: {}
+    }
+    var line = text.Copy()
+    line.AddText(": invalid context length argument")
+    call.Warn(line)
+    false
+}
+
+// Adds each line of a text to a list.
+fn addLines(&patterns array.Array<kernel.Block>, text kernel.Block, from usize, to usize) void {
+    var at = from
+    while true {
+        const end = kernel.Find(text, at, to, 10)
+        patterns.Push($text.Part(at, end))
+        if end == to return
+        at = end + 1
+    }
+}
+
+// Reads a whole file, or returns the number of an error.
+fn readWhole(&call base.Call, name kernel.Block, &text kernel.Block) i32 {
+    const file = call.OpenInput(name) else code { return code }
+    var more = true
+    var failed i32 = 0
+    while more {
+        const size = kernel.Read(file, &text, 65536) else code {
+            failed = code
+            0
+        }
+        more = size > 0
+    }
+    call.CloseInput(file)
+    failed
+}
+
+// Whether a list of matchers can go on with another one.
+fn setMatcher(&call base.Call, &rules grepRules, matcher i32) bool {
+    if rules.matcher != 0 && rules.matcher != matcher {
+        call.WarnText("conflicting matchers specified")
+        return false
+    }
+    rules.matcher = matcher
+    true
+}
+
+// Finds lines that match patterns.
+fn Grep(&call base.Call, words [String]) i32 {
+    call.Usage = " [OPTION]... PATTERNS [FILE]..."
+    var rules = newGrepRules()
+    var patterns = array.New<kernel.Block>()
+    var given = false
+    var anyCase = false
+    var wholeWords = false
+    var wholeLines = false
+    var named i32 = 0
+    var colors i32 = 0
+    var both u64 = 0
+    var hasBoth = false
+    var hasBefore = false
+    var hasAfter = false
+    var digitWord usize = 0
+    var digits = kernel.New()
+    var read = base.Read(words, grepOptions())
+    for one in read.Options {
+        const key = one.Key
+        match key {
+            71: { if !setMatcher(&call, &rules, inBasic) return 2 }
+            69: { if !setMatcher(&call, &rules, inExtended) return 2 }
+            70: { if !setMatcher(&call, &rules, inFixed) return 2 }
+            80: { if !setMatcher(&call, &rules, inPerl) return 2 }
+            88: {
+                const name = one.Value.Copy()
+                var matcher i32 = 0
+                if name.Same(kernel.FromText("grep")) { matcher = inBasic }
+                if name.Same(kernel.FromText("egrep")) || name.Same(kernel.FromText("awk")) { matcher = inExtended }
+                if name.Same(kernel.FromText("fgrep")) { matcher = inFixed }
+                if name.Same(kernel.FromText("perl")) { matcher = inPerl }
+                if matcher == 0 {
+                    var line = kernel.FromText("invalid matcher ")
+                    line.Add(name)
+                    call.Warn(line)
+                    return 2
+                }
+                if !setMatcher(&call, &rules, matcher) return 2
+            }
+            65: {
+                if !contextLines(&call, one.Value, &rules.after) return 2
+                hasAfter = true
+            }
+            66: {
+                if !contextLines(&call, one.Value, &rules.before) return 2
+                hasBefore = true
+            }
+            67: {
+                if !contextLines(&call, one.Value, &both) return 2
+                hasBoth = true
+            }
+            99: { rules.count = true }
+            68: {
+                if one.Value.Same(kernel.FromText("read")) {
+                    rules.devices = asText
+                } else if one.Value.Same(kernel.FromText("skip")) {
+                    rules.devices = skipFolders
+                } else {
+                    call.WarnText("unknown devices method")
+                    return 2
+                }
+            }
+            100: {
+                const way = call.Choose(
+                    "--directories", one.Value, ["read", "recurse", "skip"], [readFolders, enterFolders, skipFolders]
+                )
+                if way < 0 return 1
+                rules.folders = way
+            }
+            102: {
+                var text = kernel.New()
+                const code = readWhole(&call, one.Value, &text)
+                if code != 0 {
+                    call.WarnFile(one.Value, code)
+                    return 2
+                }
+                var end = len(text)
+                if end > 0 && text[end - 1] == 10 { end -= 1 }
+                if !text.IsEmpty() { addLines(&patterns, text, 0, end) }
+                given = true
+            }
+            101: {
+                addLines(&patterns, one.Value, 0, len(one.Value))
+                given = true
+            }
+            108: { rules.list = listMatching }
+            76: { rules.list = listOthers }
+            105: { anyCase = true }
+            121: { anyCase = true }
+            84: { rules.tab = true }
+            110: { rules.numbers = true }
+            120: { wholeLines = true }
+            119: { wholeWords = true }
+            109: {
+                var below = false
+                const most = wholeNumber(one.Value, &below) else {
+                    call.WarnText("invalid max count")
+                    return 2
+                }
+                rules.most = noLimit if below else most
+            }
+            104: { named = 1 }
+            72: { named = 2 }
+            115: { rules.silent = true }
+            90: { rules.zeroNames = true }
+            122: { rules.end = 0 }
+            111: { rules.only = true }
+            113: { rules.quiet = true }
+            114: {
+                rules.folders = enterFolders
+                rules.follow = false
+            }
+            82: {
+                rules.folders = enterFolders
+                rules.follow = true
+            }
+            118: { rules.invert = true }
+            97: { rules.binary = asText }
+            73: { rules.binary = skipBinary }
+            98: { rules.offsets = true }
+            85: {}
+            117: {
+                call.Misused(kernel.New())
+                return 2
+            }
+            86: { return call.SayVersion(2) }
+            base.HelpKey: { return call.Help(grepHelp, "", 2) }
+            base.Wrong: {
+                call.Misused(one.Value)
+                return 2
+            }
+            binaryKey: {
+                if one.Value.Same(kernel.FromText("binary")) {
+                    rules.binary = tellBinary
+                } else if one.Value.Same(kernel.FromText("text")) {
+                    rules.binary = asText
+                } else if one.Value.Same(kernel.FromText("without-match")) {
+                    rules.binary = skipBinary
+                } else {
+                    call.WarnText("unknown binary-files type")
+                    return 2
+                }
+            }
+            colorKey: {
+                colors = colorsWhen(one.Value) if one.HasValue else 2
+                if colors < 0 return call.Help(grepHelp, "", 2)
+            }
+            excludeKey: { rules.files.Push(filter { pattern = one.Value.Copy() takes = false }) }
+            includeKey: { rules.files.Push(filter { pattern = one.Value.Copy() takes = true }) }
+            excludeFromKey: {
+                var text = kernel.New()
+                const code = readWhole(&call, one.Value, &text)
+                if code != 0 {
+                    call.WarnFile(one.Value, code)
+                    return 2
+                }
+                var globs = array.New<kernel.Block>()
+                if !text.IsEmpty() { addLines(&globs, text, 0, len(text)) }
+                for glob in globs {
+                    var end = len(glob)
+                    while end > 0 && (glob[end - 1] == 32 || glob[end - 1] >= 9 && glob[end - 1] <= 13) { end -= 1 }
+                    if end > 0 { rules.files.Push(filter { pattern = glob.Part(0, end) takes = false }) }
+                }
+            }
+            excludeFolderKey: { rules.inside.Push(filter { pattern = withoutSlashes(one.Value) takes = false }) }
+            groupKey: {
+                rules.separated = true
+                rules.separator = one.Value.Copy()
+            }
+            noGroupKey: { rules.separated = false }
+            caseKey: { anyCase = false }
+            labelKey: { rules.label = one.Value.Copy() }
+            lineBufferKey: { rules.buffered = true }
+            _: {
+                // Digits behind one minus make one number.
+                if one.Word != digitWord { digits.Clear() }
+                digitWord = one.Word
+                const digit = u8.From(key) else 48
+                digits.Push(digit)
+                if !contextLines(&call, digits, &both) return 2
+                hasBoth = true
+            }
+        }
+        if key < 48 || key > 57 { digitWord = 0 }
+    }
+    if hasBoth && !hasAfter { rules.after = both }
+    if hasBoth && !hasBefore { rules.before = both }
+    rules.context = hasBoth || hasAfter || hasBefore
+    var first usize = 0
+    if !given {
+        if read.Names.IsEmpty() {
+            call.Misused(kernel.New())
+            return 2
+        }
+        addLines(&patterns, read.Names[0], 0, len(read.Names[0]))
+        first = 1
+    }
+    var paint = newLooks(colors == 1 || colors == 2 && showsColors(call))
+    if paint.on { paint.read(&call) }
+    if rules.matcher == inPerl {
+        call.WarnText("Perl matching not supported in a --disable-perl-regexp build")
+        return 2
+    }
+    if rules.quiet {
+        // The exit code says it all.
+        rules.list = listNothing
+        rules.count = false
+    }
+    // No line can be selected, so GNU does not even look at the pattern.
+    const empty = !patterns.IsEmpty() && onlyEmpty(patterns) && rules.invert && !wholeWords && !wholeLines
+    if (rules.most == 0 || empty) && rules.list != listOthers return 1
+    call.KnowLanguage()
+    var made = regex.Compile(
+        patterns, regex.Rules {
+        Extended = rules.matcher == inExtended Fixed = rules.matcher == inFixed AnyCase = anyCase
+        WholeWords = wholeWords WholeLines = wholeLines End = rules.end
+    }, $kernel.OpenLanguage()
+    )
+    for one in made.Warnings {
+        var line = kernel.FromText("warning: ")
+        line.Add(one)
+        call.Warn(line)
+    }
+    if !made.Wrong.IsEmpty() {
+        call.Warn(made.Wrong)
+        return 2
+    }
+    const many = len(read.Names) - first
+    rules.names = named == 2 || named == 0 && (many > 1 || rules.folders == enterFolders)
+    if named == 0 && many == 1 && rules.folders == enterFolders { rules.names = isFolder(call, read.Names[first]) }
+    const out = kernel.About(call.Out) else { kernel.NoFacts() }
+    var writer = base.NewWriter(call.Out)
+    const isPlain = !isNothing(out) && !rules.quiet && !rules.count && rules.list == listNothing && !rules.context &&
+        !rules.names && !rules.numbers && !rules.offsets && !rules.only && !paint.on && !rules.tab && !rules.buffered
+    var seeker = seeker {
+        rules = $rules looks = $paint output = out screen = kernel.IsTerminal(call.Out)
+        nothing = isNothing(out) isPlain = isPlain sheet = newSheet() found = false failed = false used = false stop = false
+        above = array.New<kernel.Facts>()
+    }
+    if many == 0 {
+        if seeker.rules.folders == enterFolders {
+            seeker.given(&writer, &call, &made.Pattern, kernel.FromText("."), true)
+        } else {
+            seeker.given(&writer, &call, &made.Pattern, kernel.FromText("-"), false)
+        }
+    }
+    for index in first..len(read.Names) {
+        if seeker.stop { break }
+        seeker.given(&writer, &call, &made.Pattern, read.Names[index], false)
+    }
+    seeker.finish(&writer, &call)
+}
+
+fn onlyEmpty(patterns array.Array<kernel.Block>) bool {
+    for one in patterns { if !one.IsEmpty() return false }
+    true
+}
+
+fn colorsWhen(word kernel.Block) i32 {
+    for one in ["always", "yes", "force"] { if word.Same(kernel.FromText(one)) return 1 }
+    for one in ["never", "no", "none"] { if word.Same(kernel.FromText(one)) return 0 }
+    for one in ["auto", "tty", "if-tty"] { if word.Same(kernel.FromText(one)) return 2 }
+    - 1
+}
+
+fn showsColors(call base.Call) bool {
+    if !kernel.IsTerminal(call.Out) return false
+    const term = kernel.Variable("TERM") else { return false }
+    term != "dumb"
+}
+
+fn isFolder(call base.Call, name kernel.Block) bool {
+    if base.IsInput(name) return false
+    const facts = kernel.AboutName(call.Folder, name, true) else { return false }
+    facts.IsFolder()
+}
+
+// Whether what is written goes to /dev/null.
+fn isNothing(output kernel.Facts) bool {
+    const nothing = kernel.AboutName(kernel.Here, kernel.FromText("/dev/null"), true) else { return false }
+    output.SameFile(nothing)
+}

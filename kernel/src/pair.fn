@@ -1,0 +1,180 @@
+package userland.kernel
+
+// Two bytes that stand at a fixed distance in a text. A set bit in a mask says that this bit of the
+// text does not count, as the one that tells capital letters from small ones.
+struct Pair {
+    First u8
+    FirstMask u8
+    Second u8
+    SecondMask u8
+    // How far behind the first one the second one stands.
+    Gap usize
+}
+
+// How many words of eight bytes one turn looks at. With fewer the compiler writes them out one by one and
+// uses no vectors.
+const words usize = 32
+const wide usize = 256
+
+// The same byte eight times.
+fn spread(value u8) u64 { u64.From(value) * ones }
+
+// Finds the first place between two positions where both bytes of a pair stand, or the second position.
+// It looks at 256 places at a time.
+fn FindPair(values Block, from usize, to usize, pair Pair) usize {
+    requireRange(values.count, from, to)
+    if pair.Gap >= to - from return to
+    const last = to - pair.Gap
+    const mask = spread(pair.FirstMask)
+    const wanted = spread(pair.First) | mask
+    const otherMask = spread(pair.SecondMask)
+    const otherWanted = spread(pair.Second) | otherMask
+    const none usize = 0
+    var at = from
+    // SAFETY: bounds: 256 places are left at each turn, and each of them has a second byte.
+    unsafe {
+        const start = values.items
+        while last - at >= wide {
+            const left = pointerCast<*const u64>(start + at)
+            const right = pointerCast<*const u64>(start + at + pair.Gap)
+            var any u64 = 0
+            for word in none..words {
+                const one = (*(left + word) | mask) ^ wanted
+                const two = (*(right + word) | otherMask) ^ otherWanted
+                const both = one | two
+                any = any | ~(((both & low) + low) | both | low)
+            }
+            if any == 0 {
+                at += wide
+                continue
+            }
+            for word in none..words {
+                const one = (*(left + word) | mask) ^ wanted
+                const two = (*(right + word) | otherMask) ^ otherWanted
+                const found = zeros(one | two)
+                if found != 0 return at + word * 8 + lowestByte(found)
+            }
+        }
+    }
+    const small = pair.First | pair.FirstMask
+    const big = pair.Second | pair.SecondMask
+    while at < last {
+        if (values[at] | pair.FirstMask) == small && (values[at + pair.Gap] | pair.SecondMask) == big return at
+        at += 1
+    }
+    to
+}
+
+// Two sets of up to three bytes, one for each of two places in a text at a fixed distance. A set bit in a
+// mask says that this bit of the text does not count. Places in a set that nobody needs hold a byte of it
+// again.
+struct Choice {
+    First [3]u8
+    FirstMask u8
+    Second [3]u8
+    SecondMask u8
+    // How far behind the first place the second one is.
+    Gap usize
+    // How far behind the start of what is looked for the first place is.
+    Lead usize
+    // How many bytes from the start on are known. `Can` has 256 bytes for each, which are not zero for the
+    // bytes that can stand there.
+    Known usize
+    Can Block
+}
+
+// A high bit stays unset in each byte that is zero.
+fn filled(value u64) u64 { ((value & low) + low) | value }
+
+// Finds the first place between two positions where the bytes of a choice can start, or the second position.
+// It looks at 256 places at a time. Too close to the end nobody looks at all known bytes.
+fn FindChoice(values Block, from usize, to usize, choice Choice) usize {
+    requireRange(values.count, from, to)
+    if choice.Lead + choice.Gap >= to - from return to
+    if len(choice.Can) < choice.Known * 256 { panic("bytes without a table") }
+    const last = to - choice.Gap
+    const mask = spread(choice.FirstMask)
+    const a = spread(choice.First[0]) | mask
+    const b = spread(choice.First[1]) | mask
+    const c = spread(choice.First[2]) | mask
+    const otherMask = spread(choice.SecondMask)
+    const d = spread(choice.Second[0]) | otherMask
+    const e = spread(choice.Second[1]) | otherMask
+    const f = spread(choice.Second[2]) | otherMask
+    const none usize = 0
+    var at = from + choice.Lead
+    // SAFETY: bounds: 256 places are left at each turn, and each of them has a second byte.
+    unsafe {
+        const start = values.items
+        while last - at >= wide {
+            const left = pointerCast<*const u64>(start + at)
+            const right = pointerCast<*const u64>(start + at + choice.Gap)
+            var any u64 = 0
+            for word in none..words {
+                const one = *(left + word) | mask
+                const two = *(right + word) | otherMask
+                const first = filled(one ^ a) & filled(one ^ b) & filled(one ^ c)
+                const second = filled(two ^ d) & filled(two ^ e) & filled(two ^ f)
+                any = any | ~(first | second | low)
+            }
+            if any == 0 {
+                at += wide
+                continue
+            }
+            for word in none..words {
+                const one = *(left + word) | mask
+                const two = *(right + word) | otherMask
+                const first = filled(one ^ a) & filled(one ^ b) & filled(one ^ c)
+                const second = filled(two ^ d) & filled(two ^ e) & filled(two ^ f)
+                var found = ~(first | second | low)
+                while found != 0 {
+                    const place = at + word * 8 + lowestByte(found) - choice.Lead
+                    if canStart(values, place, to, choice) return place
+                    found = found & (found - 1)
+                }
+            }
+            at += wide
+        }
+    }
+    while at < last {
+        if isChosen(values[at], choice.First, choice.FirstMask) &&
+            isChosen(values[at + choice.Gap], choice.Second, choice.SecondMask) {
+            if canStart(values, at - choice.Lead, to, choice) return at - choice.Lead
+        }
+        at += 1
+    }
+    to
+}
+
+fn canStart(values Block, at usize, to usize, choice Choice) bool {
+    if to - at < choice.Known return true
+    const none usize = 0
+    // SAFETY: bounds: the known bytes end before `to`, and the table has 256 bytes for each.
+    unsafe {
+        for index in none..choice.Known {
+            if *(choice.Can.items + index * 256 + usize.From(*(values.items + at + index))) == 0 return false
+        }
+    }
+    true
+}
+
+fn isChosen(byte u8, set [3]u8, mask u8) bool {
+    const value = byte | mask
+    value == (set[0] | mask) || value == (set[1] | mask) || value == (set[2] | mask)
+}
+
+// The place of the first byte that is not zero.
+fn lowestByte(value u64) usize {
+    var left = value
+    var place usize = 0
+    if (left & 0xffffffff) == 0 {
+        left = left >> 32
+        place += 4
+    }
+    if (left & 0xffff) == 0 {
+        left = left >> 16
+        place += 2
+    }
+    if (left & 0xff) == 0 { place += 1 }
+    place
+}

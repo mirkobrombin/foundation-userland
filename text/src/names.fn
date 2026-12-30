@@ -1,0 +1,40 @@
+package userland.text
+
+import std.array
+import userland.kernel
+
+// A pattern for names of files that takes them in or leaves them out.
+struct filter {
+    pattern kernel.Block
+    takes bool
+}
+
+// Whether files with a name are left out. The last filter that fits decides. When none fits, a list that
+// starts with one that takes files in leaves the others out.
+fn isLeftOut(filters array.Array<filter>, language kernel.Language, name kernel.Block, given bool) bool {
+    if len(filters) == 0 return false
+    for index in 0..len(filters) {
+        const place = len(filters) - 1 - index
+        if fits(language, filters[place].pattern, name, given) return !filters[place].takes
+    }
+    filters[0].takes
+}
+
+// A name that was given on the command line fits with any part that starts after a slash and reaches the
+// end. Any other name is without folders.
+fn fits(language kernel.Language, pattern kernel.Block, name kernel.Block, given bool) bool {
+    if language.Fits(pattern, name) return true
+    if !given return false
+    for at in 0..len(name) {
+        if name[at] == 47 && at + 1 < len(name) && name[at + 1] != 47 {
+            if language.Fits(pattern, name.Part(at + 1, len(name))) return true
+        }
+    }
+    false
+}
+
+fn withoutSlashes(name kernel.Block) kernel.Block {
+    var end = len(name)
+    while end > 1 && name[end - 1] == 47 { end -= 1 }
+    name.Part(0, end)
+}

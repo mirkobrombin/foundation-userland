@@ -47,7 +47,9 @@ GNU's.
 | --- | --- |
 | `kernel/` | Calls to the system and the C library, blocks of bytes, counting. The only package with `unsafe` |
 | `base/` | What all commands share: options, messages, quoting of names, output |
-| `core/` | The commands, one function each |
+| `core/` | Commands for files and plain text, one function each |
+| `regex/` | Patterns as `grep`, `sed` and `awk` know them |
+| `text/` | Commands that look for patterns, one function each |
 | `programs/` | One small program for each command, and `userland`, which holds them all |
 | `compare/` | Comparison with GNU, of behavior and of time |
 | `docs/` | How the commands are built and where they differ from GNU |

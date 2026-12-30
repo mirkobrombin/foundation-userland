@@ -38,6 +38,26 @@ def text(size, fresh=4000000):
     return (part * (size // len(part) + 1))[:size]
 
 
+# Words and patterns that are common, rare or not there at all.
+GREP = [
+    ("grep, a rare word", "-c", "perch\u00e9"),
+    ("grep, no match", "-c", "nowhere"),
+    ("grep -i, no match", "-ci", "nowhere"),
+    ("grep -w", "-cw", "the"),
+    ("grep, a class", "-c", "[0-9][0-9]"),
+    ("grep, any between", "-c", "a.*b.*c"),
+    ("grep, a line", "-c", "^a.*z$"),
+    ("grep -E, three words", "-cE", "(foo|bar|baz)"),
+    ("grep -F, three words", "-cF", "-e", "foo", "-e", "bar", "-e", "baz"),
+    ("grep, a group again", "-c", "\\(ab\\).*\\1"),
+    ("grep, most lines", "e"),
+    ("grep -v", "-v", "e"),
+    ("grep -n", "-n", "ea"),
+    ("grep -o", "-o", "q[a-z]*"),
+    ("grep --color", "--color=always", "ea"),
+]
+
+
 def cases(folder):
     big, plain, small = (os.path.join(folder, name) for name in ("big", "plain", "small"))
     data = text(200000000)
@@ -85,6 +105,10 @@ def cases(folder):
     yield "wc -l", ["wc", "-l", big], null, 1
     yield "wc -m", ["wc", "-m", big], null, 1
     yield "wc -L", ["wc", "-L", big], null, 1
+    for title, *words in GREP:
+        yield title, ["grep", *words, big], "pipe", 1
+    yield "start: grep of 2 kB", ["grep", "-c", "e", small], null, 200
+    yield "grep -r, 3000 files", ["grep", "-r", "zebra\\|e", tree], "pipe", 5
     lines, numbers = os.path.join(folder, "lines"), os.path.join(folder, "numbers")
     data = text(50000000, 50000000)
     with open(lines, "wb") as file:
@@ -125,7 +149,7 @@ def once(programs, words, out, times):
     for _ in range(times):
         child = os.posix_spawn(program, words, environment, file_actions=actions)
         _, state = os.waitpid(child, 0)
-        if state != 0:
+        if state not in (0, 256 if words[0] == "grep" else 0):
             sys.exit(f"{program} {words} failed with {state}")
     spent = time.perf_counter() - start
     if reader:
@@ -160,8 +184,10 @@ def main():
                 order = list(range(len(sets)))
                 random.Random(turn).shuffle(order)
                 for index in order:
+                    if not os.path.exists(os.path.join(sets[index][1], words[0])):
+                        continue
                     spent[index].append(once(sets[index][1], words, out, times))
-            print(f"| {title} | " + " | ".join(f"{statistics.median(one):.2f}" for one in spent) + " |", flush=True)
+            print(f"| {title} | " + " | ".join(f"{statistics.median(one):.2f}" if one else "" for one in spent) + " |", flush=True)
 
 
 if __name__ == "__main__":

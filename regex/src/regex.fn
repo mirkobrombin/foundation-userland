@@ -1,0 +1,486 @@
+package userland.regex
+
+import std.array
+import userland.kernel
+
+// A place in a text where a pattern matches.
+struct Span {
+    Some bool
+    From usize
+    To usize
+}
+
+// The machines of a pattern: one finds the end of the first match in a text, and one the longest match
+// that starts at a place.
+const anywhere usize = 0
+const here usize = 1
+// Like `here`, for the pattern without the edges of words around it.
+const bare usize = 2
+
+// Patterns that are ready to look at text.
+struct Regex {
+    language kernel.Language
+    rules Rules
+    plan program
+    runs array.Array<machine>
+    needle needle
+    // The needle is so common that looking for it takes longer than reading every byte.
+    crowded bool
+    // How often the needle was found of late, and how many bytes lay between.
+    hits usize
+    passed usize
+    again bool
+    // Whole words are wanted and the pattern can be empty. GNU takes an empty match only where nothing
+    // longer matches.
+    hollow bool
+    groups usize
+    // The bytes that a match can start with, and whether it can be empty.
+    firsts array.Array<bool>
+    // Matches start only at the start of a line.
+    atEdge bool
+    trail trail
+    leap leap
+}
+
+struct Compiled {
+    // What is wrong with the pattern, or nothing.
+    Wrong kernel.Block
+    // What stands before "at start of expression" and other warnings.
+    Warnings array.Array<kernel.Block>
+    Pattern Regex
+}
+
+fn Compile(patterns array.Array<kernel.Block>, rules Rules, $language kernel.Language) Compiled {
+    var read = parser {
+        text = kernel.New() at = 0 rules = rules nodes = array.New<Node>() sets = array.New<Set>()
+        done = array.New<bool>() groups = 0 before = 0 again = false warnings = array.New<kernel.Block>() wrong = kernel.New()
+    }
+    var plan = emptyProgram()
+    var root usize = 0
+    var inner usize = 0
+    if rules.Fixed && len(patterns) > 1 {
+        plan.plant(patterns, language, rules)
+    } else {
+        for index in 0..len(patterns) {
+            read.text = patterns[index].Copy()
+            read.at = 0
+            read.before = read.groups
+            const top = read.fixed(language) if rules.Fixed else read.alternatives(language, 0)
+            root = top if index == 0 else read.node(Node { Kind = Either A = root B = top })
+            if !read.wrong.IsEmpty() { break }
+        }
+        if len(patterns) == 0 {
+            // No pattern at all matches nothing.
+            read.sets.Push($emptySet())
+            root = read.node(Node { Kind = OneOf A = 0 })
+        }
+        if rules.WholeLines { root = around(&read.nodes, root, LineStart, LineEnd) }
+        inner = root
+        if rules.WholeWords && !rules.WholeLines { root = around(&read.nodes, root, NoWordBefore, NoWordAfter) }
+        for index in 0..len(read.sets) { read.sets[index].settle(language, rules.AnyCase) }
+    }
+    var wrong = read.wrong.Copy()
+    var words = needle {
+        pieces = array.New<piece>() rare = 0 exact = false plain = true bytes = kernel.New() pair = noPair() lead = 0
+    }
+    const hollow = rules.WholeWords && !rules.WholeLines && language.Wide && !read.again &&
+        len(read.nodes) > 0 && canBeEmpty(read.nodes[0..len(read.nodes)], inner)
+    if wrong.IsEmpty() && len(read.nodes) > 0 {
+        words = findNeedle(read.nodes[0..len(read.nodes)], root, language, rules)
+        if rules.AnyCase { read.openCases(language) }
+        plan.sets = replace read.sets with array.New<Set>()
+        const end = plan.add(step { op = matched what = 0 next = 0 })
+        plan.start = plan.build(read.nodes[0..len(read.nodes)], root, end, read.again || rules.Groups)
+        if hollow { plan.inner = plan.build(read.nodes[0..len(read.nodes)], inner, end, read.again) }
+        if plan.big { wrong = kernel.FromText(tooBig) }
+    }
+    var pattern = Regex {
+        language = $language rules = rules plan = $plan runs = array.New<machine>()
+        needle = $words crowded = false hits = 0 passed = 0 again = read.again hollow = hollow groups = read.groups firsts = array.New<bool>() atEdge = false
+        trail = newTrail() leap = newLeap()
+    }
+    if wrong.IsEmpty() { pattern.prepare() }
+    var warnings = replace read.warnings with array.New<kernel.Block>()
+    Compiled { Wrong = $wrong Warnings = $warnings Pattern = $pattern }
+}
+
+fn around(&nodes array.Array<Node>, root usize, before usize, after usize) usize {
+    nodes.Push(Node { Kind = Place A = before })
+    nodes.Push(Node { Kind = Follow A = len(nodes) - 1 B = root })
+    nodes.Push(Node { Kind = Place A = after })
+    nodes.Push(Node { Kind = Follow A = len(nodes) - 2 B = len(nodes) - 1 })
+    len(nodes) - 1
+}
+
+methods parser {
+    // Turns letters that have two cases into sets.
+    fn openCases(&self, language kernel.Language) void {
+        for index in 0..len(self.nodes) {
+            if self.nodes[index].Kind != Letter { continue }
+            const cases = casesOf(language, codeOf(self.nodes[index].A))
+            if len(cases) == 1 { continue }
+            var set = emptySet()
+            for one in cases { set.addRange(one, one) }
+            set.settle(language, false)
+            self.sets.Push($set)
+            self.nodes[index] = Node { Kind = OneOf A = len(self.sets) - 1 }
+        }
+    }
+
+    // Every character stands for itself.
+    fn fixed(&self, language kernel.Language) usize {
+        var found = self.node(Node { Kind = Empty })
+        while self.left() > 0 {
+            const one = self.letter(language)
+            found = self.follow(found, one)
+        }
+        found
+    }
+}
+
+methods Regex {
+    fn prepare(&self) void {
+        const none usize = 0
+        const steps = len(self.plan.steps)
+        self.runs.Push($newMachine(true, steps))
+        self.runs.Push($newMachine(false, steps))
+        if self.hollow { self.runs.Push($newMachine(false, steps)) }
+        for byte in none..256 { self.firsts.Push(false) }
+        self.lookAhead()
+        for index in none..steps {
+            const one = self.plan.steps[index]
+            if one.op == takeAgain { self.trail.ask(one.what) }
+        }
+        self.trail.prepare(self.groups, self.plan.loops)
+        if len(self.needle.pieces) == 0 { self.learnLeap() }
+    }
+
+    // Finds the bytes that a match can start with, and whether it starts only at the start of a line.
+    fn lookAhead(&self) void {
+        const none usize = 0
+        var seen = array.New<bool>()
+        for index in none..len(self.plan.steps) { seen.Push(false) }
+        var todo = array.New<usize>()
+        todo.Push(self.plan.start)
+        var all = false
+        self.atEdge = true
+        while true {
+            const at = todo.Pop() else { break }
+            if seen[at] { continue }
+            seen[at] = true
+            const one = self.plan.steps[at]
+            match one.op {
+                splitUp: {
+                    todo.Push(one.next)
+                    todo.Push(one.other)
+                }
+                checkPlace: {
+                    // The start of a line comes once in a line, so any byte may follow it.
+                    if one.what == LineStart { all = true } else { todo.Push(one.next) }
+                }
+                saveHere: { todo.Push(one.next) }
+                markLoop: { todo.Push(one.next) }
+                checkLoop: { todo.Push(one.next) }
+                _: {
+                    self.atEdge = false
+                    if !self.markFirsts(one) { all = true }
+                }
+            }
+        }
+        if all { for byte in none..256 { self.firsts[byte] = true } }
+    }
+
+    // False when a match can end here, or go on with any byte.
+    fn markFirsts(&self, one step) bool {
+        const none usize = 0
+        match one.op {
+            takeLetter: {
+                self.firsts[firstByteOf(self.language, codeOf(one.what))] = true
+                true
+            }
+            takeBroken: {
+                self.firsts[one.what] = true
+                true
+            }
+            takeSet: {
+                const limit usize = 128 if self.language.Wide else 256
+                for byte in none..limit {
+                    const code = u32.From(byte) else 0
+                    if self.plan.sets[one.what].holds(self.language, code, false) { self.firsts[byte] = true }
+                }
+                for byte in limit..256 { self.firsts[byte] = true }
+                true
+            }
+            takeBranch: {
+                const all = self.plan.branches[one.what]
+                for index in all.first..all.first + all.count {
+                    self.firsts[firstByteOf(self.language, self.plan.twigs[index].code)] = true
+                }
+                true
+            }
+            _: false
+        }
+    }
+
+    fn sideOf(self, letter u32) usize {
+        if letter == u32.From(self.rules.End) return edgeSide
+        if letter >= 0xffffff00 return oddSide if self.language.IsKind(letter & 255, 2) else otherSide
+        if letter == 95 || self.language.IsKind(letter, 2) return wordSide
+        otherSide
+    }
+
+    // The character at a place. A byte that is none becomes a number above all characters.
+    fn letterAt(self, text kernel.Block, at usize, end usize) kernel.Rune {
+        const byte = u32.From(text[at])
+        if byte < 128 || !self.language.Wide return kernel.Rune { Code = byte Size = 1 }
+        const rune = kernel.Decode(text, at, end)
+        if rune.Size > 0 && rune.Size < 5 && rune.Code < 0x110000 return rune
+        kernel.Rune { Code = 0xffffff00 | byte Size = 1 }
+    }
+
+    // What stands before a place.
+    fn sideBefore(self, text kernel.Block, start usize, at usize) usize {
+        if at == start return edgeSide
+        const byte = u32.From(text[at - 1])
+        if byte < 128 || !self.language.Wide return self.sideOf(byte)
+        var first = at - 1
+        while first > start && at - first < 6 && (text[first] & 0xc0) == 0x80 { first -= 1 }
+        const rune = kernel.Decode(text, first, at)
+        if rune.Size == at - first && rune.Size < 5 && rune.Code < 0x110000 return self.sideOf(rune.Code)
+        self.sideOf(0xffffff00 | byte)
+    }
+
+    // A place in the first line with a match, or `to` when there is none. The text starts with a new line,
+    // and its last byte ends one.
+    fn Search(&self, text kernel.Block, from usize, to usize) usize {
+        if from == to return to
+        if self.leap.works return self.leapSearch(text, from, to)
+        if len(self.needle.pieces) == 0 || self.crowded return self.confirmed(text, from, to)
+        if self.needle.exact return self.needle.find(text, from, to)
+        var at = from
+        while at < to {
+            const place = self.needle.find(text, at, to)
+            if place == to return to
+            self.hits += 1
+            self.passed += place - at
+            // When most lines have the needle, looking for it costs more than it saves.
+            if self.hits == 256 {
+                self.crowded = self.passed / 256 < 200
+                self.hits = 0
+                self.passed = 0
+            }
+            const first = lineStart(text, at, place, self.rules.End)
+            const end = kernel.Find(text, place, to, self.rules.End) + 1
+            const found = self.confirmed(text, first, end)
+            if found < end return found
+            at = end
+            if self.crowded return self.confirmed(text, at, to)
+        }
+        to
+    }
+
+    // Like Search, without looking for the needle.
+    fn confirmed(&self, text kernel.Block, from usize, to usize) usize {
+        if !self.again && !self.hollow return self.read(text, from, to)
+        // The machine finds lines where a match is possible. Only a second look knows what was repeated.
+        var at = from
+        while at < to {
+            const found = self.read(text, at, to)
+            if found == to return to
+            const first = lineStart(text, at, found, self.rules.End)
+            const end = kernel.Find(text, found, to, self.rules.End)
+            if self.Locate(text, first, end, first).Some return found
+            at = end + 1
+        }
+        to
+    }
+
+    fn read(&self, text kernel.Block, from usize, to usize) usize {
+        var lines u64 = 0
+        self.follow(text, from, to, false, &lines)
+    }
+
+    // How many lines match. The text starts with a new line, and its last byte ends one.
+    fn Count(&self, text kernel.Block, from usize, to usize) u64 {
+        var lines u64 = 0
+        const twice = self.again || self.hollow
+        if twice || self.leap.works || len(self.needle.pieces) > 0 && !self.crowded {
+            var at = from
+            while at < to {
+                const looks = self.leap.works || len(self.needle.pieces) > 0 && !self.crowded
+                if !looks && !twice {
+                    discard self.follow(text, at, to, true, &lines)
+                    return lines
+                }
+                const found = self.Search(text, at, to)
+                if found == to return lines
+                lines += 1
+                at = kernel.Find(text, found, to, self.rules.End) + 1
+            }
+            return lines
+        }
+        discard self.follow(text, from, to, true, &lines)
+        lines
+    }
+
+    // Reads all bytes. Stops at the first match, or counts the lines that have one.
+    fn follow(&self, text kernel.Block, from usize, to usize, counts bool, &lines u64) usize {
+        var row = self.begin(anywhere, edgeSide)
+        var at = from
+        while at < to {
+            const walked = self.runs[anywhere].table.Walk(row, text, at, to)
+            row = walked.Row
+            at = walked.At
+            var why = walked.Why
+            if at == to return to
+            var size usize = 1
+            if why == kernel.Unknown || why == kernel.Broad {
+                const byte = text[at]
+                if self.language.Wide && byte > 127 {
+                    if why == kernel.Unknown { self.runs[anywhere].table.Set(row, byte, kernel.Broad) }
+                    const rune = self.letterAt(text, at, to)
+                    size = rune.Size
+                    why = self.runs[anywhere].recall(row, rune.Code)
+                    if why == kernel.Unknown {
+                        row = self.runs[anywhere].tidy(row)
+                        const side = self.sideOf(rune.Code)
+                        why = self.learn(anywhere, row, rune.Code, side)
+                        self.runs[anywhere].remember(row, rune.Code, why)
+                    }
+                } else {
+                    row = self.runs[anywhere].tidy(row)
+                    const letter = u32.From(byte)
+                    const side = self.sideOf(letter)
+                    why = self.learn(anywhere, row, letter, side)
+                    self.runs[anywhere].table.Set(row, byte, why)
+                }
+            }
+            if why == kernel.Found && !counts return at
+            if why == kernel.Found || why == kernel.Lost {
+                if why == kernel.Found { lines += 1 }
+                at = kernel.Find(text, at, to, self.rules.End)
+                row = self.begin(anywhere, edgeSide)
+                at = at + 1 if at < to else to
+                continue
+            }
+            row = why
+            at += size
+        }
+        to
+    }
+
+    // The longest match that starts at a place, as its end, or `nowhere`. The line ends at `end`.
+    fn longest(&self, way usize, text kernel.Block, at usize, end usize, before usize) usize {
+        var row = self.begin(way, before)
+        var place = at
+        var best = nowhere
+        while true {
+            var letter = u32.From(self.rules.End)
+            var size usize = 0
+            var next u32 = kernel.Unknown
+            if place < end {
+                const byte = text[place]
+                letter = u32.From(byte)
+                size = 1
+                if self.language.Wide && byte > 127 {
+                    const rune = self.letterAt(text, place, end)
+                    letter = rune.Code
+                    size = rune.Size
+                }
+            }
+            const small = letter < 256 && (letter < 128 || !self.language.Wide)
+            const cell = u8.From(letter & 255) else 0
+            next = self.runs[way].table.Next(row, cell) if small else self.runs[way].recall(row, letter)
+            if next == kernel.Unknown {
+                row = self.runs[way].tidy(row)
+                const side = self.sideOf(letter)
+                next = self.learn(way, row, letter, side)
+                if small { self.runs[way].table.Set(row, cell, next) } else { self.runs[way].remember(row, letter, next) }
+            }
+            if next == kernel.Lost return best
+            if self.runs[way].rows[usize.From(next) / 256].ends { best = place }
+            if size == 0 return best
+            row = next
+            place += size
+        }
+        best
+    }
+
+    // The first of the longest matches in a line, from a place on. The line ends at `end`, where the byte
+    // that ends lines may stand or the text may be over.
+    fn Locate(&self, text kernel.Block, start usize, end usize, from usize) Span {
+        const none = Span { Some = false From = end To = end }
+        if self.needle.exact {
+            const place = self.needle.find(text, from, end)
+            if place == end return none
+            return Span { Some = true From = place To = place + len(self.needle.pieces) }
+        }
+        var at = from
+        while at <= end {
+            if at < end && !self.firsts[usize.From(text[at])] {
+                at += 1
+                continue
+            }
+            if at == end && !self.firsts[0] return none
+            const before = self.sideBefore(text, start, at)
+            if self.atEdge && before != edgeSide return none
+            var to = self.longest(here, text, at, end, before)
+            if to != nowhere && self.again { to = self.retrace(text, start, end, at, nowhere) }
+            if to == at && self.hollow && self.longest(bare, text, at, end, before) != at { to = nowhere }
+            if to != nowhere return Span { Some = true From = at To = to }
+            if at == end return none
+            at += self.letterAt(text, at, end).Size
+        }
+        none
+    }
+}
+
+methods Regex {
+    // Like Locate, for a pattern that was made with Groups. What the groups hold is known afterwards.
+    fn Capture(&self, text kernel.Block, start usize, end usize, from usize) Span {
+        const span = self.Locate(text, start, end, from)
+        if span.Some && self.groups > 0 { discard self.retrace(text, start, end, span.From, span.To) }
+        span
+    }
+
+    // How many groups the pattern has.
+    fn CountGroups(self) usize { self.groups }
+
+    // What a group of the last capture holds. The first one is 0.
+    fn Group(self, index usize) Span {
+        if index >= self.groups return Span { Some = false From = 0 To = 0 }
+        const from = self.trail.best[index * 2]
+        const to = self.trail.best[index * 2 + 1]
+        if from == nowhere || to == nowhere return Span { Some = false From = 0 To = 0 }
+        Span { Some = true From = from To = to }
+    }
+}
+
+fn lineStart(text kernel.Block, from usize, at usize, mark u8) usize {
+    const last = kernel.FindLast(text, from, at, mark)
+    from if last == at else last + 1
+}
+
+// How far to look for one form of a letter before looking for the other one.
+const window usize = 4096
+
+fn findEither(text kernel.Block, from usize, to usize, mark piece) usize {
+    if from >= to return to
+    if mark.one == mark.other return kernel.Find(text, from, to, mark.one)
+    var at = from
+    while at < to {
+        const end = at + window if to - at > window else to
+        const one = kernel.Find(text, at, end, mark.one)
+        const other = kernel.Find(text, at, one, mark.other)
+        if other < end return other
+        at = end
+    }
+    to
+}
+
+fn firstByteOf(language kernel.Language, code u32) usize {
+    if code < 128 || !language.Wide || code >= 0xffffff00 return usize.From(code & 255)
+    var bytes = kernel.New()
+    kernel.AddRune(&bytes, code)
+    usize.From(bytes[0])
+}

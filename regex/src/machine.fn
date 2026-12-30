@@ -1,0 +1,292 @@
+package userland.regex
+
+import std.array
+import userland.kernel
+
+// What stands next to a place in the text.
+const edgeSide usize = 0
+const wordSide usize = 1
+const otherSide usize = 2
+// A byte that is no character, but would be a letter in Latin-1. GNU sees the edge of a word there, and
+// no word when only whole words count.
+const oddSide usize = 3
+
+const nowhere usize = 0xffffffffffffffff
+// More rows than this take too much memory. The machine forgets them all and starts again.
+const mostRows usize = 6000
+// Cells for characters of several bytes, looked up by row and character.
+const broadCells usize = 8192
+const buckets usize = 1024
+
+// One row of the table: the steps that the text so far has reached.
+struct held {
+    first usize
+    count usize
+    side usize
+    // A match ends before the last character that was read.
+    ends bool
+    // The next row with the same bucket, plus one.
+    chain usize
+}
+
+struct broadCell {
+    row u32
+    code u32
+    next u32
+}
+
+// Runs a pattern over text by keeping all places in the pattern that are possible at once. Each set of
+// places is a row of a table that is filled when a text needs it, so every byte costs one look.
+struct machine {
+    table kernel.Table
+    rows array.Array<held>
+    // The steps of all rows, one row after the other.
+    kept array.Array<usize>
+    heads array.Array<usize>
+    broad array.Array<broadCell>
+    // Marks of what was seen in this turn.
+    seen array.Array<usize>
+    added array.Array<usize>
+    turn usize
+    todo array.Array<usize>
+    next array.Array<usize>
+    // A match may start at any place, not only at the first.
+    free bool
+    // The rows for a start after each side, or 0.
+    starts [4]u32
+}
+
+struct reached {
+    ends bool
+    // The end of the line loses all that was reached.
+    any bool
+}
+
+fn newMachine(any bool, steps usize) machine {
+    const zero u32 = 0
+    var one = machine {
+        table = kernel.NewTable() rows = array.New<held>() kept = array.New<usize>() heads = array.New<usize>()
+        broad = array.New<broadCell>() seen = array.New<usize>() added = array.New<usize>() turn = 0
+        todo = array.New<usize>() next = array.New<usize>() free = any starts = [zero; 4]
+    }
+    one.prepare(steps)
+    one
+}
+
+fn placeHolds(what usize, before usize, after usize) bool {
+    if what == NoWordBefore return before != wordSide
+    if what == NoWordAfter return after != wordSide
+    const left = before == wordSide || before == oddSide
+    const right = after == wordSide || after == oddSide
+    match what {
+        LineStart: before == edgeSide
+        LineEnd: after == edgeSide
+        WordStart: !left && right
+        WordEnd: left && !right
+        WordEdge: left != right
+        _: left == right
+    }
+}
+
+methods machine {
+    fn prepare(&self, steps usize) void {
+        const none usize = 0
+        for index in none..steps {
+            self.seen.Push(0)
+            self.added.Push(0)
+        }
+        self.forget()
+    }
+
+    fn forget(&self) void {
+        const none usize = 0
+        const nothing u32 = 0
+        self.table.Clear()
+        self.rows.Clear()
+        self.kept.Clear()
+        for index in none..len(self.heads) { self.heads[index] = 0 }
+        for index in none..len(self.broad) { self.broad[index].row = nothing }
+        self.starts = [nothing; 4]
+        // The rows that the table keeps for itself.
+        for row in none..4 { self.rows.Push(held { first = 0 count = 0 side = otherSide ends = false chain = 0 }) }
+    }
+
+    // The row for the steps in `next`. An old one is used again.
+    fn intern(&self, side usize, ends bool) u32 {
+        const none usize = 0
+        const size = len(self.next)
+        var hash usize = 7 + (2 if ends else 0) + side * 3
+        for one in self.next { hash = (hash * 31 + one) % 1099511627689 }
+        // Many searches need no row at all, so the lists come with the first one.
+        if self.heads.IsEmpty() { for index in none..buckets { self.heads.Push(0) } }
+        const bucket = hash % buckets
+        var at = self.heads[bucket]
+        while at != 0 {
+            const old = self.rows[at - 1]
+            if old.count == size && old.side == side && old.ends == ends {
+                var same = true
+                for index in none..size {
+                    if self.kept[old.first + index] != self.next[index] {
+                        same = false
+                        break
+                    }
+                }
+                if same return codeOf(at - 1) * 256
+            }
+            at = old.chain
+        }
+        const row = self.table.AddRow()
+        const first = len(self.kept)
+        for index in none..size {
+            const one = self.next[index]
+            self.kept.Push(one)
+        }
+        self.rows.Push(held { first = first count = size side = side ends = ends chain = self.heads[bucket] })
+        self.heads[bucket] = len(self.rows)
+        row
+    }
+
+    // Keeps the memory small. The row that comes back is the same set of steps.
+    fn tidy(&self, row u32) u32 {
+        if self.table.Rows() < mostRows return row
+        const now = self.rows[usize.From(row) / 256]
+        self.next.Clear()
+        for index in now.first..now.first + now.count {
+            const one = self.kept[index]
+            self.next.Push(one)
+        }
+        self.forget()
+        self.intern(now.side, now.ends)
+    }
+
+    fn reach(&self, place usize) void {
+        if self.added[place] == self.turn return
+        self.added[place] = self.turn
+        self.next.Push(place)
+    }
+}
+
+methods machine {
+    // The row that is known to follow after a character of several bytes.
+    fn recall(self, row u32, letter u32) u32 {
+        if self.broad.IsEmpty() return kernel.Unknown
+        const cell = self.broad[broadPlace(row, letter)]
+        cell.next if cell.row == row && cell.code == letter else kernel.Unknown
+    }
+
+    fn remember(&self, row u32, letter u32, next u32) void {
+        if self.broad.IsEmpty() {
+            const none usize = 0
+            const nothing u32 = 0
+            for index in none..broadCells { self.broad.Push(broadCell { row = nothing code = nothing next = nothing }) }
+        }
+        self.broad[broadPlace(row, letter)] = broadCell { row = row code = letter next = next }
+    }
+}
+
+fn broadPlace(row u32, letter u32) usize { usize.From((row >> 8) * 37 + (letter & 0xffff)) % broadCells }
+
+methods program {
+    // The branch behind a letter, or `nowhere`.
+    fn twig(self, branch usize, letter u32) usize {
+        const all = self.branches[branch]
+        var low = all.first
+        var high = all.first + all.count
+        while low < high {
+            const middle = low + (high - low) / 2
+            const one = self.twigs[middle]
+            if one.code == letter return one.to
+            if one.code < letter { low = middle + 1 } else { high = middle }
+        }
+        nowhere
+    }
+}
+
+methods Regex {
+    // What stands before a place, as far as the pattern asks for it. Fewer rows are needed that way.
+    fn plain(self, side usize) usize {
+        if side == edgeSide && self.plan.asksEdge || (side == wordSide || side == oddSide) && self.plan.asksWord {
+            return side
+        }
+        otherSide
+    }
+
+    // The row where reading starts after a side.
+    fn begin(&self, way usize, given usize) u32 {
+        const side = self.plain(given)
+        const known = self.runs[way].starts[side]
+        if known != 0 return known
+        const start = self.plan.inner if way == bare else self.plan.start
+        self.runs[way].next.Clear()
+        self.runs[way].next.Push(start)
+        const row = self.runs[way].intern(side, false)
+        self.runs[way].starts[side] = row
+        row
+    }
+
+    // Collects in `next` where the steps of a row lead with a character. `code` is above all characters
+    // for a byte that is none, and the text goes on after the character.
+    fn advance(&self, way usize, row u32, letter u32, after usize) bool {
+        const now = self.runs[way].rows[usize.From(row) / 256]
+        const none usize = 0
+        const wide = self.language.Wide && letter > 127
+        const broken = letter >= 0xffffff00
+        self.runs[way].turn += 1
+        self.runs[way].next.Clear()
+        self.runs[way].todo.Clear()
+        for index in none..now.count { self.runs[way].todo.Push(self.runs[way].kept[now.first + now.count - 1 - index]) }
+        var ends = false
+        while true {
+            const place = self.runs[way].todo.Pop() else { break }
+            if self.runs[way].seen[place] == self.runs[way].turn { continue }
+            self.runs[way].seen[place] = self.runs[way].turn
+            const one = self.plan.steps[place]
+            var takes = false
+            match one.op {
+                splitUp: {
+                    self.runs[way].todo.Push(one.other)
+                    self.runs[way].todo.Push(one.next)
+                }
+                checkPlace: { if placeHolds(one.what, now.side, after) { self.runs[way].todo.Push(one.next) } }
+                matched: {
+                    ends = true
+                    if self.runs[way].free return true
+                }
+                takeLetter: { takes = codeOf(one.what) == letter }
+                takeAny: { takes = !broken }
+                takeSet: { takes = !broken && self.plan.sets[one.what].holds(self.language, letter, self.rules.AnyCase) }
+                takeBroken: { takes = broken && one.what == usize.From(letter & 255) }
+                takeBranch: {
+                    const found = self.plan.twig(one.what, letter)
+                    if found != nowhere { self.runs[way].reach(found) }
+                }
+                takeAgain: {
+                    // What was found before is not known here, so anything is taken. A second look decides.
+                    self.runs[way].todo.Push(one.next)
+                    self.runs[way].reach(place)
+                }
+                _: { self.runs[way].todo.Push(one.next) }
+            }
+            if takes && after != edgeSide { self.runs[way].reach(one.next) }
+        }
+        ends
+    }
+
+    // Finds the row that follows. The result is a row or a reason.
+    fn learn(&self, way usize, row u32, letter u32, after usize) u32 {
+        const ends = self.advance(way, row, letter, after)
+        if self.runs[way].free {
+            if ends return kernel.Found
+            if after == edgeSide return self.begin(way, edgeSide)
+            const start = self.plan.start
+            // Another match may start after this character, unless all start at the start of a line.
+            if !self.atEdge { self.runs[way].reach(start) }
+            if len(self.runs[way].next) == 0 return kernel.Lost
+            const side = self.plain(after)
+            return self.runs[way].intern(side, false)
+        }
+        if len(self.runs[way].next) == 0 && !ends return kernel.Lost
+        const side = self.plain(after)
+        self.runs[way].intern(side, ends)
+    }
+}

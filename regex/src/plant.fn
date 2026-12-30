@@ -1,0 +1,100 @@
+package userland.regex
+
+import std.array
+import userland.kernel
+
+// A place in the tree of fixed words while it grows. Children of one place form a chain.
+struct sprout {
+    code u32
+    child usize
+    sibling usize
+    ends bool
+}
+
+methods program {
+    // Builds one tree from many fixed words, so that words with the same start share it.
+    fn plant(&self, words array.Array<kernel.Block>, language kernel.Language, rules Rules) void {
+        var tree = array.New<sprout>()
+        tree.Push(sprout { code = 0 child = 0 sibling = 0 ends = false })
+        for word in words {
+            var at usize = 0
+            var place usize = 0
+            while at < len(word) {
+                var code = u32.From(word[at])
+                var size usize = 1
+                if language.Wide && code > 127 {
+                    const rune = kernel.Decode(word, at, len(word))
+                    code = rune.Code if rune.Size > 0 else 0xffffff00 | code
+                    if rune.Size > 0 { size = rune.Size }
+                }
+                at += size
+                if rules.AnyCase && code < 0xffffff00 { code = plainCase(language, code) }
+                var child = tree[place].child
+                while child != 0 && tree[child].code != code { child = tree[child].sibling }
+                if child == 0 {
+                    tree.Push(sprout { code = code child = 0 sibling = tree[place].child ends = false })
+                    child = len(tree) - 1
+                    tree[place].child = child
+                }
+                place = child
+            }
+            tree[place].ends = true
+        }
+        var end = self.add(step { op = matched what = 0 next = 0 })
+        if rules.WholeLines { end = self.add(step { op = checkPlace what = LineEnd next = end }) }
+        if rules.WholeWords && !rules.WholeLines {
+            end = self.add(step { op = checkPlace what = NoWordAfter next = end })
+        }
+        // Children are made after the places they hang on, so from the last to the first all are ready.
+        var entries = array.New<usize>()
+        for one in tree { entries.Push(end) }
+        const none usize = 0
+        for back in none..len(tree) {
+            const place = len(tree) - 1 - back
+            if tree[place].child == 0 { continue }
+            const first = len(self.twigs)
+            var child = tree[place].child
+            while child != 0 {
+                const code = tree[child].code
+                if rules.AnyCase && code < 0xffffff00 {
+                    for one in casesOf(language, code) { self.addTwig(first, twig { code = one to = entries[child] }) }
+                } else {
+                    self.addTwig(first, twig { code = code to = entries[child] })
+                }
+                child = tree[child].sibling
+            }
+            self.branches.Push(branch { first = first count = len(self.twigs) - first })
+            var entry = self.add(step { op = takeBranch what = len(self.branches) - 1 next = 0 })
+            if tree[place].ends { entry = self.add(step { op = splitUp what = 0 next = entry other = end }) }
+            entries[place] = entry
+        }
+        self.start = entries[0]
+        if len(words) == 0 {
+            // No word matches nothing.
+            self.branches.Push(branch { first = 0 count = 0 })
+            self.start = self.add(step { op = takeBranch what = len(self.branches) - 1 next = 0 })
+        }
+        if rules.WholeLines { self.start = self.add(step { op = checkPlace what = LineStart next = self.start }) }
+        if rules.WholeWords && !rules.WholeLines {
+            self.start = self.add(step { op = checkPlace what = NoWordBefore next = self.start })
+        }
+    }
+
+    // Adds a twig and keeps those of its branch in order.
+    fn addTwig(&self, first usize, one twig) void {
+        self.twigs.Push(one)
+        var at = len(self.twigs) - 1
+        while at > first && self.twigs[at - 1].code > one.code {
+            self.twigs[at] = self.twigs[at - 1]
+            at -= 1
+        }
+        self.twigs[at] = one
+    }
+}
+
+// One character that stands for all its cases.
+fn plainCase(language kernel.Language, code u32) u32 {
+    const big = language.Upper(code)
+    const small = language.Lower(big)
+    small if language.Upper(small) == big else big
+}

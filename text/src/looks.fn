@@ -1,0 +1,102 @@
+package userland.text
+
+import userland.base
+import userland.kernel
+
+// The colors of `grep`, as numbers for a terminal. An empty one means no color.
+struct looks {
+    on bool
+    found kernel.Block
+    contextMatch kernel.Block
+    name kernel.Block
+    number kernel.Block
+    offset kernel.Block
+    mark kernel.Block
+    line kernel.Block
+    contextLine kernel.Block
+    // Lines that do not match change colors with those around them.
+    turned bool
+    // Leaves out the sign that clears the rest of a line.
+    bare bool
+}
+
+fn newLooks(on bool) looks {
+    looks {
+        on = on found = kernel.FromText("01;31") contextMatch = kernel.FromText("01;31") name = kernel.FromText("35")
+        number = kernel.FromText("32") offset = kernel.FromText("32") mark = kernel.FromText("36")
+        line = kernel.New() contextLine = kernel.New() turned = false bare = false
+    }
+}
+
+methods looks {
+    fn start(self, &out kernel.Block, color kernel.Block) void {
+        if !self.on || color.IsEmpty() return
+        out.Push(27)
+        out.Push(91)
+        out.Add(color)
+        out.Push(109)
+        self.clear(&out)
+    }
+
+    fn end(self, &out kernel.Block, color kernel.Block) void {
+        if !self.on || color.IsEmpty() return
+        out.Push(27)
+        out.AddText("[m")
+        self.clear(&out)
+    }
+
+    fn clear(self, &out kernel.Block) void {
+        if self.bare return
+        out.Push(27)
+        out.AddText("[K")
+    }
+
+    // Reads the colors that the environment asks for.
+    fn read(&self, &call base.Call) void {
+        const old = kernel.VariableBytes("GREP_COLOR")
+        if isColor(old) && !old.IsEmpty() {
+            var text = kernel.FromText("warning: GREP_COLOR='")
+            text.Add(old)
+            text.AddText("' is deprecated; use GREP_COLORS='mt=")
+            text.Add(old)
+            text.Push(39)
+            call.Warn(text)
+            self.found = old.Copy()
+            self.contextMatch = old.Copy()
+        }
+        const all = kernel.VariableBytes("GREP_COLORS")
+        var at usize = 0
+        while at < len(all) {
+            const end = kernel.Find(all, at, len(all), 58)
+            const middle = kernel.Find(all, at, end, 61)
+            const name = all.Part(at, middle)
+            const given = middle < end
+            const value = all.Part(middle + 1, end) if given else kernel.New()
+            at = end + 1
+            // Everything after a color that is none is left alone.
+            if !isColor(value) return
+            if !given {
+                if name.Same(kernel.FromText("rv")) { self.turned = true }
+                if name.Same(kernel.FromText("ne")) { self.bare = true }
+                continue
+            }
+            if name.Same(kernel.FromText("mt")) {
+                self.found = value.Copy()
+                self.contextMatch = value.Copy()
+            }
+            if name.Same(kernel.FromText("ms")) { self.found = value.Copy() }
+            if name.Same(kernel.FromText("mc")) { self.contextMatch = value.Copy() }
+            if name.Same(kernel.FromText("fn")) { self.name = value.Copy() }
+            if name.Same(kernel.FromText("ln")) { self.number = value.Copy() }
+            if name.Same(kernel.FromText("bn")) { self.offset = value.Copy() }
+            if name.Same(kernel.FromText("se")) { self.mark = value.Copy() }
+            if name.Same(kernel.FromText("sl")) { self.line = value.Copy() }
+            if name.Same(kernel.FromText("cx")) { self.contextLine = value.Copy() }
+        }
+    }
+}
+
+fn isColor(value kernel.Block) bool {
+    for one in value { if one != 59 && (one < 48 || one > 57) return false }
+    true
+}

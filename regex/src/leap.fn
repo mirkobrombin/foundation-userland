@@ -1,0 +1,214 @@
+package userland.regex
+
+import std.array
+import userland.kernel
+
+// How many bytes of a match are looked at to find places where one can start.
+const depth usize = 4
+
+// Which bytes a match can have at its first places, to pass over text where none can start. It serves
+// patterns such as foo|bar, which hold no bytes that every match has.
+struct leap {
+    works bool
+    choice kernel.Choice
+    // For each place and byte whether a match can have it there.
+    can kernel.Block
+    // How many places are known.
+    known usize
+    // How often a place was found of late, and how many bytes lay between.
+    hits usize
+    passed usize
+}
+
+fn newLeap() leap {
+    leap {
+        works = false choice = kernel.Choice {
+            First = [0; 3] FirstMask = 0 Second = [0; 3] SecondMask = 0 Gap = 0 Lead = 0 Known = 0 Can = kernel.New()
+        }
+        can = kernel.New() known = 0 hits = 0 passed = 0
+    }
+}
+
+// The bytes of one place as at most three values.
+struct handful {
+    fits bool
+    bytes [3]u8
+    mask u8
+    cost usize
+}
+
+methods leap {
+    fn mark(&self, place usize, byte u8) void { self.can[place * 256 + usize.From(byte)] = 1 }
+
+    fn limit(&self, place usize) void { if place < self.known { self.known = place } }
+
+    // The bytes of a character, at places from the given one on.
+    fn letter(&self, wide bool, place usize, code u32) usize {
+        var bytes = kernel.New()
+        if code < 128 || !wide || code >= 0xffffff00 {
+            const byte = u8.From(code & 255) else 0
+            bytes.Push(byte)
+        } else {
+            kernel.AddRune(&bytes, code)
+        }
+        for index in 0..len(bytes) { if place + index < depth { self.mark(place + index, bytes[index]) } }
+        place + len(bytes)
+    }
+
+    fn handful(self, place usize) handful {
+        const none usize = 0
+        for turn in none..2 {
+            var found = handful { fits = true bytes = [0; 3] mask = 0 cost = 0 }
+            if turn == 1 { found.mask = 32 }
+            var count usize = 0
+            for index in none..256 {
+                if self.can[place * 256 + index] == 0 { continue }
+                const byte = u8.From(index) else 0
+                found.cost += commonness(byte)
+                const value = byte | found.mask
+                if count > 0 && found.bytes[count - 1] == value { continue }
+                var has = false
+                for old in 0..count { if found.bytes[old] == value { has = true } }
+                if has { continue }
+                if count == 3 {
+                    found.fits = false
+                    break
+                }
+                found.bytes[count] = value
+                count += 1
+            }
+            if count == 0 { found.fits = false }
+            if found.fits {
+                for index in count..3 { found.bytes[index] = found.bytes[0] }
+                return found
+            }
+        }
+        handful { fits = false bytes = [0; 3] mask = 0 cost = 0 }
+    }
+
+    // Takes the two places that let the least through.
+    fn choose(&self) void {
+        var least usize = 10000 * 10000
+        for first in 0..self.known {
+            const one = self.handful(first)
+            if !one.fits { continue }
+            for second in first..self.known {
+                const two = self.handful(second)
+                if !two.fits { continue }
+                const cost = one.cost * (two.cost if second != first else 10000)
+                if cost >= least { continue }
+                least = cost
+                self.choice = kernel.Choice {
+                    First = one.bytes FirstMask = one.mask Second = two.bytes SecondMask = two.mask Gap = second - first
+                    Lead = first Known = self.known Can = self.can.Copy()
+                }
+            }
+        }
+        // It pays when at most one place in fifty has to be looked at.
+        self.works = least <= 2000000
+    }
+}
+
+// A step that can come after so many bytes of a match.
+struct ahead {
+    step usize
+    place usize
+}
+
+methods Regex {
+    // Finds out which bytes can stand at the first places of a match.
+    fn learnLeap(&self) void {
+        const most usize = 4096
+        const count = len(self.plan.steps)
+        const wide = self.language.Wide
+        if self.again || self.hollow || count > most return
+        self.leap.known = depth
+        const none usize = 0
+        self.leap.can = kernel.Zeros(depth * 256)
+        var seen = array.New<bool>()
+        for index in none..count * depth { seen.Push(false) }
+        var todo = array.New<ahead>()
+        todo.Push(ahead { step = self.plan.start place = 0 })
+        while true {
+            const now = todo.Pop() else { break }
+            if now.place >= self.leap.known || seen[now.step * depth + now.place] { continue }
+            seen[now.step * depth + now.place] = true
+            const one = self.plan.steps[now.step]
+            match one.op {
+                takeLetter: {
+                    const place = self.leap.letter(wide, now.place, codeOf(one.what))
+                    todo.Push(ahead { step = one.next place = place })
+                }
+                takeBroken: {
+                    // In UTF-8 such a byte counts only where it is no part of a character.
+                    self.leap.limit(0)
+                }
+                takeSet: {
+                    const end usize = 128 if self.language.Wide else 256
+                    for index in none..end {
+                        const code = u32.From(index) else 0
+                        if self.plan.sets[one.what].holds(self.language, code, false) {
+                            const byte = u8.From(index) else 0
+                            self.leap.mark(now.place, byte)
+                        }
+                    }
+                    // Characters of several bytes could move what follows.
+                    if end < 256 && !self.plan.sets[one.what].isSmall(self.language, self.rules.AnyCase) {
+                        self.leap.limit(now.place)
+                    }
+                    todo.Push(ahead { step = one.next place = now.place + 1 })
+                }
+                takeBranch: {
+                    const all = self.plan.branches[one.what]
+                    for index in all.first..all.first + all.count {
+                        const twig = self.plan.twigs[index]
+                        const place = self.leap.letter(wide, now.place, twig.code)
+                        todo.Push(ahead { step = twig.to place = place })
+                    }
+                }
+                splitUp: {
+                    todo.Push(ahead { step = one.next place = now.place })
+                    todo.Push(ahead { step = one.other place = now.place })
+                }
+                checkPlace: { todo.Push(ahead { step = one.next place = now.place }) }
+                saveHere: { todo.Push(ahead { step = one.next place = now.place }) }
+                markLoop: { todo.Push(ahead { step = one.next place = now.place }) }
+                checkLoop: { todo.Push(ahead { step = one.next place = now.place }) }
+                _: { self.leap.limit(now.place) }
+            }
+        }
+        if self.leap.known > 0 { self.leap.choose() }
+    }
+
+    // Like Search, for a pattern with a leap.
+    fn leapSearch(&self, text kernel.Block, from usize, to usize) usize {
+        var at = from
+        const reach = self.leap.known
+        while to - at > reach {
+            // The byte that ends the last line is no part of a match.
+            const place = kernel.FindChoice(text, at, to, self.leap.choice)
+            if place == to return to
+            if place + reach >= to { break }
+            self.leap.hits += 1
+            self.leap.passed += place - at
+            at = place + 1
+            if self.leap.hits == 256 {
+                self.leap.works = self.leap.passed > 256 * 24
+                self.leap.hits = 0
+                self.leap.passed = 0
+                if !self.leap.works {
+                    const first = lineStart(text, from, place, self.rules.End)
+                    return self.confirmed(text, first, to)
+                }
+            }
+            const end = kernel.Find(text, place, to, self.rules.End)
+            // The byte before the text ends a line.
+            const before = self.sideBefore(text, from, place) if place > from else edgeSide
+            if self.atEdge && before != edgeSide { continue }
+            if self.longest(here, text, place, end, before) != nowhere return place
+        }
+        if at >= to return to
+        const first = lineStart(text, from, at, self.rules.End)
+        self.confirmed(text, first, to)
+    }
+}

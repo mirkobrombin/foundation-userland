@@ -7,6 +7,10 @@ extern c fn languageItem(item i32, language *void) *const u8 as nl_langinfo_l
 extern c fn printsIn(code u32, language *void) i32 as iswprint_l
 extern c fn spaceIn(code u32, language *void) i32 as iswspace_l
 extern c fn widthOf(code u32) i32 as wcwidth
+extern c fn kindOf(name *const u8, language *void) usize as wctype_l
+extern c fn isOfKind(code u32, kind usize, language *void) i32 as iswctype_l
+extern c fn upperOf(code u32, language *void) u32 as towupper_l
+extern c fn lowerOf(code u32, language *void) u32 as towlower_l
 extern c fn matches(pattern *const u8, name *const u8, flags i32) i32 as fnmatch
 
 // What the C library knows of the language in LC_ALL, LC_CTYPE or LANG. Opening one reads files,
@@ -44,14 +48,46 @@ struct Language {
     }
 
     // Whether a name fits a pattern with * and ?. A point at the start has to be in the pattern.
-    fn Matches(self, pattern Block, name Block) bool {
+    fn Matches(self, pattern Block, name Block) bool { self.compare(pattern, name, 4) }
+
+    // The same without a rule for points.
+    fn Fits(self, pattern Block, name Block) bool { self.compare(pattern, name, 0) }
+
+    // Whether a character stands between two others in the order of the language, as a range in a set
+    // means it.
+    fn Between(self, first u32, last u32, code u32) bool {
+        // The C library takes too much when only the start of a range is outside ASCII. Turned around,
+        // the question has a good answer.
+        if first > 127 && last < 128 {
+            const late = first == code || (self.spans(first, code) if code > 127 else !self.spans(code, first))
+            const early = code == last || (self.spans(code, last) if code < 128 else !self.spans(last, code))
+            return late && early
+        }
+        self.holdsRange(first, last, code)
+    }
+
+    // Whether the first character comes before the second one.
+    fn spans(self, first u32, last u32) bool { self.holdsRange(first, last, first) }
+
+    fn holdsRange(self, first u32, last u32, code u32) bool {
+        var pattern = FromText("[")
+        addQuoted(&pattern, first)
+        pattern.Push(45)
+        addQuoted(&pattern, last)
+        pattern.Push(93)
+        var name = New()
+        AddRune(&name, code)
+        self.compare(pattern, name, 0)
+    }
+
+    fn compare(self, pattern Block, name Block, flags i32) bool {
         const one = ended(pattern)
         const other = ended(name)
         // SAFETY: abi: both texts end in a zero, and this thread gets its own language back at once.
         unsafe {
             var before = null<*void>()
             if !isNull(self.handle) { before = useLanguage(self.handle) }
-            const found = matches(one.items, other.items, 4)
+            const found = matches(one.items, other.items, flags)
             if !isNull(self.handle) { discard useLanguage(before) }
             return found == 0
         }
@@ -70,9 +106,9 @@ fn NoLanguage() Language {
 }
 
 fn OpenLanguage() Language {
-    // SAFETY: abi: 1 is the mask of character types and 14 the item with the name of the encoding.
+    // SAFETY: abi: 9 is the mask of character types and of their order, and 14 the item with the name of the encoding.
     unsafe {
-        const handle = openLanguage(1, cString(""), null<*void>())
+        const handle = openLanguage(9, cString(""), null<*void>())
         if isNull(handle) return Language { handle = handle Wide = false }
         const name = languageItem(14, handle)
         const wide = *name == 85 && *(name + 1) == 84 && *(name + 2) == 70
@@ -149,4 +185,128 @@ fn Decode(values Block, at usize, end usize) Rune {
         code = code << 6 | byte & 0x3f
     }
     Rune { Code = code Size = size }
+}
+
+// A list of zeros and texts would cost a call for each question, so the kinds are asked for by number,
+// in the order alpha digit alnum upper lower space blank punct print graph cntrl xdigit.
+fn kindName(kind i32) *const u8 {
+    // SAFETY: lifetime: the texts are constants.
+    unsafe {
+        return match kind {
+            0: cString("alpha")
+            1: cString("digit")
+            2: cString("alnum")
+            3: cString("upper")
+            4: cString("lower")
+            5: cString("space")
+            6: cString("blank")
+            7: cString("punct")
+            8: cString("print")
+            9: cString("graph")
+            10: cString("cntrl")
+            _: cString("xdigit")
+        }
+    }
+}
+
+fn isPlainKind(code u32, kind i32) bool {
+    const big = code >= 65 && code <= 90
+    const small = code >= 97 && code <= 122
+    const digit = code >= 48 && code <= 57
+    const graph = code > 32 && code < 127
+    match kind {
+        0: big || small
+        1: digit
+        2: big || small || digit
+        3: big
+        4: small
+        5: code == 32 || code >= 9 && code <= 13
+        6: code == 32 || code == 9
+        7: graph && !big && !small && !digit
+        8: graph || code == 32
+        9: graph
+        10: code < 32 || code == 127
+        _: digit || code >= 65 && code <= 70 || code >= 97 && code <= 102
+    }
+}
+
+methods Language {
+    // Whether a character is of a kind.
+    fn IsKind(self, code u32, kind i32) bool {
+        if code < 128 return isPlainKind(code, kind)
+        if !self.Wide || isNull(self.handle) return false
+        // SAFETY: abi: the language is open, and a kind without a name is 0 and holds nothing.
+        unsafe { return isOfKind(code, kindOf(kindName(kind), self.handle), self.handle) != 0 }
+    }
+
+    fn Upper(self, code u32) u32 {
+        if code < 128 return code - 32 if code >= 97 && code <= 122 else code
+        if !self.Wide || isNull(self.handle) return code
+        // SAFETY: abi: the language is open.
+        unsafe { return upperOf(code, self.handle) }
+    }
+
+    fn Lower(self, code u32) u32 {
+        if code < 128 return code + 32 if code >= 65 && code <= 90 else code
+        if !self.Wide || isNull(self.handle) return code
+        // SAFETY: abi: the language is open.
+        unsafe { return lowerOf(code, self.handle) }
+    }
+
+    // Whether the language has rules of its own for the order of words.
+    fn Orders(self) bool {
+        const order = OpenCollation()
+        !order.Plain
+    }
+
+    // Whether two characters differ in nothing but accents and case.
+    fn SameWeight(self, one u32, other u32) bool {
+        const order = OpenCollation()
+        if order.Plain return one == other
+        var words = New()
+        AddRune(&words, one)
+        const middle = words.count
+        AddRune(&words, other)
+        var keys = New()
+        var spare = New()
+        order.AddOrdered(&keys, words, 0, middle, &spare)
+        const half = keys.count
+        order.AddOrdered(&keys, words, middle, words.count, &spare)
+        const first = Find(keys, 0, half, 1)
+        const second = Find(keys, half, keys.count, 1)
+        first == second - half && Compare(keys, 0, first, keys, half, second) == 0
+    }
+}
+
+// Signs that mean something in a pattern get a backslash.
+fn addQuoted(&out Block, code u32) void {
+    const letter = (code | 32) >= 97 && (code | 32) <= 122 || code >= 48 && code <= 57
+    if code < 128 && !letter { out.Push(92) }
+    AddRune(&out, code)
+}
+
+// Adds a character in UTF-8.
+fn AddRune(&out Block, code u32) void {
+    if code < 0x80 {
+        out.Push(lowByte(code))
+        return
+    }
+    if code < 0x800 {
+        out.Push(lowByte(code >> 6 | 0xc0))
+        out.Push(lowByte(code & 63 | 0x80))
+        return
+    }
+    if code < 0x10000 {
+        out.Push(lowByte(code >> 12 | 0xe0))
+    } else {
+        out.Push(lowByte(code >> 18 & 7 | 0xf0))
+        out.Push(lowByte(code >> 12 & 63 | 0x80))
+    }
+    out.Push(lowByte(code >> 6 & 63 | 0x80))
+    out.Push(lowByte(code & 63 | 0x80))
+}
+
+fn lowByte(value u32) u8 {
+    const byte = u8.From(value & 255) else 0
+    byte
 }

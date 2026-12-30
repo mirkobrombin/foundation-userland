@@ -32,6 +32,8 @@ struct Given {
     Key i32
     Value kernel.Block
     HasValue bool
+    // Which of the words held it. Letters behind one minus share a word.
+    Word usize = 0
 }
 
 struct Words {
@@ -96,7 +98,7 @@ fn Read(words [String], known [Known]) Words {
             }
             const key = known[index].Key
             if known[index].Value == No {
-                read.Options.Push($plain(key))
+                read.Options.Push(Given { Key = key Value = kernel.New() HasValue = false Word = at })
                 continue
             }
             if place < len(word) {
@@ -168,6 +170,8 @@ fn longOption(word kernel.Block, known [Known]) Given {
         for one in known {
             const name = kernel.FromText(one.Long)
             if len(name) < end - 2 || kernel.Compare(word, 2, end, name, 0, end - 2) != 0 { continue }
+            // Another name of the first one is not worth telling, as in the C library of GNU.
+            if one.Key == known[found].Key && one.Long != known[found].Long { continue }
             text.AddText(" '--")
             text.Add(name)
             text.Push(39)

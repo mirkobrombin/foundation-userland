@@ -197,7 +197,7 @@ methods Lister {
         }
         if kind == 0 return true
         if kind == 0xa000 {
-            if self.Links == AllLinks && (self.Recurse || self.Signs != NoSigns || colors.On || self.FoldersFirst) return true
+            if self.Links == AllLinks && (self.Linked || self.Recurse || self.Signs != NoSigns || colors.On || self.FoldersFirst) return true
             return false
         }
         const colored = colors.On

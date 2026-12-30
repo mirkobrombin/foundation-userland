@@ -1,0 +1,87 @@
+package userland.regex
+
+import std.array
+import userland.kernel
+
+fn compiled(pattern String, rules Rules) Compiled {
+    var patterns = array.New<kernel.Block>()
+    patterns.Push($kernel.FromText(pattern))
+    Compile(patterns, rules, $kernel.NoLanguage())
+}
+
+// The first match in a line, or a question mark.
+fn found(pattern String, rules Rules, line String) kernel.Block {
+    var made = compiled(pattern, rules)
+    expect(made.Wrong.IsEmpty())
+    const text = kernel.FromText(line)
+    const span = made.Pattern.Locate(text, 0, len(text), 0)
+    if !span.Some return kernel.FromText("?")
+    text.Part(span.From, span.To)
+}
+
+fn finds(pattern String, line String, wanted String) bool {
+    found(pattern, Rules { Extended = true }, line).Same(kernel.FromText(wanted))
+}
+
+test "the longest of the first matches counts" {
+    expect(finds("a|ab|abc", "xabcabcd", "abc"))
+    expect(finds("a*", "baaa", ""))
+    expect(finds("(foo|foobar)(barbaz)?", "foobarbaz", "foobarbaz"))
+    expect(finds("[0-9]{2,3}", "1 1234", "123"))
+    expect(finds("x{0}y", "xy", "y"))
+}
+
+test "places in a line" {
+    expect(finds("^b", "ab", "?"))
+    expect(finds("b$", "bab", "b"))
+    expect(finds("\\bab\\b", "cab ab", "ab"))
+    expect(finds("\\Bb", "b ab", "b"))
+}
+
+test "a group can be asked for again" {
+    expect(finds("(ab.)\\1", "abcabdabd", "abdabd"))
+    expect(finds("(a*)b\\1$", "aabaa", "aabaa"))
+    // Without memory of what was tried this would take for ever.
+    expect(finds("((a|aa)*)*c\\1$", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab", "?"))
+}
+
+test "rules change what matches" {
+    expect(found("A.C", Rules { AnyCase = true }, "xaBc").Same(kernel.FromText("aBc")))
+    expect(found("a.c", Rules { Fixed = true }, "abca.c").Same(kernel.FromText("a.c")))
+    expect(found("ab", Rules { WholeWords = true }, "abc ab").Same(kernel.FromText("ab")))
+    expect(found("ab*", Rules { WholeLines = true }, "abc").Same(kernel.FromText("?")))
+    // In the plain syntax these signs are letters.
+    expect(found("a+(b)", Rules {}, "aab a+(b)").Same(kernel.FromText("a+(b)")))
+}
+
+test "wrong patterns are refused" {
+    for pattern in ["(", "a{2,1}", "[a", "[[:none:]]", "\\", "a{99999}"] {
+        expect(!compiled(pattern, Rules { Extended = true }).Wrong.IsEmpty())
+    }
+}
+
+test "lines are found and counted in a longer text" {
+    var text = kernel.New()
+    const first u64 = 0
+    for line in first..5000 {
+        text.AddNumber(line, 0)
+        text.Push(10)
+    }
+    expect(countOf("99", text) == 95 && countOf("^[0-9]*99[0-9]*$", text) == 95 && countOf("(9)\\1", text) == 95)
+    expect(countOf("9.*9", text) == 140 && countOf("7777|^12$", text) == 1)
+}
+
+// How many lines match, found in both ways.
+fn countOf(pattern String, text kernel.Block) u64 {
+    var made = compiled(pattern, Rules { Extended = true })
+    var lines u64 = 0
+    var at usize = 0
+    while at < len(text) {
+        const place = made.Pattern.Search(text, at, len(text))
+        if place == len(text) { break }
+        lines += 1
+        at = kernel.Find(text, place, len(text), 10) + 1
+    }
+    expect(made.Pattern.Count(text, 0, len(text)) == lines)
+    lines
+}

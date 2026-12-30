@@ -10,6 +10,8 @@ const Version String = "0.1.0"
 struct Call {
     // The name of the command, for its help.
     Command String
+    // How it is used, for commands that tell it with each message of wrong use.
+    Usage String
     // The name in messages: the first word the command was started with. Empty until it is needed.
     shownName kernel.Block
     // The folder that names of files start from.
@@ -129,7 +131,14 @@ struct Call {
     // Prints a message of wrong use, if there is one, and where to read more.
     fn Misused(&self, message kernel.Block) void {
         if !message.IsEmpty() { self.Warn(message) }
-        var line = kernel.FromText("Try '")
+        var line = kernel.New()
+        if self.Usage != "" {
+            line.AddText("Usage: ")
+            line.Add(self.Name())
+            line.AddText(self.Usage)
+            line.Push(10)
+        }
+        line.AddText("Try '")
         line.Add(self.Name())
         line.AddText(" --help' for more information.\n")
         discard kernel.Write(self.Err, line, 0, len(line))
@@ -169,7 +178,7 @@ fn IsInput(name kernel.Block) bool { len(name) == 1 && name[0] == 45 }
 // A use of a command with the files and the folder of the process.
 fn NewCall($command String) Call {
     Call {
-        Command = $command shownName = kernel.New() Folder = kernel.Here In = 0 Out = 1 Err = 2
+        Command = $command Usage = "" shownName = kernel.New() Folder = kernel.Here In = 0 Out = 1 Err = 2
         Language = kernel.NoLanguage() knows = false
         lines = kernel.New() shows = -1 LineError = 0
     }

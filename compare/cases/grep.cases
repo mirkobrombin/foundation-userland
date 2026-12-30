@@ -1,0 +1,731 @@
+# Files, messages, options, colors, bytes that are no text, and what repetition signs mean at odd places.
+every: mkdir -p d/e; printf 'hello world\nfoo bar\nFoo Bar\nab12\n\nperch\303\251\nabcabc\na.b\n' >a; printf 'foo\0bar\nxx\n' >b; printf 'foo\377\nbar\n' >c; echo 'foo in d' >d/x; echo 'foo in e' >d/e/y.c
+grep
+grep foo
+grep foo nofile
+grep -s foo nofile
+grep foo d
+grep -r foo d nofile
+grep -r foo
+grep -r foo .
+grep -R foo d/ a
+grep foo a b c
+grep foo b
+grep xx b
+grep foo c
+grep -a foo b c
+grep -I foo a b c
+grep -U foo c
+grep --binary-files=x foo a
+grep --binary-files=text foo b | od -c
+grep -c foo a b c
+grep -l foo a b c
+grep -L foo a b c; echo $?
+grep -q foo a nofile; echo $?
+grep -q zz a nofile; echo $?
+grep -n foo a
+grep -b foo a
+grep -Hn foo a
+grep -T foo a b; grep -Tn foo a; grep -Tnb foo a; grep -TH foo a; grep -THnb foo a;
+grep -Z foo a c d/x; grep -lZ foo a d/x
+grep --label=X -H foo <a; grep -c foo - a <a; grep -l foo - <a; grep foo - <b
+grep -m1 o a; grep -m0 o a; echo $?; grep -m-1 o a; grep -mx o a; grep -m1 -A1 o a; grep -m 99999999999999999999 foo a
+grep -A1 foo a; grep -B1 foo a; grep -C1 Foo a; grep -1 Foo a; grep -A1 -n foo a d/x; grep -A x foo a; grep -A -1 foo a; grep -12 foo a; grep -A0 o a; grep -c -A1 o a; grep -C1 -B0 Foo a
+grep -A1 --group-separator=XX -e hello -e Bar a; grep -A1 --no-group-separator -e hello -e Bar a; grep -A0 -e hello -e Bar a; grep -A1 -v o a;  grep -A1 -e hello -e Bar -e abcabc a
+grep -o o a; grep -on o a; grep -ob o a; grep -ov o a; echo $?; grep -oc o a; grep -oi 'foo' a; grep -o '' a; echo $?; grep -o 'b*' a; grep -ob 'é' a
+grep -w foo a; grep -w o a; grep -w ab a; grep -w 'a.*' a; grep -ow 'a.b' a; grep -x 'foo bar' a; grep -x '' a; grep -xn '' a; grep -w '' a; grep -xv 'foo.*' a; grep -xw foo a; grep -wo 'ab*' a
+grep -e a -e b a; grep -f /dev/null a; echo $?; grep -vf /dev/null a; echo foo > p; grep -f p a; printf 'foo\n\n' >p; grep -f p a; printf 'foo\nBar' >p; grep -f p a; grep -f nof a; grep -f - a <p; grep $'foo\nBar' a
+grep -E 'fo{2}' a; grep 'fo\{2\}' a; grep -E 'a|b' a; grep 'a\|b' a; grep -E '(ab)c\1' a; grep '\(abc\)\1' a; grep -E '^(a|f)' a; grep '^$' a; grep -c '^' a; grep -c '$' a; grep -E '^$' -c a
+grep -F 'a.b' a; grep -F '' a; grep -F -x a.b a; grep -F -w foo a; grep -Fi FOO a; grep -Fo o a; grep -F -e foo -e Bar a; fgrep foo a; egrep foo a;
+grep '[' a; grep '[a' a; grep '[[:foo:]]' a; grep '[:space:]' a; grep '[[:space:]' a; grep '[b-a]' a; grep '\(' a; grep '\)' a; grep -E '(' a; grep -E ')' a; grep -E 'a)' a; grep '\' a; grep 'a\{1' a; grep 'a\{1a\}' a; grep -E 'a{1' a; grep -E 'a{2,1}' a; grep 'a\{2,1\}' a; grep -E 'a{99999}' a; grep -E 'a{32768}' a
+grep '*a' a; grep -E '*a' a; grep -E '+a' a; grep -E '?a' a; grep -E '{1}a' a; grep -E 'a**' a; grep -E 'a|*b' a; grep -E '(*b)' a; grep '\(*b\)' a; grep 'a\+' a; grep 'a\?b' a; grep '^*a' a; grep -E '^*a' a; grep 'x\{0\}' a; grep '\{1\}a' a; grep -E '()' a; grep '\(\)' a; grep -E 'a||b' a; grep -E '|' a
+grep '\d' a; grep 'a\.b' a; grep '\w' a; grep '\W' a; grep '\s' a; grep '\S' a; grep '\bfoo' a; grep '\Boo' a; grep '\<foo\>' a; grep '\`foo' a; grep "bar\\'" a; grep '\-' a; grep '\/' a; grep '\"' a; grep '\é' a; grep '\8' a; grep -E '\1' a; grep '\1' a; grep -E 'a\{' a; grep '\y' a; grep '\n' a; grep -E '\}' a; grep '\<' a; grep '[\w]' a; grep '[\]' a
+grep -i PERCHÉ a; grep -i 'É' a; grep 'perch.' a; grep 'perch.$' a; grep 'perch..$' a; grep '[é]' a; grep '[à-ü]' a; grep '[^a-z]$' a; grep '[[:alpha:]]$' a; grep -o '[[:alpha:]]*' a; grep '[[=e=]]' a; grep '[[.a.]]' a; grep '[[.space.]]' a; grep '[[.hyphen.]]' a; grep '[[.xx.]]' a; grep '[[=ab=]]' a
+grep --bogus x a
+grep -y FOO a
+grep --color=always -n foo a
+grep --color=always -nH foo a d/x
+grep --color=always -c foo a d/x
+grep --color=always -l foo a d/x
+grep --color=always -v foo a
+grep --color=always -A1 foo a
+grep --color=always -nb -T foo a
+GREP_COLORS='ms=01;32:mc=33:sl=1:cx=2:fn=34:ln=35:bn=36:se=37' grep --color=always -nbH -A1 foo a
+GREP_COLORS='rv:sl=1:cx=2' grep --color=always -v -A1 foo a
+GREP_COLORS='ne' grep --color=always -n foo a
+GREP_COLOR='01;32' grep --color=always foo a
+GREP_COLORS='mt=01;32' grep --color=always foo a
+GREP_OPTIONS=-i grep FOO a
+grep -r foo d a
+grep -d skip foo d a
+grep -d recurse foo d
+grep -d bogus foo d
+grep -D skip foo a
+grep -D bogus foo a
+grep --binary-files=text foo b | tr '\0' 0
+grep --binary-files=without-match foo b
+grep --binary-files=bogus foo b
+grep -I foo b a
+grep -c foo b
+grep -o foo b
+grep -z foo b | tr '\0' 0
+grep -zc . a
+grep -z '^foo' a | tr '\0' 0
+grep -zo 'o.b' a | tr '\0' 0
+grep -z 'ld$' a | tr '\0' 0
+grep -r --include='*.c' foo .
+grep -r --exclude='*.c' foo .
+grep -r --exclude-dir=e foo .
+grep -r --exclude-dir=. foo .
+grep --exclude=a foo a d/x
+grep --exclude-from=nope foo a
+grep -m0 foo a
+grep -m1 -A1 foo a
+grep -m-1 foo a
+grep -m x foo a
+grep -A x foo a
+grep -A 99999999999999999999 foo a
+grep -2 foo a
+grep -12 foo a
+grep -NUM foo a
+grep -L foo a c
+grep -l foo a c b
+grep -lZ foo a | tr '\0' 0
+grep -q foo nope a
+grep -q foo a nope
+grep -s foo nope
+grep foo nope
+grep foo nope a
+grep -h foo a d/x
+grep -H foo a
+grep --label=in -H foo - < a
+grep -c '' a
+grep --line-buffered foo a
+grep -U foo a
+grep -u foo a
+grep -E -F foo a
+grep -f nope a
+echo foo | grep -f - a
+printf 'foo\nab' | grep -f - a
+printf '' | grep -f - a
+grep -e foo -f /dev/null a
+grep '' /dev/null
+grep foo a > a
+cat a | grep foo >> a
+grep -b -o o a
+grep -on '' a
+grep -ov foo a
+grep -vc foo a
+grep -lv foo a
+grep -lc foo a
+grep -Lc zzz a
+grep -A1 -B1 bar a
+grep -A1 -v bar a
+grep --group-separator=XX -A0 -e hello -e Foo a
+grep --no-group-separator -A0 -e hello -e Foo a
+grep -T foo a
+grep -Tn foo a d/x
+grep -TnbH foo a
+grep -Tc foo a
+grep -w foo a
+grep -w '' a
+grep -x '' a
+grep -wo 'o*' a
+grep -i PERCHÉ a
+grep 'fo\|ab' a
+grep -E
+grep foo -- -x
+grep --no-messages foo nope
+grep --regexp=foo --no-filename a
+grep --inc=x foo a
+grep --no foo a
+printf 'foo\0foo\nfoo\n' | grep -c foo
+printf 'foo\0bar\nxx\n' | grep -c '^bar'
+printf 'foo\0bar\nxx\n' | grep -c 'foo$'
+printf 'foo\0bar\nxx\n' | grep -ac 'foo$'
+printf 'foo\0bar\nxx\n' | grep -c 'foo.bar'
+printf 'foo\0bar\nxx\n' | grep -ac 'foo.bar'
+printf 'foo\0bar\nxx\n' | grep -vc zz
+printf 'foo\0bar\nxx\n' | grep -c ''
+printf 'foo\0bar\nxx\n' | grep -c '^$'
+printf 'foo\0\0bar\nxx\n' | grep -c '^$'
+printf 'foo\0bar\nxx\n' | grep -n xx
+printf 'foo\nb\xffr\nfoo2\n' | grep foo
+printf 'foo\nb\xffr\nfoo2\n' | grep -A1 foo
+printf 'foo\nb\xffr\nfoo2\n' | grep -v zz
+printf 'foo\nb\xffr\nfoo2\n' | grep -o r
+printf 'foo\nb\xffr\nfoo2\n' | grep -c r
+printf 'foo\nb\xffr\nfoo2\n' | grep 'b.r'
+printf 'foo\nb\xffr\nfoo2\n' | grep -a 'b.r'
+printf 'foo\nb\xffr\nfoo2\n' | grep -ac 'b[^a]r'
+printf 'foo\nb\xffr\nfoo2\n' | grep -ac 'b\Wr'
+printf 'foo\nb\xffr\nfoo2\n' | grep -aw r | od -c
+printf 'foo\nb\xffr\nfoo2\n' | LC_ALL=C grep r | od -c
+printf 'foo\nb\xffr\nfoo2\n' | LC_ALL=C grep 'b.r' | od -c
+printf 'foo\nb\xffr\n' | grep -a $'\xff' | od -c
+printf 'foo\nb\xffr\n' | grep -aF $'\xff' | od -c
+printf 'foo\nb\xffr\n' | grep $'\xff' | od -c
+printf '\xf4\x90\x80\x80\n\xed\xa0\x80\n\xf8\x88\x80\x80\x80\n\xef\xbf\xbf\n' | grep -anx '.' | od -c
+printf 'a\r\nb\n' | grep 'a$'
+printf 'a\r\nb\n' | grep -n a | od -c
+printf 'a\nb\0c\nd\0' | grep -z b | od -c
+printf 'a\nb\0c\nd\0' | grep -z '^b' | od -c
+printf 'a\nb\0c\nd\0' | grep -z 'a$' | od -c
+printf 'a\nb\0c\nd\0' | grep -z 'a.b' | od -c
+printf 'a\nb\0c\nd\0' | grep -z 'a[^x]b' | od -c
+printf 'a\nb\0c\nd\0' | grep -zx 'b' | od -c
+printf 'a\nb\0c\nd\0' | grep -zv 'b' | od -c
+printf 'a\nb\0c\nd\0' | grep -zn 'd' | od -c
+printf 'a\nb\0c\nd\0' | grep -zc '^' | od -c
+printf 'a\nb\0c\nd' | grep -zo '[a-z]' | od -c
+printf 'a\xff\nb\0' | grep -z 'b' | od -c
+printf 'a\nb' | grep b | od -c
+printf 'a\nb' | grep -o b | od -c
+GREP_COLORS='sl=1' grep --color=always o a
+GREP_COLORS='sl=1' grep --color=always -v zz a
+GREP_COLORS='cx=2' grep --color=always -A1 foo a
+GREP_COLORS='cx=2' grep --color=always -v hello a
+GREP_COLORS='cx=2:mc=4' grep --color=always -v -C1 hello a
+GREP_COLORS='cx=2:mc=4:rv' grep --color=always -v -C1 hello a
+GREP_COLORS='ms=:fn=' grep --color=always -H foo a
+GREP_COLORS='ms=x' grep --color=always -H foo a
+GREP_COLORS='zz=1:ms=1' grep --color=always -H foo a
+GREP_COLORS='ms=1:ne' grep --color=always -Ho foo a
+GREP_COLORS='rv=1' grep --color=always -Ho foo a
+GREP_COLORS='ms' grep --color=always -Ho foo a
+grep --color=always -A0 -e hello -e Foo a
+grep --color=always -oH o a
+grep --color=always -Z foo a d/x | tr '\0' 0
+grep --color=always -lZ foo a d/x | tr '\0' 0
+grep --color=always foo b
+grep --color=always '' a
+grep --color=always 'x*' a
+grep --color=always -x 'foo bar' a
+grep --color=auto foo a
+grep --color foo a
+grep --colour=always foo a
+GREP_COLOR= grep --color=always foo a
+GREP_COLOR=1 GREP_COLORS=ms=4 grep --color=always foo a
+seq 1200 | grep -Tn '00$'
+seq 1200 | grep -Tb '00$'
+seq 1200 | grep -Tnb '00$'
+seq 1200 | grep -THnb '00$'
+seq 1200 | grep -TH '00$'
+seq 1200 | grep -THc '00$'
+seq 1200 | grep -THo '00$'
+seq 1200 | grep -TnA1 '100$'
+grep -A 1k foo a
+grep -A 1x foo a
+grep -A '' foo a
+grep -A +1 foo a
+grep -A ' 1' foo a
+grep -A 0x1 foo a
+grep -m 1k foo a
+grep -m '' foo a
+grep -m 1b o a
+grep -1 -2 abc a
+grep -1v2 abc a
+grep -C foo a
+grep -G -E foo a
+grep -F -G foo a
+grep -E -E foo a
+grep -Xegrep foo a
+grep -X foo a
+(grep -m1 o; cat) < a
+(grep -q o; cat) < a
+(grep -c o; cat) < a
+(grep -m1 -A1 o; cat) < a
+(grep -l o; cat) < a
+cat a | (grep -m1 o; cat)
+mkfifo p; grep -r foo . 
+mkfifo p; grep -D skip foo p a
+ln -s a l; ln -s d dl; ln -s . d/loop; grep -r foo .; echo; grep -R foo .; echo; grep -r foo l dl; echo; grep -R foo d
+ln -s nope l; grep -r foo .; grep -R foo .; grep foo l
+grep -r --exclude-dir=. foo
+grep -r --exclude-dir=d foo d a
+grep -r --exclude-dir=d/ foo .
+grep -r --exclude-dir=./d foo .
+grep -r --exclude-dir=e --include='*.c' foo .
+grep -r --include='*.c' --exclude='y*' foo .
+grep -r --exclude='y*' --include='*.c' foo .
+grep -r --include=x foo d a
+grep --include=x foo d/x a
+grep --exclude=x foo d/x a
+grep --exclude=d/x foo d/x a
+grep --exclude='d*' foo d/x a
+grep -r --exclude='d/x' foo d a
+printf 'x\n*.c\n' > ex; grep -r --exclude-from=ex foo d a
+grep -r --exclude-dir='*' foo d
+grep -r --exclude='.*' foo .
+chmod 0 a; grep foo a; grep -r foo .; grep -s foo a
+chmod 0 d; grep -r foo .; chmod 700 d
+grep -r foo d > d/out; cat d/out
+grep foo < a > a; echo $?
+grep -q foo a > a; echo $?
+grep -c foo a >> a; echo $?
+grep -r foo d > /dev/full
+grep foo a > /dev/full
+grep -q foo a > /dev/full; echo $?
+grep foo a >&-; echo $?
+grep foo <&-; echo $?
+grep foo - <&-; echo $?
+grep -H foo - < a
+grep -r foo - < a
+grep foo - - < a
+grep -L foo a b d nope; echo $?
+grep -L zz a b; echo $?
+grep -lv hello a; grep -Lv . a; echo $?
+grep -cv foo a b
+grep -om1 o a
+grep -om2 o a
+grep -nob o a
+grep -b '' a
+grep -c -m1 o a
+grep -lm0 o a; echo $?
+grep -Lm0 o a; echo $?
+grep -qm0 o a; echo $?
+grep -A1 -m1 -v zz a
+grep -A1 -c foo a
+grep -oA1 -e hello -e Foo a
+grep -oA1 -n -e hello -e abcabc a
+grep -B1 -A1 -n -e foo -e ab12 a
+grep -C1 -nb 12 a
+grep --context foo a
+grep --context=1 foo a
+grep --group-separator= -A0 -e hello -e Foo a
+grep -e '' -v a; echo $?
+grep -w 'oo\|foo' a
+grep -ow 'fo*' a
+printf 'xfoo foo\nfoo_ a\nfoofoo\n' | grep -now foo
+printf 'abc ab\n' | grep -ow 'abc\?'
+printf 'a-b\n' | grep -w 'a-'
+printf '%s\n' '-foo' 'foo-' | grep -w -e '-foo'
+printf ' \n\na\n' | grep -nw ''
+printf 'a a\n__\n--\n' | grep -nw ''
+printf 'a a\n__\n--\n' | grep -now '[^a]*'
+printf 'éa\naé\na\n' | grep -nw a
+printf 'éa\naé\na\n' | grep -no '\ba'
+printf 'éa\naé\na\n' | grep -no 'a\>'
+printf 'éa\naé\na\n' | grep -no '\W'
+printf 'éa\naé\na\n' | LC_ALL=C grep -now a
+printf 'ſ\nK\ns\nk\nİ\nı\ni\nI\nß\nẞ\nς\nσ\nΣ\n' | grep -ni -e s -e k -e i
+printf 'ſ\nK\ns\nk\nİ\nı\ni\nI\nß\nẞ\nς\nσ\nΣ\n' | grep -niF -e s -e k -e i
+printf 'ſ\nK\ns\nk\nİ\nı\ni\nI\nß\nẞ\nς\nσ\nΣ\n' | grep -ni 'ς'
+printf 'ſ\nK\ns\nk\nİ\nı\ni\nI\nß\nẞ\nς\nσ\nΣ\n' | grep -ni 'ß'
+printf 'ſ\nK\ns\nk\nİ\nı\ni\nI\nß\nẞ\nς\nσ\nΣ\n' | grep -ni 'K'
+printf 'ſ\nK\ns\nk\nİ\nı\ni\nI\nß\nẞ\nς\nσ\nΣ\n' | grep -ni '[k-s]'
+printf 'ſ\nK\ns\nk\nİ\nı\ni\nI\nß\nẞ\nς\nσ\nΣ\n' | grep -ni 'İ'
+printf 'abAB\nabab\n' | grep -i '\(ab\)\1'
+grep -E '(a|ab)(c|bcd)?' -o a
+grep -e 'a\' a
+grep -e 'x\' -e 'a' a
+grep -F 'a\' a
+grep -E -e 'a(' -e 'b)' a
+grep -e '\(a\)' -e '\1' a
+grep -E -f <(printf 'foo\r\n') a
+grep --devices=read foo a
+grep --null-data --count o a
+grep --only-matching --byte-offset o a
+grep --max-count=1 o a
+grep --line-regexp ab12 a
+grep --file=/dev/null -v a
+grep --unix-byte-offsets foo a
+grep -m1 -nA3 o a
+grep -m1 -nA9 o a
+grep -cm0 o a
+grep -m0 o nope a; echo $?
+grep -vm2 -nA3 foo a
+seq 1200 > s; grep -Tn '00$' s | head -2
+seq 1200 > s; grep -Tnb '00$' s | head -2
+seq 1200 > s; grep -Tn '00$' < s | head -2
+seq 1200 > s; seq 9 > t;  grep -Tn '9$' t s | head -2
+grep -Tn '' a
+grep -TH '' a
+grep -THZ '' a | tr '\0' 0
+grep -Tno o a
+printf '\xe2\x84\xaa\nk\nK\n' | grep -ni k
+printf '\xe2\x84\xaa\nk\nK\n' | grep -ni K
+printf '\xe2\x84\xaa\nk\nK\n' | grep -ni $'\xe2\x84\xaa'
+printf '\xe2\x84\xaa\nk\nK\n' | grep -ni '[k]'
+printf '\xe2\x84\xaa\nk\nK\n' | grep -niF k
+printf '\xe2\x84\xab\n\xc3\xa5\n\xc3\x85\n' | grep -ni $'\xc3\xa5'
+grep --f foo a
+grep --fi foo a
+grep --c foo a
+grep --co foo a
+grep --n foo a
+grep --e foo a
+grep --b foo a
+grep --d foo a
+grep --i foo a
+grep --l foo a
+grep --w foo a
+grep --r foo a
+grep --t foo a
+grep --s foo a
+grep --m foo a
+grep --a foo a
+grep --g foo a
+grep --u foo a
+grep --o foo a
+grep --q foo a
+grep --count=3 foo a
+grep -e
+grep --file
+grep -o $'\xff' c
+grep -ao $'\xff' c
+grep -o $'foo\xff' c
+grep -b -A1 foo c
+grep 'x\{0\}' a
+grep '\{1\}a' a
+grep -E '()' a
+grep '\(\)' a
+grep -E 'a||b' a
+grep -E '|' a
+grep -E 'a**' a
+grep '^*a' a
+grep -s foo b
+head -c 99 /dev/zero | tr '\0' a > s; grep -Tn a s
+head -c 100 /dev/zero | tr '\0' a > s; grep -Tn a s
+head -c 101 /dev/zero | tr '\0' a > s; grep -Tn a s
+head -c 999 /dev/zero | tr '\0' a > s; grep -Tn a s
+head -c 1000 /dev/zero | tr '\0' a > s; grep -Tn a s
+grep '*a' a
+grep -E '*a' a
+grep -E '+a' a
+grep -E '?a' a
+grep -E '{1}a' a
+grep -E 'a|*b' a
+grep -E '(*b)' a
+grep '\(*b\)' a
+grep 'a\+' a
+grep 'a\?b' a
+grep -E '^*a' a
+grep '\d' a
+grep 'a\.b' a
+grep '\w' a
+grep '\W' a
+grep '\s' a
+grep '\S' a
+grep '\bfoo' a
+grep '\Boo' a
+grep '\<foo\>' a
+grep '\`foo' a
+grep "bar\\'" a
+grep '\-' a
+grep '\/' a
+grep '\"' a
+grep '\é' a
+grep '\8' a
+grep -E '\1' a
+grep '\1' a
+grep -E 'a\{' a
+grep '\y' a
+grep '\n' a
+grep -E '\}' a
+grep '\<' a
+grep '[\w]' a
+grep '[\]' a
+grep -nE '^+a' a
+grep -nE '^?a' a
+grep -nE '^{2}a' a
+grep -nE '^{0}a' a
+grep -nE '^{0,1}a' a
+grep -nE 'x|^*a' a
+grep -nE '(^*a)' a
+grep -nE '(^)*a' a
+grep -nE '\<*a' a
+grep -nE '\<+a' a
+grep -nE '\b?a' a
+grep -nE '^**a' a
+grep -nE '^*+a' a
+grep -nE '^^*a' a
+grep -nE 'a$*' a
+grep -nE 'a$+b' a
+grep -nE 'a$*b' a
+grep -nE 'a\>*b' a
+grep -nE 'a\>+b' a
+grep -n '\<*a' a
+grep -n 'a\>*b' a
+grep -n 'a\>\?b' a
+grep -n '\(^\)*a' a
+grep -n '^\(*a\)' a
+grep -n  -e $'*a' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'*a' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'+a' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'?a' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'{1}a' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'a|*b' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'(*b)' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'(+b)' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'(|b)' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'a|{2}b' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'\\(*b\\)' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'a\\|*b' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'\\(^*b\\)' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'\\{1\\}a' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'\\(\\{1\\}a\\)' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'\\+a' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'\\?a' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'^\\+a' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'^*ab' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'^*ab' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'^+ab' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'^{2}ab' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'x|^*ab' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'a^b' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'a^b' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'a\\(^b\\)' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'a$b' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'a$b' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'\\(a$\\)b' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'r$\\|zz' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'r$|zz' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'^^a' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'a$$' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'\\(^a\\)' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'a\\|^b' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'^*' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'$*' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'()b' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'(^)*b' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'a{,2}b' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'a{,}b' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'a\\{,2\\}b' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'a\\{1,\\}b' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'a{1,2' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'a{x}' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'{x}' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'{' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'a{1}{2}b' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'a\\{1\\}\\{2\\}b' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'a+?b' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'a{1,32768}' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'a\\{1,2' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'a\\{' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'a\\{1,2}' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'a\\{1\\' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'a\\' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'\\d' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'\\-' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'\\/' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'\\é' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'\\ ' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'\\\t' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'\\\x01' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'\\n' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'\\y' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'\\{' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'\\}' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'\\{' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'\\}' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'\\|' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'\\+' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'\\.' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'\\^' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'\\$' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'\\*' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'\\[' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'\\]' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'\\)' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'\\(' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'\\%' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'\\_' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'\\A' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'\\Q' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'\\<*ab' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'\\<*ab' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'\\b+ab' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'\\8' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'\\1' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'(a)\\2' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'(a\\1)' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'(a)\\1*b' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'(a)|\\1b' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'\\(a\\)\\1' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'\\0' a | cut -c1-8 | tr '\n' ' '
+grep -n -E -e $'\\9' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[\\w]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[\\]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[]a]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[^]a]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[^]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[a-]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[-a]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[a-c-e]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[a\\-c]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[[:alpha:][:digit:]]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[[:alpha:]-z]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[a-[:alpha:]]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[[:alpha]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[[:]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[[:]]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[[.]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[[=]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[[=a]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[:alpha:]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[[:alpha:]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[:a]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[:a:]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[a:]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[.a.]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[=a=]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[[.-.]]' a | cut -c1-8 | tr '\n' ' '
+LC_ALL=C.UTF-8 grep -n  -e $'[[.a.]-c]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[[=a=]-c]' a | cut -c1-8 | tr '\n' ' '
+LC_ALL=C.UTF-8 grep -n  -e $'[a-[.c.]]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[--/]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[a-a]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[z-a]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[é-à]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[[:ALPHA:]]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[[::]]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[[:alnum:]_]b' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[a' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[a-' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[[:upper:]]' a | cut -c1-8 | tr '\n' ' '
+grep -n -i -e $'[[:upper:]]' a | cut -c1-8 | tr '\n' ' '
+grep -n -i -e $'[A-Z]b' a | cut -c1-8 | tr '\n' ' '
+grep -n -i -e $'[^a-z]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[^a]*$' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[[..]]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[[==]]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[a\\]b]' a | cut -c1-8 | tr '\n' ' '
+grep -n  -e $'[\n]' a | cut -c1-8 | tr '\n' ' '
+grep -m0 '[' a; echo $?
+grep -m0 -L '[' a; echo $?
+grep -m0 -f none a; echo $?
+grep -v '' '[' a; echo $?
+grep -v -e '' -e '[' a; echo $?
+grep -v -e '' none; echo $?
+grep -m0 -E 'a{99999}' none; echo $?
+grep -m0 '[:space:]' a; echo $?
+grep -m0 -P -E a; echo $?
+printf 'Fooab\305\277\n' | grep -E 'b(\b[[:alpha:]])$'
+printf 'Fooab\305\277\n' | grep -E 'b(\b[[:alpha:]]|[a-c])$'
+printf 'Fooab\305\277\n' | grep -E 'b([a-c]){1,2}$'
+printf 'Fooabz\n' | grep -E '\S*(\b[[:alpha:]])$'
+printf 'Fooabz\n' | grep -E '\S*(\b[[:alpha:]]|x)$'
+printf 'Fooabz\n' | grep -E '\S*\b[[:alpha:]]$'
+printf 'Fooabz\n' | grep -E 'a(\bz|b)(\bz|b)$'
+printf 'Fooabz\n' | grep -E 'a(b|\Bz)*$'
+printf 'Fooab z\n' | grep -E 'a(b |\Bz)*$'
+printf '.aa\n' | grep -w '\.*'
+printf '.aa\n' | LC_ALL=C grep -w '\.*'
+printf '.aa\n' | grep -wo '\.*'
+printf 'a.a\n' | LC_ALL=C grep -wo '\.*'
+printf 'fo\355\nab\n' | grep -C1 '$'; echo $?
+printf 'fo\355\nab\n' | grep -nC1 '$'; echo $?
+printf 'fo\355\nab\n' | grep -nC1 'ab'; echo $?
+printf 'fo\355\nab\ncd\n' | grep -nC1 '$'; echo $?
+printf 'fo\355\nab\ncd\n' | grep -nC1 'cd'; echo $?
+printf 'ab\nfo\355\nab\ncd\n' | grep -nC1 '$'; echo $?
+printf 'ab\nfo\355\nab\ncd\n' | grep -nC1 'cd'; echo $?
+printf 'ab\nfo\355\nab\ncd\nxx\nyy\nzz\n' | grep -nA1 -e fo -e yy; echo $?
+printf 'ab\nfo\355\nab\ncd\nxx\nyy\nzz\n' | grep -nB1 -e fo -e yy; echo $?
+printf 'ab\nfo\355\nab\ncd\nxx\nyy\nzz\n' | grep -nB2 -e ab -e yy; echo $?
+printf 'ab\nfo\355\nab\ncd\nxx\nyy\nzz\n' | grep -nB3 -e yy; echo $?
+printf 'ab\nfo\355\nab\ncd\nxx\nyy\nzz\n' | grep -nA3 -e ab; echo $?
+printf 'ab\nfo\355\nab\ncd\nxx\nyy\nzz\n' | grep -nA1 -B1 -e fo -e ab; echo $?
+printf 'ab\nfo\355\nab\ncd\nxx\nyy\nzz\n' | grep -nA1 -B1 -e fo; echo $?
+printf 'ab\nfo\355\nab\ncd\nxx\nyy\nzz\n' | grep -n -e fo -e yy -e ab; echo $?
+printf 'ab\nfo\355x\nab\ncd\nxx\nyy\nzz\n' | grep -on -e o -e yy -e ab -e x; echo $?
+printf '\343\201\202\n1\nz\n\303\250\n' | grep -i '[[:upper:]]'; echo $?
+printf '\343\201\202\n1\nz\n\303\250\n' | grep -i '[[:lower:]]'; echo $?
+printf '\343\201\202\n1\nz\n\303\250\n' | grep -i '[^[:lower:]]'; echo $?
+printf '\343\201\202\n1\nz\n\303\250\n' | grep  '[^[:lower:]]'; echo $?
+printf '\343\201\202\n1\nz\n\303\250\n' | grep -vi '[[:lower:]]'; echo $?
+echo 'a line of texta line of text-aσ' | grep '[ab]*\([^a].\{,2\}\)*[[:alpha:]]\1'
+echo 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab' | grep -E '((a|aa)*)*c\1$'
+echo 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab' | grep -oE '((a|aa)*)*b'
+echo 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab' | grep -E '(a*)*\1c'
+echo 'abcabcabcabdabd' | grep -oE '(ab.)\1+'
+echo 'abcabcabcabdabd' | grep -oE '(ab.)*\1'
+echo 'abcabcabcabdabd' | grep -oE '((ab)(.))*\2\3'
+for i in 1 2 7 8 9 10 11; do head -c $i /dev/zero | tr '\0' a >s; grep -Tn a s; grep -Tb a s; done
+grep -q -L -m0 foo a; echo $?
+grep -q -L foo a; echo $?
+grep -q -L zz a; echo $?
+grep -L zz a >/dev/null; echo $?
+grep -L foo a >/dev/null; echo $?
+grep -l foo a >/dev/null; echo $?
+grep -m0 -L foo a >/dev/null; echo $?
+grep -q -l foo a none; echo $?
+printf '\342\204\252foo\n' | grep -c -e ' [[.-.]]' -e '[^è]' -e '$1'
+printf '\342\204\252foo\n' | grep -c -e '[^è]' -e '$1'
+printf 'foo\n' | grep -c -e '[^è]' -e '$1'
+printf 'foo\n' | grep -c -e 'f' -e '$1'
+printf 'foo\n' | grep -c -e 'f' -e '^$1'
+printf 'foo\n' | grep -c -e '[^è]'
+printf 'foo\n' | grep -c -e '$1' -e '[^è]'
+printf 'foo\n' | grep -c -e ' [[.-.]]' -e '[^è]'
+printf 'foo\n' | grep -c -e '[[.-.]]' -e '[^è]'
+printf 'foo\n' | grep -c -e '[[.-.]]' -e 'f'
+printf 'foo\n' | grep -c -e '[[=a=]]' -e 'f'
+printf 'foo\n' | grep -c -e 'f\|[[.-.]]'
+printf 'foo\n' | grep -c '[^è]\|$1'
+printf 'foo\n' | grep -c '[^è]o\|x'
+printf 'foo\n' | grep -c '[^è]o\|$1'
+printf 'foo\n' | grep -q '[^è]\|$1'; echo $?
+printf 'foo\n' | grep -m2 -H -q -e ' [[.-.]]' -e '[^è]' -e '$1'; echo $?
+printf 'foo\nab\n\n' | grep --color=always -x 'foo' | od -c
+printf 'foo\nab\n\n' | grep --color=always -x 'f.*' | od -c
+printf 'foo\nab\n\n' | grep --color=always -x '\w*' | od -c
+printf 'foo\nab\n\n' | grep --color=always -xn '\w*' | od -c
+printf 'foo\nab\n\n' | grep --color=always -x '\(f\)o*' | od -c
+printf 'foo\nab\n\n' | grep --color=always -x '\([fa]\)[ob]*' | od -c
+printf 'foo\nab\n\n' | grep --color=always -xE 'a|foo' | od -c
+printf 'foo\nab\n\n' | grep --color=always -xE 'a|foo|\w' | od -c
+printf 'foo\nab\n\n' | grep --color=always -xF 'foo' | od -c
+printf 'foo\nab\n\n' | grep --color=always -x -e 'foo' -e '\(a\)b' | od -c
+printf 'foo\nab\n\n' | grep -xo -e 'foo' -e '\(a\)b' | od -c
+printf 'foo\nab\n\n' | grep --color=always -xi 'foo' | od -c
+printf 'foo\nab\nfo' | grep --color=always -x 'f\w*' | od -c
+printf 'foo\nfoo\nfoo\nfoo\n' > z; grep -q -m1 foo z none; echo $?
+printf 'foo\nfoo\nfoo\nfoo\n' > z; grep -q -m2 foo z none; echo $?
+printf 'foo\nfoo\nfoo\nfoo\n' > z; grep -q -m3 foo z none; echo $?
+printf 'foo\nfoo\nfoo\nfoo\n' > z; grep -q -m4 foo z none; echo $?
+printf 'foo\nfoo\nfoo\nfoo\n' > z; grep -q -m5 foo z none; echo $?
+printf 'foo\nfoo\nfoo\nfoo\n' > z; (grep -q -m1 foo; cat) <z
+printf 'foo\nfoo\nfoo\nfoo\n' > z; (grep -q -m2 foo; cat) <z
+printf 'foo\nfoo\nfoo\nfoo\n' > z; (grep -q -m3 foo; cat) <z
+printf 'foo\nfoo\nfoo\nfoo\n' > z; (grep -l -m3 foo; cat) <z
+printf 'foo\nfoo\nfoo\nfoo\n' > z; (grep -L -m3 foo; cat) <z
+printf 'foo\nfoo\nfoo\nfoo\n' > z; (grep -c -m3 foo; cat) <z
+printf 'foo\nfoo\nfoo\nfoo\n' > z; (grep -m3 foo; cat) <z
+printf 'foo\nfoo\nfoo\nfoo\n' > z; (grep -q foo; cat) <z
+printf 'foo\nfoo\nfoo\nfoo\n' > z; (grep -l foo; cat) <z
+printf 'foo\nfoo\nfoo\nfoo\n' > z; grep -m2 foo z none >/dev/null; echo $?
+printf 'foo\nfoo\nfoo\nfoo\n' > z; grep -m7 foo z none >/dev/null; echo $?
+printf 'foo\nfoo\nfoo\nfoo\n' > z; grep foo z none >/dev/null; echo $?
+printf 'foo\nfoo\nfoo\nfoo\n' > z; grep -s foo z none >/dev/null; echo $?
+printf 'foo\nfoo\nfoo\nfoo\n' > z; cat z | grep -q -m3 foo - none; echo $?
+printf 'foo\nfoo\nfoo\nfoo\n' > z; grep -v -q -m3 zz z none; echo $?
+printf 'foo\nfoo\nfoo\nfoo\n' > z; grep -q -m2 -A1 foo z none; echo $?
+printf 'foo\nfoo\nfoo\nfoo\n' > z; grep -q -s -m2 foo z none; echo $?
+printf '\342\204\252foo\n' > z; grep -m2 -H -q -e ' [[.-.]]' -e '[^è]' -e '$1' z none; echo $?
+printf '\342\204\252foo\n' > z; grep -q -e '[^è]' z none; echo $?
+printf '\342\204\252foo\n' > z; grep -q -e '[^è]' z; echo $?
+printf 'foo\n' > z; grep -q -e '[^è]' z none; echo $?
+printf 'foo\n' > z; grep -q -m2 foo z none; echo $?
+printf 'foo\n' > z; grep -q -m1 foo z none; echo $?
+printf 'foo\n' > z; grep -q -H foo z none; echo $?
+printf 'foo\n' > z; grep -q  foo z none; echo $?
+printf 'foo\n' > z; grep -q  foo none z; echo $?
+printf 'foo\n' > z; grep -q  foo z none <z; echo $?
+printf 'foo\n' > z; grep -q -m2 -H foo z none <z; echo $?
+printf 'foo\n' > z; grep -q -e ' [[.-.]]' -e '[^è]' -e '$1' z none <z; echo $?
+printf 'foo\n' > z; grep -qH -e ' [[.-.]]' -e '[^è]' -e '$1' z none <z; echo $?
+printf 'foo\n' > z; grep -qm2 -e ' [[.-.]]' -e '[^è]' -e '$1' z none <z; echo $?
+printf 'foo\0\n' >z; printf 'one\nfoo\n' | grep -A1 foo z -; echo $?
+printf 'foo\nfoo\n' >z; grep -q -l -m2 foo none z; echo $?
+printf 'foo\nfoo\n' >z; grep -q -c -m3 foo z none; echo $?
+grep -q -c foo a none; echo $?
+for p in '(foo|bar|baz)' 'foo|xar' '(fo|ba)+' 'f|b' '(foo|é)' '[fb]o' '(é|à)a' '^(foo|bar)' '(foo|bar)$' '(foo|bar)?' '(ab|c)(d|e)' ; do printf 'foo\nxbar\nbaz é\néa\nxàa\ncd\nabe\n\nfo\nba\noof\n' | grep -nE "$p"; echo $?; printf 'FOO\nxBar\nÉa\nCd\n' | grep -inE "$p"; echo $?; done
+seq 300000 | sed 's/7$/7 foo/; s/77 /77 bar /' > big; for p in '(foo|bar|baz)' '(77 bar|9999)' '(99999|88888)$' '^(1234|4321)5?$' '(foq|qar)'; do grep -cE "$p" big; grep -nE "$p" big | tail -3; grep -ovE "$p" big | head -2; grep -bE -B2 -A1 "$p" big | md5sum; done
+seq 60000 | tr '\n' ' ' > one; (cat one; echo; cat one) > two; grep -cE '(59999|xyz)' two; grep -oE '(59999|58888) ' two; grep -obF -e 59999 -e 31313 two
+for n in 131070 131071 131072 131073 131074; do head -c $n /dev/zero | tr '\0' a > f; printf 'foo\nbar\n' >> f; grep -cE 'foo|bar' f; grep -nE '^(foo|bar)' f; grep -cE 'afoo|xbar' f; done
+(seq 100000; printf '\0 5\n') >f; seq 100000 >g; for x in f g; do for o in -l "-l -m1" "-l -m9" "-L -m9" "-q -m9" -q "-c -m9" "-m9" "-l -c -m9" "-m9 -o" "-l -m9 -I" "-L -m9 -I" "-l -m2 -a" "-l -m2 -I -v" "-l -I" "-c -I" "-c -m2 -I" "-l -m0" "-L -m0" "-lv -m3" "-Lv -m3" "-lz -m2" "-q -I"; do echo "== $x $o"; (grep $o 5 | tail -1; head -1) <$x; done; done
+printf 'a\0\na\na\nb\n' >f; printf 'a\n\377a\na\nb\n' >g; printf 'x\nb\0\n' >j; for o in "-l -m1" "-l -m2" "-L -m2" "-l -c -m2" "-c -m2" "-q -m2" "-l -m2 -v" "-l -m2 -a" "-l -m2 -I" "-l -m2 -s" "-lz -m2" "-c -L -m1"; do for x in f g j; do echo "== $o $x"; grep $o a $x; (grep $o a; cat) <$x; done; done
+printf 'a\n\nb\nc\na\nd\n' >f; printf 'a\0\na\na\nb\n' >g; for x in f g; do for o in "-v -m1" "-v -m2" "-v -m3 -c" "-v -m1 -q" "-m1 -A1" "-m1 -v -A1" "-v -m2 -A2" "-vz -m1" "-v -m1 -n" -m1 -m2 -m0 "-m0 -v" "-L -m0"; do echo "== $x $o"; (grep $o a; echo =; cat) <$x; done; done

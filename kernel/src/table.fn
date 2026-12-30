@@ -1,0 +1,105 @@
+package userland.kernel
+
+import std.array
+
+// What a cell can hold in place of a row. These rows exist, so a program that misses a check stays
+// inside the table, and nothing is ever found there.
+const Unknown u32 = 0
+const Found u32 = 256
+// The byte starts a character that has to be read whole.
+const Broad u32 = 512
+// Nothing can be found before the end of the line.
+const Lost u32 = 768
+const firstRow u32 = 1024
+
+// How many bytes are followed one by one before the next guess, after a long stay in a row and after a
+// short one.
+const longStay usize = 32
+const shortTurn usize = 8
+const longTurn usize = 256
+
+// Rows of 256 cells. Each cell says which row comes next after a byte, as the place where that row
+// starts. The table alone writes them, so all of them lie inside it.
+struct Table {
+    cells array.Array<u32>
+}
+
+struct Walked {
+    // The row where the walk stopped, and the place of the byte that has no usual next row.
+    Row u32
+    At usize
+    Why u32
+}
+
+fn NewTable() Table {
+    var table = Table { cells = array.New<u32>() }
+    table.Clear()
+    table
+}
+
+methods Table {
+    fn Clear(&self) void {
+        self.cells.Clear()
+        const none usize = 0
+        for cell in none..usize.From(firstRow) { self.cells.Push(Unknown) }
+    }
+
+    fn AddRow(&self) u32 {
+        const row = u32.From(len(self.cells)) else { panic("too many rows") }
+        const none usize = 0
+        for cell in none..256 { self.cells.Push(Unknown) }
+        row
+    }
+
+    fn Rows(self) usize { len(self.cells) / 256 }
+
+    fn Set(&self, row u32, byte u8, next u32) void {
+        if next % 256 != 0 || usize.From(next) >= len(self.cells) { panic("row outside the table") }
+        self.cells[usize.From(row) + usize.From(byte)] = next
+    }
+
+    fn Next(self, row u32, byte u8) u32 { self.cells[usize.From(row) + usize.From(byte)] }
+
+    // Follows the bytes of a block from row to row, as long as the next one is a usual row.
+    fn Walk(self, row u32, values Block, from usize, to usize) Walked {
+        requireRange(values.count, from, to)
+        if row % 256 != 0 || usize.From(row) >= len(self.cells) { panic("row outside the table") }
+        follow(self.cells[0..len(self.cells)], row, values, from, to)
+    }
+}
+
+// SAFETY: bounds: the caller checked the range and the first row. Every cell holds the start of a row
+// of 256 cells, which Set checks, so a row and a byte always name a cell.
+fn follow(cells [u32], row u32, values Block, from usize, to usize) Walked {
+    var now = row
+    var at = from
+    // SAFETY: bounds: see above.
+    unsafe {
+        const table = cells.pointer
+        const text = values.items
+        while at < to {
+            // Most patterns wait in one row, where no look has to wait for the one before.
+            const row = table + usize.From(now)
+            const begin = at
+            while to - at >= 4 {
+                const one = *(row + usize.From(*(text + at))) ^ now
+                const two = *(row + usize.From(*(text + at + 1))) ^ now
+                const three = *(row + usize.From(*(text + at + 2))) ^ now
+                const four = *(row + usize.From(*(text + at + 3))) ^ now
+                if (one | two | three | four) != 0 { break }
+                at += 4
+            }
+            // Where rows change often, following them one by one is faster than guessing that they stay.
+            const turns = shortTurn if at - begin >= longStay else longTurn
+            const stop = at + turns if to - at > turns else to
+            while at < stop {
+                const cell = table + usize.From(*(text + at))
+                const next = *(cell + usize.From(now))
+                if next < firstRow return Walked { Row = now At = at Why = next }
+                now = next
+                at += 1
+            }
+        }
+    }
+    Walked { Row = now At = to Why = firstRow }
+}

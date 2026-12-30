@@ -7,3 +7,4 @@ source src
 dependency userland.base 0.1.0 path ../../base
 dependency userland.core 0.1.0 path ../../core
 dependency userland.kernel 0.1.0 path ../../kernel
+dependency userland.text 0.1.0 path ../../text

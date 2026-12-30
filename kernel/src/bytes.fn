@@ -112,6 +112,29 @@ struct Block {
 
     fn Clear(&self) void { self.count = 0 }
 
+    // Sets one byte in each of the parts of the same size that the block is made of.
+    fn SetEach(&self, place usize, stride usize, value u8) void {
+        if stride == 0 { panic("empty part") }
+        var at = place
+        // SAFETY: bounds: only places before the end are written.
+        unsafe {
+            while at < self.count {
+                *(self.items + at) = value
+                at += stride
+            }
+        }
+    }
+
+    // Puts another byte in the place of each one that is `old`.
+    fn Swap(&self, from usize, to usize, old u8, other u8) void {
+        var at = Find(self, from, to, old)
+        while at < to {
+            // SAFETY: bounds: Find gives a place inside the block.
+            unsafe { *(self.items + at) = other }
+            at = Find(self, at + 1, to, old)
+        }
+    }
+
     // Moves the bytes from a position to the start and drops those before them.
     fn DropFirst(&self, start usize) void {
         if start > self.count { panic("position outside the block") }
@@ -119,6 +142,19 @@ struct Block {
         // SAFETY: bounds: both ranges lie in the block. moveBytes allows them to overlap.
         unsafe { if size > 0 && start > 0 { discard moveBytes(self.items, self.items + start, size) } }
         self.count = size
+    }
+
+    // How many bytes before `start` have to stay when the others are dropped, so that what is read next
+    // starts a page. The system copies faster to such places.
+    fn Spare(self, start usize) usize {
+        if start > self.count { panic("position outside the block") }
+        // SAFETY: address: only the number of the address counts.
+        unsafe {
+            const page usize = 4096
+            const over = pointerAddress(self.items + (self.count - start)) % page
+            const more = (page - over) % page
+            return more if more <= start else 0
+        }
     }
 
     fn Copy(self) Block { self.Part(0, self.count) }
@@ -143,6 +179,7 @@ struct Block {
 extern c fn moveBytes(target *void, source *const void, size usize) *void as memmove
 extern c fn compareBytes(left *const void, right *const void, size usize) i32 as memcmp
 extern c fn firstByte(from *const void, value i32, size usize) *void as memchr
+extern c fn firstBytes(from *const void, size usize, wanted *const void, length usize) *void as memmem
 extern c fn lastByte(from *const void, value i32, size usize) *void as memrchr
 
 fn digitOf(value u64) u8 {
@@ -231,5 +268,17 @@ fn OnlyZeros(values Block, from usize, to usize) bool {
     unsafe {
         const start = values.items + from
         return *start == 0 && compareBytes(start, start + 1, to - from - 1) == 0
+    }
+}
+
+// Where some bytes first stand between two positions, or the second position.
+fn FindBytes(values Block, from usize, to usize, wanted Block) usize {
+    requireRange(values.count, from, to)
+    if from == to return to
+    // SAFETY: bounds: both ranges lie in their blocks, and the result points into the first or is null.
+    unsafe {
+        const found = firstBytes(values.items + from, to - from, wanted.items, wanted.count)
+        if isNull(found) return to
+        return pointerAddress(found) - pointerAddress(values.items)
     }
 }

@@ -85,3 +85,43 @@ fn Printable(values Block, from usize, to usize) usize {
     while at < to && values[at] >= 32 && values[at] < 127 { at += 1 }
     at
 }
+
+// Whether all bytes between two positions are ASCII. It looks at 64 bytes at a time.
+fn IsAscii(values Block, from usize, to usize) bool {
+    requireRange(values.count, from, to)
+    var at = from
+    // SAFETY: bounds: 64 bytes are left at each turn.
+    unsafe {
+        while to - at >= 64 {
+            const place = pointerCast<*const u64>(values.items + at)
+            const some = *place | *(place + 1) | *(place + 2) | *(place + 3)
+            const others = *(place + 4) | *(place + 5) | *(place + 6) | *(place + 7)
+            if ((some | others) & high) != 0 return false
+            at += 64
+        }
+        while to - at >= 8 {
+            if (*pointerCast<*const u64>(values.items + at) & high) != 0 return false
+            at += 8
+        }
+    }
+    for one in values[at..to] { if one >= 128 return false }
+    true
+}
+
+// Whether the bytes between two positions are whole characters of UTF-8.
+fn IsUtf8(values Block, from usize, to usize) bool {
+    requireRange(values.count, from, to)
+    if IsAscii(values, from, to) return true
+    var at = from
+    while at < to {
+        if values[at] < 128 {
+            at += 1
+            while to - at >= 64 && IsAscii(values, at, at + 64) { at += 64 }
+            continue
+        }
+        const rune = Decode(values, at, to)
+        if rune.Size == 0 || rune.Size > 4 || rune.Code > 0x10ffff return false
+        at += rune.Size
+    }
+    true
+}

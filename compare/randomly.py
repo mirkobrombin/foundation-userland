@@ -235,3 +235,87 @@ def line_ls(source):
         names = [source.choice(SHOW_NAMES) for _ in range(source.choice((0, 0, 0, 1, 1, 2, 3)))]
         parts.append(" ".join(["ls"] + words + names) + "; echo $?")
     return "; ".join(parts)
+
+
+SEARCHED = [
+    b"a", b"b", b"ab", b"ba", b"aa", b"A", b"B", b"AB", b"foo", b"Foo", b"x_1", b"1", b"23", b" ", b" ", b" ", b".", b"-", b"\t",
+    "\u00e8".encode(), "\u00c8".encode(), "\u00df".encode(), "\u017f".encode(), b"s", b"S", b"k", "\u212a".encode(),
+    "\u3042".encode(), "\u03c3".encode(), "\u03a3".encode(), "\u03c2".encode(), "\u00a0".encode(), b"a line of text",
+]
+ATOMS = [
+    "a", "b", "a", "b", "ab", "ba", "A", "foo", "x", "1", " ", ".", ".", "\u00e8", "\u00c8", "\u03c3", "s", "k", "\u3042",
+    "[ab]", "[^a]", "[a-c]", "[[:alpha:]]", "[[:upper:]]", "[^[:space:]]", "[[:digit:]_]", "[\u00e8b]", "[^\u00e8]", "\\w",
+    "\\W", "\\s", "\\S", "\\.", "[]a]", "[a-]", "[[=a=]]", "[[.-.]]",
+]
+SEARCH = [
+    "-n", "-n", "-i", "-i", "-v", "-w", "-x", "-c", "-l", "-L", "-o", "-o", "-b", "-h", "-H", "-s", "-q", "-a", "-I", "-z", "-T",
+    "-Z", "-U", "-m1", "-m2", "-m0", "-A1", "-A2", "-B1", "-B2", "-C1", "-1", "--color=always", "--color=always", "-r",
+    "--no-group-separator", "--group-separator=xx", "--no-ignore-case", "--line-buffered", "-F", "-E", "-E", "-G",
+]
+
+
+def pattern(source, extended, depth=0, repeated=False):
+    """A pattern of the plain or the extended syntax."""
+    mark = "" if extended else "\\"
+    found = []
+    for _ in range(source.choice((1, 1, 2, 2, 3, 4))):
+        turn = source.random()
+        if turn < 0.05 and not repeated:
+            # Signs of repetition do not count behind these, except in odd ways. In a group that repeats, GNU
+            # finds edges of words where there are none.
+            found.append(source.choice(("^", "$", "\\<", "\\>", "\\b", "\\B")))
+            continue
+        repeats = source.random() < 0.3
+        if turn < 0.2 and depth < 2:
+            one = mark + "(" + pattern(source, extended, depth + 1, repeated or repeats) + mark + ")"
+        else:
+            one = source.choice(ATOMS)
+        if repeats:
+            one += source.choice(("*", "*", mark + "+", mark + "?", mark + "{2" + mark + "}", mark + "{1,2" + mark + "}",
+                                  mark + "{0,1" + mark + "}", mark + "{,2" + mark + "}", mark + "{2," + mark + "}"))
+        found.append(one)
+    line = "".join(found)
+    if source.random() < 0.15:
+        line += mark + "|" + pattern(source, extended, depth + 1, repeated)
+    if depth == 0:
+        if source.random() < 0.15:
+            line = "^" + line
+        if source.random() < 0.15:
+            line += "$"
+        if source.random() < 0.08 and mark + "(" in line:
+            line += "\\1"
+    return line
+
+
+def searched(source):
+    """Lines for a pattern to look at, as printf writes them."""
+    made = b""
+    for _ in range(source.randrange(0, 9)):
+        made += b"".join(source.choice(SEARCHED) for _ in range(source.randrange(0, 6))) + b"\n"
+    if made and source.random() < 0.1:
+        made = made[:-1]
+    if source.random() < 0.06:
+        place = source.randrange(len(made) + 1)
+        made = made[:place] + source.choice((b"\0", b"\xff", b"\xc3", b"\xed\xa0\x80")) + made[place:]
+    return "".join(f"\\{byte:03o}" if byte < 32 or byte > 126 or byte in b"\\'%" else chr(byte) for byte in made)
+
+
+def line_grep(source):
+    """A line that makes files and looks for patterns in them."""
+    parts = ["mkdir -p d/e"] + [f"printf '{searched(source)}' >{name}" for name in ("a", "b", "d/c")]
+    if source.random() < 0.15:
+        parts.append(f"export GREP_COLORS='{source.choice(('ms=1', 'mt=32', 'sl=1:cx=2', 'rv:sl=3:cx=4', 'ne', 'fn=:ln=7:bn=8:se=9'))}'")
+    for _ in range(2):
+        words = source.sample(SEARCH, source.randrange(0, 5))
+        if "-x" in words and "-w" in words:
+            # GNU shows the end of the line as a part of the match then.
+            words.remove("-w")
+        if "-w" in words and ("-o" in words or "--color=always" in words):
+            # Behind the first match in a line GNU misses words that need a shorter match.
+            words.remove("-w")
+        extended = "-E" in words
+        for _ in range(source.choice((1, 1, 1, 2, 3))):
+            words.append("-e '" + pattern(source, extended) + "'")
+        names = source.sample(["a", "b", "d/c", "-", "none", "d"], source.choice((1, 1, 1, 2, 3)))
+        parts.append(" ".join(["grep"] + words + names) + " <a; echo $?")
+    return "; ".join(parts)

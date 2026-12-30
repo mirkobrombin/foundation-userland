@@ -1,6 +1,6 @@
 # Differences from GNU
 
-The reference is GNU Coreutils 9.7. Everything here is on purpose or not done yet. Anything else that
+The reference is GNU Coreutils 9.7, and GNU grep 3.12 for `grep`. Everything here is on purpose or not done yet. Anything else that
 differs is a bug.
 
 ## All commands
@@ -37,6 +37,19 @@ differs is a bug.
   so too, except when the source is a plain file with the same owner and group: then the copy has the
   rights of the source from the start.
 - Debian added a warning to `cp -n`. It is not in GNU 9.7 and not here.
+
+## grep
+
+- `-P` is not there yet. It is refused with the message of a GNU grep that was built without it.
+- GNU finds the edge of a word where there is none when `\b` or `\<` stands in a group that repeats:
+  `a(\bz|b){2}` matches `abz` there and not here.
+- With `-w` and either `-o` or `--color`, GNU misses matches behind the first one in a line when they
+  are found only after trying a shorter one. This `grep` shows them.
+- With `-x` and `-w` together, GNU counts the end of the line as a part of the match, so `-o` prints an
+  empty line after each. This `grep` does not.
+- `\B{2}` and other repetitions of `\B` count as one `\B`.
+- A range that starts or ends with a name, such as `[[.a.]-c]`, follows the order of the language like
+  `[a-c]`. GNU takes other characters into it, or refuses it, in languages with an order of their own.
 
 ## Not possible yet
 

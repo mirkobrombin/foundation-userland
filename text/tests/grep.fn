@@ -1,0 +1,63 @@
+package userland.text
+
+import userland.base
+import userland.kernel
+
+struct Heard {
+    Code i32
+    Out kernel.Block
+    Err kernel.Block
+}
+
+fn memory() i32 {
+    const file = kernel.InMemory() else { panic("no file in memory") }
+    file
+}
+
+fn holding(text String) i32 {
+    const file = memory()
+    const block = kernel.FromText(text)
+    discard kernel.Write(file, block, 0, len(block))
+    discard kernel.Seek(file, 0, kernel.FromStart)
+    file
+}
+
+fn heard(file i32) kernel.Block {
+    discard kernel.Seek(file, 0, kernel.FromStart)
+    var text = kernel.New()
+    discard kernel.Read(file, &text, 100000)
+    discard kernel.Close(file)
+    text
+}
+
+// Runs a command in this process, with files in memory in place of its input and output.
+fn using(name String, command fn(&base.Call, [String]) i32, words [String], input String) Heard {
+    var call = base.NewCall(name + "")
+    call.SetName(kernel.FromText(name))
+    call.In = holding(input)
+    call.Out = memory()
+    call.Err = memory()
+    const code = command(&call, words)
+    discard kernel.Close(call.In)
+    Heard { Code = code Out = heard(call.Out) Err = heard(call.Err) }
+}
+
+fn said(found kernel.Block, wanted String) bool { found.Same(kernel.FromText(wanted)) }
+
+test "grep runs many times in one process" {
+    const text = "one\ntwo\nthree\n"
+    for turn in 0..200 {
+        const shown = using("grep", Grep, ["-n", "t"], text)
+        expect(shown.Code == 0 && said(shown.Out, "2:two\n3:three\n"))
+        const others = using("grep", Grep, ["-vE", "^(two|three)$"], text)
+        expect(others.Code == 0 && said(others.Out, "one\n"))
+        const parts = using("grep", Grep, ["-o", "e*"], text)
+        expect(parts.Code == 0 && said(parts.Out, "e\nee\n"))
+        const none = using("grep", Grep, ["-c", "four"], text)
+        expect(none.Code == 1 && said(none.Out, "0\n"))
+        const wrong = using("grep", Grep, ["("], text)
+        expect(wrong.Code == 1 && said(wrong.Err, ""))
+        const refused = using("grep", Grep, ["-E", "("], text)
+        expect(refused.Code == 2 && said(refused.Err, "grep: Unmatched ( or \\(\n"))
+    }
+}

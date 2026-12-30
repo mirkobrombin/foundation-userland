@@ -1,0 +1,195 @@
+package userland.regex
+
+import std.array
+import userland.kernel
+
+// A pattern as steps. Each names the steps that can follow it.
+const takeLetter i32 = 0
+const takeAny i32 = 1
+const takeSet i32 = 2
+const takeBroken i32 = 3
+const splitUp i32 = 4
+const checkPlace i32 = 5
+const saveHere i32 = 6
+const takeAgain i32 = 7
+const matched i32 = 8
+// Takes one of the letters that a branch of the tree of fixed words has here.
+const takeBranch i32 = 9
+// Between them a loop has to move on, or it would never end.
+const markLoop i32 = 10
+const checkLoop i32 = 11
+
+const mostSteps usize = 4000000
+
+struct step {
+    op i32
+    what usize
+    next usize
+    // The second way of a split, tried after the first.
+    other usize = 0
+}
+
+// A letter of a fixed word, and the branch that follows it.
+struct twig {
+    code u32
+    to usize
+}
+
+// Twigs of one branch stand next to each other, in the order of their letters.
+struct branch {
+    first usize
+    count usize
+}
+
+struct program {
+    steps array.Array<step>
+    sets array.Array<Set>
+    twigs array.Array<twig>
+    branches array.Array<branch>
+    start usize
+    loops usize
+    big bool
+    // Where the pattern starts without what looks for the edges of a word.
+    inner usize
+    // Whether it matters that a line starts at a place, or that a word stands before it.
+    asksEdge bool
+    asksWord bool
+}
+
+fn emptyProgram() program {
+    program {
+        steps = array.New<step>() sets = array.New<Set>() twigs = array.New<twig>() branches = array.New<branch>()
+        start = 0 loops = 0 big = false inner = 0 asksEdge = false asksWord = false
+    }
+}
+
+methods program {
+    fn add(&self, one step) usize {
+        if len(self.steps) >= mostSteps {
+            self.big = true
+            return 0
+        }
+        if one.op == checkPlace {
+            if one.what == LineStart { self.asksEdge = true }
+            if one.what != LineStart && one.what != LineEnd && one.what != NoWordAfter { self.asksWord = true }
+        }
+        self.steps.Push(one)
+        len(self.steps) - 1
+    }
+
+    // Turns a part of the tree into steps that go on with `next`. Returns the first of them.
+    fn build(&self, nodes [Node], root usize, next usize, saves bool) usize {
+        var at = root
+        var after = next
+        while !self.big {
+            const node = nodes[at]
+            match node.Kind {
+                Empty: { return after }
+                Letter: { return self.add(step { op = takeLetter what = node.A next = after }) }
+                AnyLetter: { return self.add(step { op = takeAny what = 0 next = after }) }
+                OneOf: { return self.add(step { op = takeSet what = node.A next = after }) }
+                Broken: { return self.add(step { op = takeBroken what = node.A next = after }) }
+                Place: { return self.add(step { op = checkPlace what = node.A next = after }) }
+                Again: { return self.add(step { op = takeAgain what = node.A next = after }) }
+                Follow: {
+                    after = self.build(nodes, node.B, after, saves)
+                    at = node.A
+                }
+                Group: {
+                    if saves {
+                        after = self.add(step { op = saveHere what = node.B * 2 + 1 next = after })
+                        const inner = self.build(nodes, node.A, after, saves)
+                        return self.add(step { op = saveHere what = node.B * 2 next = inner })
+                    }
+                    at = node.A
+                }
+                Either: {
+                    // The parts hang on the left side, so many of them need no deep calls.
+                    var parts = array.New<usize>()
+                    while nodes[at].Kind == Either {
+                        parts.Push(nodes[at].B)
+                        at = nodes[at].A
+                    }
+                    parts.Push(at)
+                    var found = self.build(nodes, parts[0], after, saves)
+                    for index in 1..len(parts) {
+                        const one = self.build(nodes, parts[index], after, saves)
+                        found = self.add(step { op = splitUp what = 0 next = one other = found })
+                    }
+                    return found
+                }
+                _: { return self.repeated(nodes, node, after, saves) }
+            }
+        }
+        0
+    }
+
+    fn repeated(&self, nodes [Node], node Node, after usize, saves bool) usize {
+        const none usize = 0
+        var found = after
+        var copies = node.B
+        const empty = canBeEmpty(nodes, node.A)
+        if node.C == endless {
+            const again = self.add(step { op = splitUp what = 0 next = 0 other = after })
+            var back = again
+            const loop = self.loops
+            if empty {
+                self.loops += 1
+                back = self.add(step { op = checkLoop what = loop next = again })
+            }
+            var body = self.build(nodes, node.A, back, saves)
+            if empty { body = self.add(step { op = markLoop what = loop next = body }) }
+            if self.big return 0
+            self.steps[again].next = body
+            found = again
+            if copies > 0 && !empty {
+                found = body
+                copies -= 1
+            }
+        } else {
+            for copy in none..node.C - node.B {
+                const body = self.build(nodes, node.A, found, saves)
+                found = self.add(step { op = splitUp what = 0 next = body other = after })
+                if self.big return 0
+            }
+        }
+        for copy in none..copies {
+            found = self.build(nodes, node.A, found, saves)
+            if self.big return 0
+        }
+        found
+    }
+}
+
+fn canBeEmpty(nodes [Node], root usize) bool {
+    var at = root
+    while true {
+        const node = nodes[at]
+        match node.Kind {
+            Empty: { return true }
+            Place: { return true }
+            Again: { return true }
+            Follow: {
+                if !canBeEmpty(nodes, node.B) return false
+                at = node.A
+            }
+            Either: {
+                if canBeEmpty(nodes, node.B) return true
+                at = node.A
+            }
+            Group: { at = node.A }
+            Repeat: {
+                if node.B == 0 return true
+                at = node.A
+            }
+            _: { return false }
+        }
+    }
+    false
+}
+
+// A letter that was kept as a plain number.
+fn codeOf(value usize) u32 {
+    const code = u32.From(value) else 0
+    code
+}

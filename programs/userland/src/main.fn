@@ -4,10 +4,11 @@ import std.array
 import userland.base
 import userland.core
 import userland.kernel
+import userland.text
 
 // Commands that are safe in a program shared by all of them. None of them ever runs as root for
 // somebody else.
-const names String = "cat cp false ls sort true wc"
+const names String = "cat cp false grep ls sort true wc"
 
 // All commands in one program. It is the command whose name it was started with, through a link, or
 // the one its first word names.
@@ -37,7 +38,8 @@ fn main(words [String]) i32 {
 
 // The exit code of a command that cannot write its output.
 fn failure(name kernel.Block) i32 {
-    2 if name.Same(kernel.FromText("sort")) || name.Same(kernel.FromText("ls")) else 1
+    for one in ["grep", "ls", "sort"] { if name.Same(kernel.FromText(one)) return 2 }
+    1
 }
 
 fn find(name kernel.Block) bool {
@@ -66,6 +68,10 @@ fn run(&call base.Call, name kernel.Block, words [String]) i32 {
     if name.Same(kernel.FromText("cp")) {
         call.Command = "cp"
         return core.Cp(&call, words)
+    }
+    if name.Same(kernel.FromText("grep")) {
+        call.Command = "grep"
+        return text.Grep(&call, words)
     }
     if name.Same(kernel.FromText("ls")) {
         call.Command = "ls"

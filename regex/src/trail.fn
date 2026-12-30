@@ -1,0 +1,249 @@
+package userland.regex
+
+import std.array
+import userland.kernel
+
+// A way that was not tried yet, or an old value to put back on the way to it.
+struct choice {
+    next usize
+    at usize
+    slot usize = nowhere
+}
+
+// Follows one way through a pattern at a time and goes back when it fails. It is slower than the
+// machine, and it knows which text each group holds.
+struct trail {
+    // The start and the end of each group, then where each loop was last.
+    saves array.Array<usize>
+    best array.Array<usize>
+    todo array.Array<choice>
+    groups usize
+    // The groups that the pattern asks for again. What the others hold changes nothing.
+    asked array.Array<usize>
+    loops usize
+    known known
+}
+
+// Places in the pattern and in the text that were tried before with the same groups. Trying them again
+// would take the same way, and some patterns come back to them more often than anyone can wait for.
+struct known {
+    // One state after the other, each with the place of an older one of the same bucket, plus one.
+    states array.Array<usize>
+    heads array.Array<usize>
+    now array.Array<usize>
+    // Ways tried in this turn.
+    ways usize
+    on bool
+}
+
+// So many ways are tried before states are kept, since that costs more than most patterns need.
+const patience usize = 512
+const stateBuckets usize = 16384
+const mostStates usize = 16000000
+
+fn newTrail() trail {
+    trail { saves = array.New<usize>() best = array.New<usize>() todo = array.New<choice>() groups = 0 asked = array.New<usize>()
+        loops = 0
+        known = known {
+            states = array.New<usize>() heads = array.New<usize>() now = array.New<usize>() ways = 0 on = false
+        }
+    }
+}
+
+methods trail {
+    fn prepare(&self, groups usize, loops usize) void {
+        const none usize = 0
+        self.groups = groups
+        self.loops = loops
+        for index in none..groups * 2 + loops {
+            self.saves.Push(nowhere)
+            self.best.Push(nowhere)
+        }
+    }
+
+    fn ask(&self, group usize) void {
+        for old in self.asked { if old == group return }
+        self.asked.Push(group)
+    }
+
+    fn begin(&self) void {
+        const none usize = 0
+        for index in none..len(self.saves) { self.saves[index] = nowhere }
+        self.todo.Clear()
+        self.known.ways = 0
+        self.known.on = false
+    }
+
+    // Whether this place was tried before with the same groups. It is remembered from now on.
+    fn wasHere(&self, place usize, at usize) bool {
+        self.known.ways += 1
+        if self.known.ways < patience return false
+        const none usize = 0
+        if !self.known.on {
+            self.known.on = true
+            self.known.states.Clear()
+            self.known.heads.Clear()
+            for index in none..stateBuckets { self.known.heads.Push(0) }
+        }
+        self.known.now.Clear()
+        self.known.now.Push(place)
+        self.known.now.Push(at)
+        for index in none..len(self.asked) {
+            const group = self.asked[index]
+            const first = self.saves[group * 2]
+            const last = self.saves[group * 2 + 1]
+            self.known.now.Push(first)
+            self.known.now.Push(last)
+        }
+        // Of a loop it only counts whether it has moved since its last turn.
+        for loop in none..self.loops {
+            const still usize = 1 if self.saves[self.groups * 2 + loop] == at else 0
+            self.known.now.Push(still)
+        }
+        self.known.add()
+    }
+
+    fn save(&self, slot usize, at usize) void {
+        self.todo.Push(choice { next = 0 at = self.saves[slot] slot = slot })
+        self.saves[slot] = at
+    }
+}
+
+methods known {
+    // Adds the state in `now`. True says that it was there.
+    fn add(&self) bool {
+        const none usize = 0
+        const size = len(self.now)
+        var hash usize = 7
+        for one in self.now { hash = (hash * 31 + (one & 0xffffffff)) % 1099511627689 }
+        const bucket = hash % stateBuckets
+        var at = self.heads[bucket]
+        while at != 0 {
+            var same = true
+            for index in none..size {
+                if self.states[at + index] != self.now[index] {
+                    same = false
+                    break
+                }
+            }
+            if same return true
+            at = self.states[at - 1]
+        }
+        if len(self.states) > mostStates return false
+        const older = self.heads[bucket]
+        self.states.Push(older)
+        self.heads[bucket] = len(self.states)
+        for index in none..size {
+            const one = self.now[index]
+            self.states.Push(one)
+        }
+        false
+    }
+}
+
+methods Regex {
+    // Looks for a match at one place. It ends at `wanted`, or as late as possible if that is `nowhere`.
+    // The groups of the match are in `trail.best`.
+    fn retrace(&self, text kernel.Block, start usize, end usize, from usize, wanted usize) usize {
+        const none usize = 0
+        self.trail.begin()
+        var found = nowhere
+        var place = self.plan.start
+        var at = from
+        while true {
+            const one = self.plan.steps[place]
+            var good = true
+            match one.op {
+                splitUp: {
+                    good = !self.trail.wasHere(place, at)
+                    if good { self.trail.todo.Push(choice { next = one.other at = at }) }
+                }
+                checkPlace: { good = placeHolds(one.what, self.sideBefore(text, start, at), self.sideAfter(text, at, end)) }
+                saveHere: { self.trail.save(one.what, at) }
+                markLoop: { self.trail.save(self.groups * 2 + one.what, at) }
+                checkLoop: { good = self.trail.saves[self.groups * 2 + one.what] != at }
+                takeAgain: {
+                    const size = self.sameAgain(text, at, end, one.what)
+                    good = size != nowhere
+                    if good { at += size }
+                }
+                matched: {
+                    if (wanted == nowhere || at == wanted) && (found == nowhere || at > found) {
+                        found = at
+                        for index in none..self.groups * 2 { self.trail.best[index] = self.trail.saves[index] }
+                        if at == end || at == wanted return found
+                    }
+                    good = false
+                }
+                _: {
+                    good = false
+                    if at < end {
+                        const rune = self.letterAt(text, at, end)
+                        if self.takes(one, rune.Code) {
+                            good = true
+                            at += rune.Size
+                        }
+                    }
+                }
+            }
+            if good {
+                place = one.next
+                continue
+            }
+            while !good {
+                const back = self.trail.todo.Pop() else { return found }
+                if back.slot == nowhere {
+                    place = back.next
+                    at = back.at
+                    good = true
+                } else {
+                    self.trail.saves[back.slot] = back.at
+                }
+            }
+        }
+        found
+    }
+
+    fn sideAfter(self, text kernel.Block, at usize, end usize) usize {
+        if at >= end return edgeSide
+        self.sideOf(self.letterAt(text, at, end).Code)
+    }
+
+    fn takes(self, one step, letter u32) bool {
+        const broken = letter >= 0xffffff00
+        match one.op {
+            takeLetter: codeOf(one.what) == letter
+            takeAny: !broken
+            takeSet: !broken && self.plan.sets[one.what].holds(self.language, letter, self.rules.AnyCase)
+            takeBroken: broken && one.what == usize.From(letter & 255)
+            _: false
+        }
+    }
+
+    // How many bytes at a place repeat what a group holds, or `nowhere`.
+    fn sameAgain(self, text kernel.Block, at usize, end usize, group usize) usize {
+        const first = self.trail.saves[group * 2]
+        const last = self.trail.saves[group * 2 + 1]
+        if first == nowhere || last == nowhere return nowhere
+        var one = first
+        var other = at
+        while one < last {
+            if other >= end return nowhere
+            if !self.rules.AnyCase {
+                if text[one] != text[other] return nowhere
+                one += 1
+                other += 1
+                continue
+            }
+            const left = self.letterAt(text, one, last)
+            const right = self.letterAt(text, other, end)
+            if left.Code != right.Code {
+                if left.Code >= 0xffffff00 || right.Code >= 0xffffff00 return nowhere
+                if !sameLetter(self.language, left.Code, right.Code) return nowhere
+            }
+            one += left.Size
+            other += right.Size
+        }
+        other - at
+    }
+}

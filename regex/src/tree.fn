@@ -1,0 +1,163 @@
+package userland.regex
+
+import std.array
+import userland.kernel
+
+// A pattern as a tree. Nodes name each other by their place in one list.
+const Empty i32 = 0
+// A holds the character.
+const Letter i32 = 1
+const AnyLetter i32 = 2
+// A holds the place of the set.
+const OneOf i32 = 3
+// A byte that is no character. A holds it.
+const Broken i32 = 4
+const Follow i32 = 5
+const Either i32 = 6
+// B holds the fewest times, C the most, or `endless`.
+const Repeat i32 = 7
+// B holds the number of the group.
+const Group i32 = 8
+// A holds the number of the group.
+const Again i32 = 9
+// A holds what must be true here.
+const Place i32 = 10
+
+const endless usize = 0xffffffff
+
+// What can be asked of a place in the text.
+const LineStart usize = 0
+const LineEnd usize = 1
+const WordStart usize = 2
+const WordEnd usize = 3
+const WordEdge usize = 4
+const NoWordEdge usize = 5
+// No part of a word stands before, or after. They are for matches of whole words.
+const NoWordBefore usize = 6
+const NoWordAfter usize = 7
+
+struct Node {
+    Kind i32
+    A usize = 0
+    B usize = 0
+    C usize = 0
+}
+
+// What a pattern may hold and how the text is read.
+struct Rules {
+    // The syntax of `grep -E` and `awk`. Without it that of `grep` and `sed`.
+    Extended bool = false
+    // Every character stands for itself.
+    Fixed bool = false
+    AnyCase bool = false
+    WholeWords bool = false
+    WholeLines bool = false
+    // Capture tells what each group holds.
+    Groups bool = false
+    // The byte that ends a line.
+    End u8 = 10
+}
+
+const kindNames String = "alpha digit alnum upper lower space blank punct print graph cntrl xdigit "
+
+// A set of characters.
+struct Set {
+    // The first 256 characters, once everything is known.
+    Low [4]u64
+    // Pairs of a first and a last character.
+    Ranges array.Array<u32>
+    // Ranges in the order of the language, where that is not the order of the numbers.
+    Spans array.Array<u32>
+    // Characters that stand for all that the language gives the same weight.
+    Equals array.Array<u32>
+    // One bit for each of the kinds that the language knows, such as letters.
+    Kinds u32
+    Not bool
+}
+
+fn emptySet() Set {
+    const none u64 = 0
+    Set { Low = [none; 4] Ranges = array.New<u32>() Spans = array.New<u32>() Equals = array.New<u32>() Kinds = 0 Not = false }
+}
+
+methods Set {
+    fn addRange(&self, first u32, last u32) void {
+        self.Ranges.Push(first)
+        self.Ranges.Push(last)
+    }
+
+    fn addSpan(&self, first u32, last u32) void {
+        self.Spans.Push(first)
+        self.Spans.Push(last)
+    }
+
+    fn holdsAsWritten(self, language kernel.Language, code u32) bool {
+        var at usize = 0
+        while at < len(self.Ranges) {
+            if code >= self.Ranges[at] && code <= self.Ranges[at + 1] return true
+            at += 2
+        }
+        for one in self.Equals { if one == code || language.SameWeight(one, code) return true }
+        if self.Kinds != 0 {
+            for kind in 0..12 { if (self.Kinds & kindBit(kind)) != 0 && language.IsKind(code, kind) return true }
+        }
+        false
+    }
+
+    fn find(self, language kernel.Language, code u32, anyCase bool) bool {
+        var found = self.holdsAsWritten(language, code)
+        // Without case, both the ends of a range and the character count as large letters.
+        const large = language.Upper(code) if anyCase else code
+        var at usize = 0
+        while !found && at < len(self.Spans) {
+            const first = self.Spans[at]
+            const last = self.Spans[at + 1]
+            found = language.Between(first, last, large)
+            at += 2
+        }
+        if !found && anyCase {
+            for one in casesOf(language, code) { if self.holdsAsWritten(language, one) { found = true } }
+        }
+        found != self.Not
+    }
+
+    // Looks up the first characters once, so later each is one bit.
+    fn settle(&self, language kernel.Language, anyCase bool) void {
+        const limit u32 = 128 if language.Wide else 256
+        const first u32 = 0
+        for code in first..limit {
+            if self.find(language, code, anyCase) {
+                const word = usize.From(code >> 6)
+                self.Low[word] = self.Low[word] | u64.From(1) << u64.From(code & 63)
+            }
+        }
+    }
+
+    fn holds(self, language kernel.Language, code u32, anyCase bool) bool {
+        if code < 128 || !language.Wide && code < 256 {
+            return (self.Low[usize.From(code >> 6)] >> u64.From(code & 63) & 1) != 0
+        }
+        self.find(language, code, anyCase)
+    }
+}
+
+methods Set {
+    // Whether all of its characters are ASCII.
+    fn isSmall(self, language kernel.Language, anyCase bool) bool {
+        if self.Not || self.Kinds != 0 || !self.Spans.IsEmpty() || !self.Equals.IsEmpty() return false
+        for one in self.Ranges { if one > 127 return false }
+        if !anyCase return true
+        const first u32 = 0
+        for code in first..128 {
+            if self.holds(language, code, false) {
+                for form in casesOf(language, code) { if form > 127 return false }
+            }
+        }
+        true
+    }
+}
+
+// Whether two characters are the same but for their case.
+fn sameLetter(language kernel.Language, one u32, other u32) bool {
+    one == other || language.Upper(one) == language.Upper(other)
+}

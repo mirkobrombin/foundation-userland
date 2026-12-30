@@ -1,0 +1,452 @@
+package userland.regex
+
+import std.array
+import userland.kernel
+
+const mostTimes usize = 32767
+
+const badBracket String = "Unmatched [, [^, [:, [., or [="
+const badRange String = "Invalid range end"
+const badLetter String = "Invalid collation character"
+const badGroup String = "Unmatched ( or \\("
+const badContent String = "Invalid content of \\{\\}"
+const tooBig String = "Regular expression too big"
+
+struct parser {
+    text kernel.Block
+    at usize
+    rules Rules
+    nodes array.Array<Node>
+    sets array.Array<Set>
+    // Whether each group is complete at this place, so that it can be asked for again.
+    done array.Array<bool>
+    groups usize
+    // The groups of the patterns before this one.
+    before usize
+    again bool
+    warnings array.Array<kernel.Block>
+    // What is wrong with the pattern, or nothing.
+    wrong kernel.Block
+}
+
+methods parser {
+    fn node(&self, node Node) usize {
+        self.nodes.Push(node)
+        len(self.nodes) - 1
+    }
+
+    fn fail(&self, what String) usize {
+        if self.wrong.IsEmpty() { self.wrong = kernel.FromText(what) }
+        self.at = len(self.text)
+        self.node(Node { Kind = Empty })
+    }
+
+    fn here(self, ahead usize) u8 { self.text[self.at + ahead] if self.at + ahead < len(self.text) else 0 }
+
+    fn left(self) usize { len(self.text) - self.at }
+
+    // Whether an operator stands here. In the plain syntax those that came later need a backslash.
+    fn isMark(self, mark u8) bool {
+        if self.rules.Extended return self.left() > 0 && self.here(0) == mark
+        self.left() > 1 && self.here(0) == 92 && self.here(1) == mark
+    }
+
+    fn skipMark(&self) void { self.at += 1 if self.rules.Extended else 2 }
+
+    fn follow(&self, first usize, second usize) usize {
+        if self.nodes[first].Kind == Empty return second
+        self.node(Node { Kind = Follow A = first B = second })
+    }
+
+    // All that is separated by |, up to the end of the group or of the pattern.
+    fn alternatives(&self, language kernel.Language, depth usize) usize {
+        var before = array.New<bool>()
+        for one in self.done { before.Push(one) }
+        var found = self.branch(language, depth)
+        while self.wrong.IsEmpty() && self.isMark(124) {
+            self.skipMark()
+            // What was complete in one part is not known in the next.
+            var after = array.New<bool>()
+            for index in 0..len(self.done) {
+                after.Push(self.done[index])
+                self.done[index] = index < len(before) && before[index]
+            }
+            const other = self.branch(language, depth)
+            for index in 0..len(after) { if after[index] { self.done[index] = true } }
+            found = self.node(Node { Kind = Either A = found B = other })
+        }
+        found
+    }
+
+    fn branch(&self, language kernel.Language, depth usize) usize {
+        var found = self.node(Node { Kind = Empty })
+        // Nothing stands here yet that could be repeated.
+        var fresh = true
+        while self.left() > 0 && !self.isMark(124) {
+            if self.isMark(41) {
+                if depth > 0 return found
+                if !self.rules.Extended return self.fail("Unmatched ) or \\)")
+            }
+            if fresh && self.rules.Extended && self.skipLoose() { continue }
+            const start = self.at
+            const byte = self.here(0)
+            var atom usize = 0
+            var place = false
+            if byte == 94 && (self.rules.Extended || fresh && self.isFirst(start)) {
+                self.at += 1
+                atom = self.node(Node { Kind = Place A = LineStart })
+                place = true
+            } else {
+                if byte == 36 && (self.rules.Extended || self.isLast()) {
+                    self.at += 1
+                    atom = self.node(Node { Kind = Place A = LineEnd })
+                } else {
+                    atom = self.atom(language, depth, fresh)
+                    place = self.nodes[atom].Kind == Place
+                }
+            }
+            if !self.wrong.IsEmpty() return atom
+            if !place {
+                atom = self.repeats(atom)
+            } else {
+                if self.rules.Extended {
+                    atom = self.repeatsPlace(atom, fresh, language.Wide)
+                } else {
+                    if !fresh && (!language.Wide || self.isMark(123)) { atom = self.repeats(atom) }
+                }
+            }
+            if !self.wrong.IsEmpty() return atom
+            found = self.follow(found, atom)
+            fresh = fresh && place
+        }
+        found
+    }
+
+    // Whether ^ stands at the start of the pattern or of a part of it.
+    fn isFirst(self, at usize) bool {
+        if at == 0 return true
+        at >= 2 && self.text[at - 2] == 92 && (self.text[at - 1] == 40 || self.text[at - 1] == 124)
+    }
+
+    fn isLast(self) bool {
+        self.left() == 1 || self.left() > 2 && self.here(1) == 92 && (self.here(2) == 41 || self.here(2) == 124)
+    }
+
+    // The start and the end of a line can be repeated, which makes them optional or changes nothing. Behind
+    // the edges of words such signs are left out in languages with characters of several bytes.
+    fn repeatsPlace(&self, atom usize, fresh bool, wide bool) usize {
+        var found = atom
+        const what = self.nodes[atom].A
+        while self.left() > 0 && self.wrong.IsEmpty() {
+            const start = self.at
+            if !self.skipLoose() return found
+            if !fresh { discard self.warnings.Pop() }
+            if wide && what != LineStart && what != LineEnd { continue }
+            self.at = start
+            const before = len(self.nodes)
+            // One sign at a time, so that each gets its warning.
+            found = self.repeat(found)
+            if len(self.nodes) == before return found
+        }
+        found
+    }
+
+    // Leaves out a sign of repetition that has nothing before it, and warns.
+    fn skipLoose(&self) bool {
+        const byte = self.here(0)
+        if byte == 42 || byte == 43 || byte == 63 {
+            var line = kernel.New()
+            line.Push(byte)
+            line.AddText(" at start of expression")
+            self.warnings.Push($line)
+            self.at += 1
+            return true
+        }
+        if byte != 123 return false
+        var low usize = 0
+        var high usize = 0
+        if !self.interval(&low, &high) return false
+        self.warnings.Push($kernel.FromText("{...} at start of expression"))
+        self.wrong.IsEmpty()
+    }
+
+    // Reads a number of times such as {2,5}. False leaves the place as it was.
+    fn interval(&self, &low usize, &high usize) bool {
+        const start = self.at
+        self.skipMark()
+        const from = self.at
+        low = self.number()
+        const some = self.at > from
+        high = low + 0
+        if self.here(0) == 44 && self.left() > 0 {
+            self.at += 1
+            const next = self.at
+            high = self.number()
+            if self.at == next { high = endless }
+        } else {
+            if !some {
+                self.at = start
+                return false
+            }
+        }
+        if !self.isMark(125) {
+            self.at = start
+            return false
+        }
+        self.skipMark()
+        if high != endless && low > high {
+            discard self.fail(badContent)
+            return true
+        }
+        if low > mostTimes || high != endless && high > mostTimes { discard self.fail(tooBig) }
+        true
+    }
+
+    fn number(&self) usize {
+        var value usize = 0
+        while self.left() > 0 && self.here(0) >= 48 && self.here(0) <= 57 {
+            if value < 100000 { value = value * 10 + usize.From(self.here(0) - 48) }
+            self.at += 1
+        }
+        value
+    }
+
+    fn repeats(&self, atom usize) usize {
+        var found = atom
+        while self.left() > 0 && self.wrong.IsEmpty() {
+            const more = self.repeat(found)
+            if more == found return found
+            found = more
+        }
+        found
+    }
+
+    // Reads one sign of repetition. Without one the part stays as it is.
+    fn repeat(&self, atom usize) usize {
+        var low usize = 0
+        var high usize = endless
+        if self.here(0) == 42 {
+            self.at += 1
+        } else if self.isMark(43) {
+            self.skipMark()
+            low = 1
+        } else if self.isMark(63) {
+            self.skipMark()
+            high = 1
+        } else if self.isMark(123) {
+            if !self.interval(&low, &high) {
+                if self.rules.Extended return atom
+                return self.fail(self.badInterval())
+            }
+        } else {
+            return atom
+        }
+        self.node(Node { Kind = Repeat A = atom B = low C = high })
+    }
+
+    // What is wrong with an interval of the plain syntax.
+    fn badInterval(self) String {
+        var at = self.at + 2
+        while at + 1 < len(self.text) {
+            if self.text[at] == 92 && self.text[at + 1] == 125 return badContent
+            at += 1
+        }
+        "Unmatched \\{"
+    }
+
+    fn letter(&self, language kernel.Language) usize {
+        if !language.Wide {
+            self.at += 1
+            return self.node(Node { Kind = Letter A = usize.From(self.text[self.at - 1]) })
+        }
+        const rune = kernel.Decode(self.text, self.at, len(self.text))
+        if rune.Size == 0 {
+            self.at += 1
+            return self.node(Node { Kind = Broken A = usize.From(self.text[self.at - 1]) })
+        }
+        self.at += rune.Size
+        self.node(Node { Kind = Letter A = usize.From(rune.Code) })
+    }
+
+    fn atom(&self, language kernel.Language, depth usize, fresh bool) usize {
+        const byte = self.here(0)
+        if self.isMark(40) {
+            self.skipMark()
+            const number = self.groups
+            self.groups += 1
+            self.done.Push(false)
+            const inner = self.alternatives(language, depth + 1)
+            if !self.wrong.IsEmpty() return inner
+            if !self.isMark(41) return self.fail(badGroup)
+            self.skipMark()
+            self.done[number] = true
+            return self.node(Node { Kind = Group A = inner B = number })
+        }
+        if byte == 46 {
+            self.at += 1
+            return self.node(Node { Kind = AnyLetter })
+        }
+        if byte == 91 return self.bracket(language)
+        if byte != 92 return self.letter(language)
+        if self.left() == 1 return self.fail("Trailing backslash")
+        const next = self.here(1)
+        if !self.rules.Extended && !fresh && next == 123 return self.fail(self.badInterval())
+        self.at += 1
+        match next {
+            119: { return self.kind(1 << 2, true, false) }
+            87: { return self.kind(1 << 2, true, true) }
+            115: { return self.kind(1 << 5, false, false) }
+            83: { return self.kind(1 << 5, false, true) }
+            98: { return self.place(WordEdge) }
+            66: { return self.place(NoWordEdge) }
+            60: { return self.place(WordStart) }
+            62: { return self.place(WordEnd) }
+            96: { return self.place(LineStart) }
+            39: { return self.place(LineEnd) }
+            _: {}
+        }
+        if next >= 49 && next <= 57 {
+            const number = self.before + usize.From(next - 49)
+            if number >= len(self.done) || !self.done[number] return self.fail("Invalid back reference")
+            self.at += 1
+            self.again = true
+            return self.node(Node { Kind = Again A = number })
+        }
+        self.letter(language)
+    }
+
+    fn place(&self, what usize) usize {
+        self.at += 1
+        self.node(Node { Kind = Place A = what })
+    }
+
+    fn kind(&self, kinds u32, underscore bool, not bool) usize {
+        self.at += 1
+        var set = emptySet()
+        set.Kinds = kinds
+        set.Not = not
+        if underscore { set.addRange(95, 95) }
+        self.sets.Push($set)
+        self.node(Node { Kind = OneOf A = len(self.sets) - 1 })
+    }
+
+    // A set such as [^a-z[:digit:]].
+    fn bracket(&self, language kernel.Language) usize {
+        self.at += 1
+        if self.left() == 0 return self.fail("Invalid regular expression")
+        const start = self.at
+        var set = emptySet()
+        if self.here(0) == 94 {
+            set.Not = true
+            self.at += 1
+        }
+        var first = true
+        while first || self.left() == 0 || self.here(0) != 93 {
+            if self.left() == 0 return self.fail(badBracket)
+            first = false
+            var low u32 = 0
+            var single = true
+            if self.here(0) == 91 && (self.here(1) == 58 || self.here(1) == 46 || self.here(1) == 61) && self.left() > 1 {
+                const sign = self.here(1)
+                const from = self.at + 2
+                var end = from
+                while end + 1 < len(self.text) && (self.text[end] != sign || self.text[end + 1] != 93) { end += 1 }
+                if end + 1 >= len(self.text) return self.fail(badBracket)
+                self.at = end + 2
+                if sign == 58 {
+                    var kind = kindOf(self.text.Part(from, end))
+                    if kind < 0 return self.fail("Invalid character class name")
+                    // Without case, large and small letters are all letters.
+                    if self.rules.AnyCase && (kind == 3 || kind == 4) { kind = 0 }
+                    set.Kinds = set.Kinds | kindBit(kind)
+                    single = false
+                } else {
+                    const rune = self.one(language, from, end)
+                    if from == end || rune.Size != end - from return self.fail(badLetter)
+                    // GNU knows no names of letters outside ASCII, and their equals only by the order of a language.
+                    if rune.Code > 127 && language.Wide && (sign == 46 || !language.Orders()) return self.fail(badLetter)
+                    low = rune.Code
+                    single = sign == 46
+                    if !single { set.Equals.Push(low) }
+                }
+            } else {
+                const rune = self.one(language, self.at, len(self.text))
+                low = rune.Code
+                self.at += rune.Size
+            }
+            if self.here(0) != 45 || self.left() < 2 || self.here(1) == 93 {
+                if single { set.addRange(low, low) }
+                continue
+            }
+            if !single return self.fail(badRange)
+            self.at += 1
+            var high u32 = 0
+            if self.here(0) == 91 && (self.here(1) == 58 || self.here(1) == 46 || self.here(1) == 61) {
+                if self.here(1) != 46 return self.fail(badRange)
+                const from = self.at + 2
+                var end = from
+                while end + 1 < len(self.text) && (self.text[end] != 46 || self.text[end + 1] != 93) { end += 1 }
+                if end + 1 >= len(self.text) return self.fail(badBracket)
+                const rune = self.one(language, from, end)
+                if from == end || rune.Size != end - from || rune.Code > 127 && language.Wide return self.fail(badLetter)
+                high = rune.Code
+                self.at = end + 2
+            } else {
+                const rune = self.one(language, self.at, len(self.text))
+                high = rune.Code
+                self.at += rune.Size
+            }
+            if (low > 127 || high > 127) && language.Wide && !language.Orders() return self.fail(badLetter)
+            const orders = language.Wide && language.Orders()
+            // Without case, a range has to be a good one between the large letters.
+            const small = language.Upper(low) if self.rules.AnyCase else low
+            const large = language.Upper(high) if self.rules.AnyCase else high
+            const good = language.Between(small, large, small) if orders else small <= large
+            if !good return self.fail(badRange)
+            if language.Wide {
+                low = small
+                high = large
+            }
+            if orders { set.addSpan(low, high) } else { set.addRange(low, high) }
+            if self.here(0) == 45 && self.left() > 1 && self.here(1) != 93 return self.fail(badRange)
+        }
+        if self.at - start > 1 && self.text[start] == 58 && self.text[self.at - 1] == 58 {
+            return self.fail("character class syntax is [[:space:]], not [:space:]")
+        }
+        self.at += 1
+        self.sets.Push($set)
+        self.node(Node { Kind = OneOf A = len(self.sets) - 1 })
+    }
+
+    // One character of a set. Bytes that are none count as characters that no text holds.
+    fn one(self, language kernel.Language, from usize, to usize) kernel.Rune {
+        if from == to return kernel.Rune { Code = 0 Size = 0 }
+        if language.Wide {
+            const rune = kernel.Decode(self.text, from, to)
+            if rune.Size > 0 return rune
+            return kernel.Rune { Code = 0xffffff00 | u32.From(self.text[from]) Size = 1 }
+        }
+        kernel.Rune { Code = u32.From(self.text[from]) Size = 1 }
+    }
+}
+
+// The place of a name in the list of kinds, or a number below zero.
+// The bit of a kind in a set.
+fn kindBit(kind i32) u32 {
+    const shift = u32.From(kind) else 0
+    const one u32 = 1
+    one << shift
+}
+
+fn kindOf(name kernel.Block) i32 {
+    const all = kernel.FromText(kindNames)
+    var at usize = 0
+    var kind i32 = 0
+    while at < len(all) {
+        const end = kernel.Find(all, at, len(all), 32)
+        if end - at == len(name) && kernel.Compare(all, at, end, name, 0, len(name)) == 0 return kind
+        at = end + 1
+        kind += 1
+    }
+    - 1
+}

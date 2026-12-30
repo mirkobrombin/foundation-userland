@@ -1,0 +1,10 @@
+package userland.program.grep
+
+import userland.base
+import userland.text
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("grep")
+    const code = text.Grep(&call, words)
+    base.Finish(&call, code, 2)
+}

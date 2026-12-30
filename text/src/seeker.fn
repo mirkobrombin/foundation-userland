@@ -1,0 +1,661 @@
+package userland.text
+
+import std.array
+import userland.base
+import userland.kernel
+import userland.regex
+
+const part usize = 98304
+
+// The part of a file that is in memory, and what was found so far.
+struct sheet {
+    text kernel.Block
+    // Where looking for matches goes on, and the end of the last whole line.
+    from usize
+    limit usize
+    // The end of the last line that was written. Lines behind it can still be written as context.
+    shown usize
+    any bool
+    // The place in the file of the first byte in memory.
+    base u64
+    // The lines that ended before `counted`.
+    lines u64
+    counted usize
+    // Lines to write after the last match.
+    pending u64
+    selected u64
+    // The file holds a zero byte. Matches from there on are not written.
+    zeros bool
+    // A line was left out, since it is no text.
+    odd bool
+    // Everything in memory is text, or nobody asked yet.
+    clean bool
+    asked bool
+    // Lines written from this part.
+    many usize
+    hidden bool
+    done bool
+    // How wide numbers are.
+    width usize
+    offsetWidth usize
+    // The end of the last line that was selected.
+    after u64
+}
+
+fn newSheet() sheet {
+    sheet {
+        text = kernel.New() from = 0 limit = 0 shown = 0 any = false base = 0 lines = 0 counted = 0 pending = 0
+        selected = 0 zeros = false odd = false clean = false asked = false many = 0 hidden = false done = false width = 0 offsetWidth = 0 after = 0
+    }
+}
+
+// Goes through files and writes what matches.
+struct seeker {
+    rules grepRules
+    looks looks
+    output kernel.Facts
+    screen bool
+    nothing bool
+    // Lines are written as they are, with nothing before or around them.
+    isPlain bool
+    sheet sheet
+    found bool
+    failed bool
+    // Something was written, so a separator can follow.
+    used bool
+    stop bool
+    // The folders that hold the one that is read now.
+    above array.Array<kernel.Facts>
+}
+
+methods seeker {
+    fn finish(&self, &out base.Writer, &call base.Call) i32 {
+        out.Flush()
+        if out.Failed != 0 {
+            call.WarnCode("write error", out.Failed)
+            return 2
+        }
+        if self.stop return 0
+        if self.failed return 2
+        0 if self.found else 1
+    }
+
+    fn warn(&self, &out base.Writer, &call base.Call, name kernel.Block, code i32) void {
+        self.failed = true
+        if self.rules.silent return
+        out.Flush()
+        var line = name.Copy()
+        line.AddText(": ")
+        line.AddText(kernel.Message(code))
+        call.Warn(line)
+    }
+
+    fn leavesOut(self, call base.Call, name kernel.Block, folder bool, given bool) bool {
+        if folder return isLeftOut(self.rules.inside, call.Language, name, given)
+        isLeftOut(self.rules.files, call.Language, name, given)
+    }
+
+    // Looks at a file or folder that was named.
+    fn given(&self, &out base.Writer, &call base.Call, &pattern regex.Regex, name kernel.Block, implied bool) void {
+        if base.IsInput(name) {
+            const label = self.rules.label.Copy()
+            const file = call.In
+            self.file(&out, &call, &pattern, file, label, true, false)
+            return
+        }
+        const folder = self.rules.folders == enterFolders && isFolder(call, name)
+        if !implied {
+            if self.leavesOut(call, name, folder, true) return
+        }
+        if self.rules.folders != readFolders || self.rules.devices == skipFolders {
+            // A device or a pipe could wait for ever, so it is not opened when nobody wants it.
+            match kernel.AboutName(call.Folder, name, true) {
+                Ok(facts): {
+                    if facts.IsFolder() && self.rules.folders == skipFolders return
+                    if isDevice(facts) && self.rules.devices == skipFolders return
+                }
+                Err(_): {}
+            }
+        }
+        if folder {
+            const file = kernel.Open(call.Folder, name, kernel.OnlyFolder, 0) else code {
+                self.warn(&out, &call, name, code)
+                return
+            }
+            const shown = kernel.New() if implied else name.Copy()
+            self.folder(&out, &call, &pattern, file, shown)
+            return
+        }
+        const file = kernel.Open(call.Folder, name, kernel.ReadOnly, 0) else code {
+            self.warn(&out, &call, name, code)
+            return
+        }
+        self.file(&out, &call, &pattern, file, name, false, false)
+        discard kernel.Close(file)
+    }
+
+    // Looks at all files in a folder, and closes it.
+    fn folder(&self, &out base.Writer, &call base.Call, &pattern regex.Regex, file i32, name kernel.Block) void {
+        const facts = kernel.About(file) else { kernel.NoFacts() }
+        for one in self.above {
+            if one.SameFile(facts) {
+                discard kernel.Close(file)
+                if self.rules.silent return
+                out.Flush()
+                var line = name.Copy()
+                line.AddText(": warning: recursive directory loop")
+                call.Warn(line)
+                return
+            }
+        }
+        const listing = kernel.ListAll(file) else code {
+            self.warn(&out, &call, name, code)
+            discard kernel.Close(file)
+            return
+        }
+        self.above.Push(facts)
+        for entry in listing.Entries {
+            if self.stop { break }
+            const short = listing.Name(entry)
+            if short[0] == 46 && (len(short) == 1 || len(short) == 2 && short[1] == 46) { continue }
+            var kind = u32.From(entry.Kind) << 12
+            if kind == 0 {
+                const what = kernel.AboutName(file, short, false) else { kernel.NoFacts() }
+                kind = what.Kind()
+            }
+            if kind == 0xa000 {
+                if !self.rules.follow { continue }
+                const what = kernel.AboutName(file, short, true) else { kernel.NoFacts() }
+                kind = what.Kind()
+            }
+            const isInner = kind == 0x4000
+            if self.leavesOut(call, short, isInner, false) { continue }
+            // Devices inside folders are read only when that was asked for.
+            const device = kind == 0x1000 || kind == 0x2000 || kind == 0x6000 || kind == 0xc000
+            if device && self.rules.devices != asText { continue }
+            var path = name.Copy()
+            if !path.IsEmpty() && path[len(path) - 1] != 47 { path.Push(47) }
+            path.Add(short)
+            const inner = kernel.Open(file, short, kernel.OnlyFolder if isInner else kernel.ReadOnly, 0) else code {
+                self.warn(&out, &call, path, code)
+                continue
+            }
+            if isInner {
+                self.folder(&out, &call, &pattern, inner, path)
+                continue
+            }
+            self.file(&out, &call, &pattern, inner, path, false, true)
+            discard kernel.Close(inner)
+        }
+        discard self.above.Pop()
+        discard kernel.Close(file)
+    }
+
+    fn file(&self, &out base.Writer, &call base.Call, &pattern regex.Regex, file i32, name kernel.Block, input bool, deep bool) void {
+        const facts = kernel.About(file) else code {
+            self.warn(&out, &call, name, code)
+            return
+        }
+        if facts.IsFolder() && self.rules.folders == skipFolders return
+        if isDevice(facts) && self.rules.devices == skipFolders return
+        const loud = !self.rules.quiet && !self.rules.count && self.rules.list == listNothing && !self.nothing
+        if loud && self.rules.most > 1 && facts.IsFile() && self.output.SameFile(facts) {
+            // A file that grows while it is read would never end.
+            if !self.rules.silent {
+                out.Flush()
+                var line = name.Copy()
+                line.AddText(": input file is also the output")
+                call.Warn(line)
+            }
+            self.failed = true
+            return
+        }
+        var text = replace self.sheet.text with kernel.New()
+        text.Clear()
+        self.sheet = newSheet()
+        self.sheet.text = $text
+        self.sheet.hidden = !loud
+        self.sheet.width = widthOf(facts.Size + 1) if facts.IsFile() else 19
+        self.sheet.offsetWidth = widthOf(facts.Size) if facts.IsFile() else 19
+        const code = self.look(&out, &call, &pattern, file, name, facts)
+        if code != 0 { self.warn(&out, &call, name, code) }
+        const matched = self.sheet.selected > 0
+        if matched { self.found = true }
+        if self.rules.quiet {
+            // With a number of lines, GNU goes on until it has found them.
+            if matched && (self.rules.most == noLimit || self.sheet.selected >= self.rules.most) { self.stop = true }
+            return
+        }
+        if self.rules.count && self.rules.list == listNothing {
+            if self.rules.names {
+                self.addName(&out, name)
+                if self.rules.zeroNames { out.Held.Push(0) } else { self.addMark(&out, 58) }
+            }
+            out.Held.AddNumber(self.sheet.selected, 0)
+            out.Held.Push(10)
+            self.pass(&out)
+        }
+        if self.sheet.odd && self.rules.binary == tellBinary {
+            out.Flush()
+            var line = name.Copy()
+            line.AddText(": binary file matches")
+            call.Warn(line)
+        }
+        if self.rules.list == listMatching && matched || self.rules.list == listOthers && !matched {
+            self.addName(&out, name)
+            out.Held.Push(0 if self.rules.zeroNames else 10)
+            self.pass(&out)
+        }
+        if input && facts.IsFile() && self.sheet.selected >= self.rules.most && !self.readsOn() {
+            // Whoever reads the input next goes on after the last line that was selected.
+            discard kernel.SeekTo(file, self.sheet.after, kernel.FromStart)
+        }
+    }
+
+    // Reads a file to its end, or until enough was found. Returns the number of an error, or 0.
+    fn look(&self, &out base.Writer, &call base.Call, &pattern regex.Regex, file i32, name kernel.Block, facts kernel.Facts) i32 {
+        var start u64 = 0
+        if facts.IsFile() {
+            const place = kernel.Seek(file, 0, kernel.FromNow) else { 0 }
+            start = place
+        }
+        self.sheet.after = start
+        var ended = false
+        var first = true
+        while !ended {
+            const had = len(self.sheet.text)
+            if self.screen || self.rules.buffered { out.Flush() }
+            const size = kernel.Read(file, &self.sheet.text, part) else code { return code }
+            if size == 0 {
+                ended = true
+                if had == self.sheet.limit { break }
+                self.sheet.text.Push(self.rules.end)
+            }
+            const all = len(self.sheet.text)
+            if self.rules.binary != asText {
+                if self.rules.end != 0 && !self.sheet.zeros {
+                    self.sheet.zeros = kernel.Find(self.sheet.text, had, all, 0) < all ||
+                        first && hasHole(file, facts, start + u64.From(all))
+                    if self.sheet.zeros && self.rules.binary == skipBinary {
+                        self.sheet.selected = 0
+                        return 0
+                    }
+                }
+                // Zero bytes end lines in a file that is no text.
+                if self.sheet.zeros {
+                    const start = self.sheet.limit
+                    self.sheet.text.Swap(start, all, 0, self.rules.end)
+                }
+            }
+            first = false
+            const last = kernel.FindLast(self.sheet.text, had, all, self.rules.end)
+            if last == all { continue }
+            self.sheet.limit = last + 1
+            self.sheet.many = 0
+            self.sheet.asked = !call.Language.Wide || self.rules.binary == asText
+            self.sheet.clean = self.sheet.asked
+            self.search(&out, &pattern, name, start)
+            if self.sheet.done {
+                if self.readsOn() && self.rules.most > 0 && !self.sheet.zeros return self.rest(file, facts)
+                return 0
+            }
+            self.forget()
+        }
+        0
+    }
+
+    // With -l or -L and a number of lines, GNU reads a file to its end and tells about zero bytes in it.
+    fn readsOn(self) bool { self.rules.list != listNothing && !self.rules.quiet && self.rules.most != noLimit }
+
+    fn rest(&self, file i32, facts kernel.Facts) i32 {
+        const looks = self.rules.binary != asText && self.rules.end != 0
+        if !looks && facts.IsFile() {
+            discard kernel.SeekTo(file, 0, kernel.FromEnd)
+            return 0
+        }
+        while true {
+            self.sheet.text.Clear()
+            const size = kernel.Read(file, &self.sheet.text, part) else code { return code }
+            if size == 0 return 0
+            if looks && kernel.Find(self.sheet.text, 0, size, 0) < size {
+                if self.rules.binary == skipBinary { self.sheet.selected = 0 } else { self.sheet.odd = true }
+            }
+        }
+        0
+    }
+
+    // Drops the lines from memory that nothing needs any more.
+    fn forget(&self) void {
+        var keep = self.sheet.limit
+        if self.rules.before > 0 && !self.sheet.hidden {
+            const low = self.sheet.shown if self.sheet.any else 0
+            keep = self.back(keep, low, self.rules.before)
+        }
+        if keep == 0 return
+        if self.rules.numbers {
+            self.countTo(keep)
+        }
+        const gone = keep - self.sheet.text.Spare(keep)
+        self.sheet.base += u64.From(gone)
+        self.sheet.text.DropFirst(gone)
+        self.sheet.limit -= gone
+        self.sheet.from = self.sheet.limit
+        self.sheet.counted = self.sheet.counted - gone if self.sheet.counted > gone else 0
+        if self.sheet.any {
+            // Lines before the ones in memory were left out when the last one that was written is gone.
+            if self.sheet.shown >= keep { self.sheet.shown -= gone } else { self.sheet.any = false }
+        }
+    }
+
+    fn countTo(&self, place usize) void {
+        if place <= self.sheet.counted return
+        self.sheet.lines += kernel.Count(self.sheet.text, self.sheet.counted, place, self.rules.end)
+        self.sheet.counted = place
+    }
+
+    // The start of the line that stands some lines before a place, but not before `low`.
+    fn back(self, place usize, low usize, lines u64) usize {
+        var at = place
+        var left = lines
+        while left > 0 && at > low {
+            const last = kernel.FindLast(self.sheet.text, low, at - 1, self.rules.end)
+            at = low if last == at - 1 else last + 1
+            left -= 1
+        }
+        at
+    }
+
+    fn search(&self, &out base.Writer, &pattern regex.Regex, name kernel.Block, start u64) void {
+        var at = self.sheet.from
+        const limit = self.sheet.limit
+        if self.rules.count && self.rules.list == listNothing && self.rules.most == noLimit {
+            const lines = pattern.Count(self.sheet.text, at, limit)
+            if self.rules.invert {
+                self.sheet.selected += kernel.Count(self.sheet.text, at, limit, self.rules.end) - lines
+            } else {
+                self.sheet.selected += lines
+            }
+            if self.nothing && self.sheet.selected > 0 { self.sheet.done = true }
+            return
+        }
+        while at < limit && !self.sheet.done && self.sheet.selected < self.rules.most {
+            const place = pattern.Search(self.sheet.text, at, limit)
+            var from = limit
+            var to = limit
+            if place < limit {
+                const last = kernel.FindLast(self.sheet.text, at, place, self.rules.end)
+                from = at if last == place else last + 1
+                to = kernel.Find(self.sheet.text, place, limit, self.rules.end) + 1
+            }
+            if self.rules.invert {
+                const reached = self.others(&out, &pattern, name, at, from)
+                if self.sheet.selected >= self.rules.most {
+                    at = reached
+                    break
+                }
+            } else {
+                if place < limit { self.take(&out, &pattern, name, from, to) }
+            }
+            at = to
+        }
+        self.sheet.after = start + self.sheet.base + u64.From(at)
+        if self.sheet.hidden {
+            if self.sheet.selected >= self.rules.most { self.sheet.done = true }
+            return
+        }
+        if self.sheet.selected >= self.rules.most {
+            const more = self.sheet.pending
+            self.around(&out, &pattern, name, limit)
+            if self.sheet.pending == 0 || more == 0 { self.sheet.done = true }
+            return
+        }
+        self.around(&out, &pattern, name, limit)
+    }
+
+    // Selects all lines between two places. Returns the end of the last one.
+    fn others(&self, &out base.Writer, &pattern regex.Regex, name kernel.Block, from usize, to usize) usize {
+        if from == to return to
+        const plain = self.isPlain && self.rules.most == noLimit && !self.sheet.zeros && self.isText(from, to)
+        if plain {
+            self.sheet.selected += 1
+            out.Held.AddPart(self.sheet.text, from, to)
+            out.Pass()
+            return to
+        }
+        var at = from
+        while at < to && !self.sheet.done && self.sheet.selected < self.rules.most {
+            const end = kernel.Find(self.sheet.text, at, to, self.rules.end) + 1
+            self.take(&out, &pattern, name, at, end)
+            at = end
+        }
+        at
+    }
+
+    fn take(&self, &out base.Writer, &pattern regex.Regex, name kernel.Block, from usize, to usize) void {
+        self.sheet.selected += 1
+        if self.isPlain && !self.sheet.zeros {
+            if !self.sheet.clean && self.isOdd(from, to) return
+            out.Held.AddPart(self.sheet.text, from, to)
+            out.Pass()
+            return
+        }
+        if self.sheet.hidden {
+            const goesOn = self.rules.count || self.rules.quiet && self.rules.most != noLimit
+            if !goesOn || self.rules.list != listNothing || self.nothing { self.sheet.done = true }
+            if self.readsOn() && self.sheet.zeros { self.sheet.odd = true }
+            return
+        }
+        if self.sheet.zeros {
+            self.used = true
+            self.sheet.odd = true
+            // With a number of lines, the rest of them is still looked for.
+            if self.rules.most == noLimit { self.sheet.done = true }
+            return
+        }
+        self.around(&out, &pattern, name, from)
+        const low = self.sheet.shown if self.sheet.any else 0
+        const start = self.back(from, low, self.rules.before) if self.rules.before > 0 else from
+        if self.rules.context && self.used && self.rules.separated && (!self.sheet.any || self.sheet.shown != start) {
+            self.looks.start(&out.Held, self.looks.mark)
+            out.Held.Add(self.rules.separator)
+            self.looks.end(&out.Held, self.looks.mark)
+            out.Held.Push(10)
+        }
+        var at = start
+        while at < from {
+            const end = kernel.Find(self.sheet.text, at, from, self.rules.end) + 1
+            self.line(&out, &pattern, name, at, end, 45)
+            at = end
+        }
+        self.line(&out, &pattern, name, from, to, 58)
+        self.used = true
+        self.sheet.pending = self.rules.after
+    }
+
+    // Writes the lines after the last match, up to a place.
+    fn around(&self, &out base.Writer, &pattern regex.Regex, name kernel.Block, to usize) void {
+        if self.sheet.pending == 0 return
+        if !self.sheet.any {
+            self.sheet.any = true
+            self.sheet.shown = 0
+        }
+        while self.sheet.pending > 0 && self.sheet.shown < to {
+            const at = self.sheet.shown
+            const end = kernel.Find(self.sheet.text, at, to, self.rules.end) + 1
+            // A line that is no text stays the next one, as with GNU, but it counts.
+            self.line(&out, &pattern, name, at, end, 45)
+            self.sheet.pending -= 1
+        }
+    }
+
+    // Writes one line with what stands before it. `mark` is : for a match and - for the lines around it.
+    fn line(&self, &out base.Writer, &pattern regex.Regex, name kernel.Block, from usize, to usize, mark u8) void {
+        const end = to - 1
+        if self.rules.only {
+            // Only lines with a match have parts to show, and these are the ones around when the others count.
+            if (mark == 58) != self.rules.invert { self.parts(&out, &pattern, name, from, end, mark) }
+            self.sheet.shown = to
+            self.sheet.any = true
+            return
+        }
+        if !self.sheet.clean && self.isOdd(from, end) return
+        self.head(&out, name, from, to, mark, end > from)
+        const plain = self.looks.line.IsEmpty() && self.looks.contextLine.IsEmpty() &&
+            (mark == 58) == self.rules.invert
+        if !self.looks.on || plain {
+            out.Held.AddPart(self.sheet.text, from, to)
+        } else {
+            self.colored(&out, &pattern, from, end, mark)
+            out.Held.Push(self.rules.end)
+        }
+        self.sheet.shown = to
+        self.sheet.any = true
+        if self.rules.numbers {
+            // The line itself needs no counting.
+            self.sheet.counted = to
+            self.sheet.lines += 1
+        }
+        self.pass(&out)
+    }
+
+    // Whether everything in memory is text.
+    fn isClean(&self) bool {
+        if !self.sheet.asked {
+            self.sheet.asked = true
+            self.sheet.clean = kernel.IsUtf8(self.sheet.text, 0, self.sheet.limit)
+        }
+        self.sheet.clean
+    }
+
+    // Whether a part of the memory is what the language calls text.
+    fn isText(&self, from usize, to usize) bool {
+        if !self.sheet.asked {
+            // When much is written it is faster to look at everything at once.
+            self.sheet.many += to - from + 64
+            if self.sheet.many > self.sheet.limit / 2 { discard self.isClean() }
+        }
+        self.sheet.clean || self.rules.binary == asText || kernel.IsUtf8(self.sheet.text, from, to)
+    }
+
+    // Whether a line is no text. It is told about at the end.
+    fn isOdd(&self, from usize, to usize) bool {
+        if self.isText(from, to) return false
+        self.sheet.odd = true
+        true
+    }
+
+    fn parts(&self, &out base.Writer, &pattern regex.Regex, name kernel.Block, from usize, end usize, mark u8) void {
+        const color = self.looks.found.Copy() if mark == 58 else self.looks.contextMatch.Copy()
+        var at = from
+        while at <= end {
+            const span = pattern.Locate(self.sheet.text, from, end, at)
+            if !span.Some return
+            if span.From == span.To {
+                at = span.To + 1
+                continue
+            }
+            at = span.To
+            if !self.sheet.clean && self.isOdd(span.From, span.To) { continue }
+            self.head(&out, name, span.From, span.To, mark, true)
+            self.looks.start(&out.Held, color)
+            out.Held.AddPart(self.sheet.text, span.From, span.To)
+            self.looks.end(&out.Held, color)
+            out.Held.Push(self.rules.end)
+            self.pass(&out)
+        }
+    }
+
+    fn colored(&self, &out base.Writer, &pattern regex.Regex, from usize, end usize, mark u8) void {
+        const selected = mark == 58
+        const usual = selected != (self.rules.invert && self.looks.turned)
+        const whole = self.looks.line.Copy() if usual else self.looks.contextLine.Copy()
+        const color = self.looks.found.Copy() if selected else self.looks.contextMatch.Copy()
+        var written = from
+        if selected != self.rules.invert && !color.IsEmpty() {
+            var at = from
+            while at <= end {
+                const span = pattern.Locate(self.sheet.text, from, end, at)
+                if !span.Some { break }
+                if span.From == span.To {
+                    at = span.To + 1
+                    continue
+                }
+                at = span.To
+                self.looks.start(&out.Held, whole)
+                out.Held.AddPart(self.sheet.text, written, span.From)
+                self.looks.start(&out.Held, color)
+                out.Held.AddPart(self.sheet.text, span.From, span.To)
+                self.looks.end(&out.Held, color)
+                written = span.To
+            }
+        }
+        if written < end {
+            self.looks.start(&out.Held, whole)
+            out.Held.AddPart(self.sheet.text, written, end)
+            self.looks.end(&out.Held, whole)
+        }
+    }
+
+    fn head(&self, &out base.Writer, name kernel.Block, from usize, to usize, mark u8, filled bool) void {
+        if self.rules.names {
+            self.addName(&out, name)
+            if self.rules.zeroNames { out.Held.Push(0) } else { self.addMark(&out, mark) }
+        }
+        if self.rules.numbers {
+            const width = self.sheet.width if self.rules.tab else 0
+            self.countTo(from)
+            self.looks.start(&out.Held, self.looks.number)
+            out.Held.AddNumber(self.sheet.lines + 1, width)
+            self.looks.end(&out.Held, self.looks.number)
+            self.addMark(&out, mark)
+        }
+        if self.rules.offsets {
+            const width = self.sheet.offsetWidth if self.rules.tab else 0
+            self.looks.start(&out.Held, self.looks.offset)
+            out.Held.AddNumber(self.sheet.base + u64.From(from), width)
+            self.looks.end(&out.Held, self.looks.offset)
+            self.addMark(&out, mark)
+        }
+        if self.rules.tab && filled && (self.rules.names || self.rules.numbers || self.rules.offsets) {
+            out.Held.Push(9)
+        }
+    }
+
+    fn addName(&self, &out base.Writer, name kernel.Block) void {
+        self.looks.start(&out.Held, self.looks.name)
+        out.Held.Add(name)
+        self.looks.end(&out.Held, self.looks.name)
+    }
+
+    fn addMark(&self, &out base.Writer, mark u8) void {
+        self.looks.start(&out.Held, self.looks.mark)
+        out.Held.Push(mark)
+        self.looks.end(&out.Held, self.looks.mark)
+    }
+
+    fn pass(&self, &out base.Writer) void { if self.rules.buffered { out.Flush() } else { out.Pass() } }
+}
+
+fn isDevice(facts kernel.Facts) bool {
+    const kind = facts.Kind()
+    kind == 0x1000 || kind == 0x2000 || kind == 0x6000 || kind == 0xc000
+}
+
+// The width of numbers for a file, so that they stay in columns.
+fn widthOf(value u64) usize {
+    var many usize = 1
+    var left = value
+    while left > 9 {
+        left = left / 10
+        many += 1
+    }
+    many
+}
+
+// Whether a file leaves out a part that holds zeros only, after what was read.
+fn hasHole(file i32, facts kernel.Facts, read u64) bool {
+    if !facts.IsFile() || facts.Size <= read return false
+    const hole = kernel.SeekTo(file, read, kernel.ToHole) else { facts.Size }
+    discard kernel.SeekTo(file, read, kernel.FromStart)
+    hole < facts.Size
+}

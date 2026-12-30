@@ -271,7 +271,7 @@ touch 'x y'; ls --hyperlink=always 'x y'; mkdir 'd/é%'; ls --hyperlink=always d
 mkdir 'x y'; ls -C --quoting-style=shell-escape a 'x y'
 mkdir 'x y'; ls -l --quoting-style=shell-escape a 'x y'
 truncate -s 1000000 d/big; ls -l a d
-ls -lis a d | cut -d' ' -f 2-
+ls -lis a d | sed 's,^ *[0-9]* ,,; s,  *, ,g'
 LANG=C ls -l --time-style=posix-iso a
 LC_ALL= LANG=C.UTF-8 ls -l --time-style=posix-iso a
 LC_ALL=C.UTF-8 ls -l --time-style=posix-iso a
@@ -352,3 +352,4 @@ export TERM=xterm; python3 -c 'import pty, sys; pty.spawn(sys.argv[1:])' ls -w 2
 touch img1.jpg IMG2.JPG img3.JpG; LS_COLORS='*.jpg=01;35:*.jpg=01;35;46:*.JPG=01;35;46' ls -U1 --color=always img1.jpg IMG2.JPG img3.JpG; LS_COLORS='*.jpg=01;35;46:*.jpg=01;35:*.JPG=01;35;46' ls -U1 --color=always img1.jpg IMG2.JPG img3.JpG; LS_COLORS='*.jpg=01;35:*.JPG=01;35' ls -U1 --color=always img1.jpg IMG2.JPG img3.JpG
 mkdir gone; cd gone; rmdir ../gone; ls; echo $?; ls -la; echo $?; ls -R; echo $?
 export TERM=xterm; ln -s /dev/null u; mkdir D; mkfifo P; touch X R; chmod +x X; ln -s D ld; ln -s P lp; ln -s X lx; ln -s R lr; ln -s nn ln; ln -s u lu; ln -s ld ll; mkdir -m 1777 S; ln -s S ls; touch -h -d @981173106 *; for i in "" --group-directories-first -L -p -F --file-type; do ls $i -gn --time-style=+ --color; ls -gn --time-style=+ $i --color l*; done
+mkdir d; ln -s none d/l; ln -s ../a d/b; touch a; ls -L --hyperlink=always d 2>&1 | wc -l; ls --hyperlink d | wc -l; ls -L d; echo $?
