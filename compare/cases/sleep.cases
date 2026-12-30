@@ -1,0 +1,14 @@
+sleep
+sleep 0
+sleep 0.01 0.01s
+sleep x
+sleep 1x
+sleep -1
+sleep 0x.1p-3
+sleep 0m
+sleep 0 x y
+sleep 1e-3
+sleep -- 0
+timeout 0.2 sleep inf
+sleep .01d5
+sleep ''

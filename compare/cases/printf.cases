@@ -1,0 +1,59 @@
+every: enable -n printf
+printf
+printf '%s\n' a b
+printf '%d %s\n' 1 a 2
+printf '%5.2f|%-5d|%05d|%+d|% d|%x|%X|%#x|%o|%#o|%e|%g|%G|%a\n' 3.14159 42 42 42 42 255 255 255 8 8 12345.678 0.0001 1e20 1.5
+printf '%d\n' abc
+printf '%d\n' 12abc
+printf '%d\n' "'a"
+printf '%d\n' '"é'
+printf '%d\n' 99999999999999999999
+printf '%u\n' -1
+printf '%d\n' 0x1f 010
+printf '%i\n' ''
+printf '%b|%q\n' 'a\tb\0101\cfoo' 'x y'
+printf '%q\n' "it's" '' a 'a$b' $'\n'
+printf '%c%c\n' abc ''
+printf '%*d|%-*d|%.*f\n' 5 42 5 42 2 3.14159
+printf '%z\n'
+printf '%'
+printf '%5'
+printf 'a%%b\n'
+printf 'no format\n' a b
+printf '\x41\101\0101\u00e8\U0001f600\e\a\b\f\v\r' | od -c
+printf '%2$s %1$s\n' a b
+printf '%s %2$s\n' a b
+printf '%-10s|%10s|%.2s|\n' ab ab abc
+printf '%ld %lld %hd\n' 1 2 3
+printf "%'d\n" 1234567
+printf '\c'
+printf 'a\cb'
+printf '%s\n'
+printf '\uD800'
+printf '\u12'
+printf '\xg'
+printf '\8'
+printf '%d' 1.5
+printf '%f\n' 1e400 inf nan -inf
+printf '%5%|\n'
+printf '%#s\n' a
+printf '%0s\n' a
+printf '%+s\n' a
+printf '%.0f %.1f %.20f\n' 2.5 0.25 0.1
+printf '%Lf\n' 1
+printf '%s' a >/dev/full
+printf -- '%s\n' a
+printf --
+printf -x
+printf --foo
+printf '%f\n' "'a" 0x1p3 1,5 ' 3' '3 '
+printf '%d\n' ' 3' '3 ' +3 '- 3'
+printf '%x\n' -1
+printf '%.3d|%10.3d|%-10.3d|\n' 5 5 5
+printf '%#.3x\n' 5
+printf '%s %s\n' a b c
+touch a b; ln -s a l; ln a h; ln -s none n; for o in -e -f -d -h -L -s -r -w -x -b -c -p -S -g -u -k -O -G; do env test $o a; printf "$? "; test $o l; printf "$? "; test $o n; printf "$? "; test $o .; echo $?; done; test a -ef h; echo $?; test a -nt b; echo $?; test a -ot n; echo $?; test n -nt a; echo $?; test a -nt none; echo $?
+printf '6 7\n8 y' | factor
+printf '6\t7\0008 -1 9\n\n+3' | factor
+printf '' | factor
+printf '%d\cx' z; echo $?; printf 'a\cx' >/dev/full; echo $?; printf '%b' 'a\cb'; printf '%b%d' 'a\cb' z; echo $?; printf '%d%b' z 'a\cb'; echo $?; printf '%q|'; printf '%q|%q|' a; printf '%q|' ''

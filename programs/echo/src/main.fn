@@ -1,0 +1,10 @@
+package userland.program.echo
+
+import userland.base
+import userland.core
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("echo")
+    const code = core.Echo(&call, words)
+    base.Finish(&call, code, 1)
+}

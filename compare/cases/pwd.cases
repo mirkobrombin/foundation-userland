@@ -1,0 +1,4 @@
+every: enable -n pwd
+env pwd; ln -s . l; cd l; env pwd; pwd -L; pwd -P; pwd x; pwd -LP; PWD=/nope pwd -L; mkdir ../z; cd ../z; rmdir ../z; pwd
+mkdir z; cd z; rmdir ../z; env pwd; echo $?; pwd -L; echo $?; pwd -P
+mkdir -p a/b; cd a/b; PWD=$PWD/. pwd -L; PWD=$PWD/../b pwd -L; PWD=//tmp/o/a/b pwd -L; PWD= pwd -L; POSIXLY_CORRECT=1 env pwd; env -u PWD pwd -L; pwd -x; pwd --logical; pwd --physical a b

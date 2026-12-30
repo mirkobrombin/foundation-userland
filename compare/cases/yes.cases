@@ -1,0 +1,7 @@
+yes | head -2
+yes a b | head -2
+yes -- -x | head -1
+yes -x
+yes >/dev/full
+env yes a -x | head -1
+env yes -- a | head -1

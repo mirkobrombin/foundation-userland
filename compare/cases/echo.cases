@@ -1,0 +1,23 @@
+every: enable -n echo
+echo -n a b
+echo -e 'a\tb\c d'
+echo -E 'a\tb'
+echo -ne '\x41\0101\101\n'
+echo -nE a
+echo -nx a
+echo --
+echo -- -n
+echo -e '\e[0m\q\\\'
+POSIXLY_CORRECT=1 echo -e 'a\tb'
+POSIXLY_CORRECT=1 echo -n 'a\tb'
+echo -e '\xg \x \0 \08 \u00e8 \400 \0777 \x414'
+echo $?
+echo '6 7 8 y' | factor
+echo; $P '%u|' -1 18446744073709551616 -18446744073709551616
+echo; $P '%x|%X|%o|%#x|%#o|%i\n' 255 255 8 255 8 010
+echo $?; $P '%10b|%-10b|%.2b|\n' 'a\tb' ab abcd
+echo $?; $P '%d\n' 1x
+echo $?; $P '%d\n' 1.5; $P '%f\n' 1.5x; $P '%x\n' -1; $P '%c' é | od -c; $P '%5s|\n' é; $P '%.1s|\n' é | od -c; $P '%s\n' "$($P '\351')" | od -c; $P %s a >/dev/full
+echo $?; $P %d '1 2'; $P '%s\n%d\n' a 1 b 2x c; $P '%9999999999d' 1
+echo $?; $P '%.9999999999d' 1
+echo $?; $P '%2147483647d' 1 | wc -c; $P '%.40f\n' 0.1; $P '%.40g\n' 0.1; $P '%.0f %.0f %.0f\n' 0.5 1.5 2.5; $P '%La\n' 1; $P '%.3a %.0a %.1a %a %a %a\n' 1 1.999999999999 3.99 0 0.1 1e-4940; $P '%20a|%-20a|%020a|%+a\n' 1 1 1 1

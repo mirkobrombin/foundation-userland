@@ -1,0 +1,16 @@
+basename
+basename a/b
+basename a/b/
+basename /
+basename //
+basename ''
+basename a/b.c .c
+basename .c .c
+basename a b c
+basename -a a/b c/d
+basename -s .c a.c b/d.c
+basename -z a | od -c
+basename -as c abc
+basename a/b.c b.c
+basename a.c ''
+basename --suffix=.c x.c

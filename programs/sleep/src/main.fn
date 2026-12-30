@@ -1,0 +1,10 @@
+package userland.program.sleep
+
+import userland.base
+import userland.core
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("sleep")
+    const code = core.Sleep(&call, words)
+    base.Finish(&call, code, 1)
+}

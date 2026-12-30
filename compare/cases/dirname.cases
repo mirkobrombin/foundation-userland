@@ -1,0 +1,13 @@
+dirname
+dirname a/b
+dirname a/b/
+dirname /
+dirname //
+dirname //a
+dirname ''
+dirname a
+dirname a//b
+dirname /a /b/c
+dirname -z a/b | od -c
+dirname a//b//
+dirname ///a
