@@ -240,6 +240,67 @@ def text_cases(folder):
         yield "start: " + name, [name] + [word.format(**places) for word in words], null, 200
 
 
+def file_cases(folder):
+    """Commands that change files or ask about them. Before each run the files are made again."""
+    tree, spare = (os.path.join(folder, name) for name in ("tree", "spare"))
+    for number in range(66):
+        inner = os.path.join(tree, str(number % 6), str(number))
+        os.makedirs(inner)
+        for index in range(50):
+            open(os.path.join(inner, f"{index}.txt"), "w").close()
+    names = [os.path.join(folder, "names", str(number)) for number in range(3000)]
+    links = [os.path.join(folder, "links", str(number)) for number in range(3000)]
+    os.mkdir(os.path.dirname(links[0]))
+    for name, link in zip(names, links):
+        os.symlink(name, link)
+
+    def empty():
+        shutil.rmtree(os.path.dirname(names[0]), ignore_errors=True)
+        os.mkdir(os.path.dirname(names[0]))
+
+    def folders():
+        empty()
+        for name in names:
+            os.mkdir(name)
+
+    def files():
+        empty()
+        for name in names:
+            open(name, "w").close()
+
+    def copied():
+        shutil.rmtree(spare, ignore_errors=True)
+        shutil.copytree(tree, spare)
+
+    def nothing():
+        pass
+
+    user, group = str(os.getuid()), str(os.getgid())
+    yield "mkdir of 3000 folders", ["mkdir"] + names, empty, 1
+    yield "mkdir -m 750 of 3000 folders", ["mkdir", "-m", "750"] + names, empty, 1
+    yield "mkdir -p of 3000 paths", ["mkdir", "-p"] + [name + "/a/b" for name in names], empty, 1
+    yield "rmdir of 3000 folders", ["rmdir"] + names, folders, 1
+    yield "mkfifo of 3000 pipes", ["mkfifo"] + names, empty, 1
+    yield "rm of 3000 files", ["rm"] + names, files, 1
+    yield "rm -r of 3300 files", ["rm", "-r", spare], copied, 1
+    yield "readlink of 3000 links", ["readlink"] + links, files, 1
+    yield "readlink -f of 3000 links", ["readlink", "-f"] + links, files, 1
+    yield "realpath of 3000 names", ["realpath"] + links, files, 1
+    yield "chmod of 3000 files", ["chmod", "640"] + names, files, 1
+    yield "chmod -R of 3300 files", ["chmod", "-R", "u+x,g-w", tree], nothing, 1
+    yield "chown -R of 3300 files", ["chown", "-R", user, tree], nothing, 1
+    yield "chgrp -R of 3300 files", ["chgrp", "-R", group, tree], nothing, 1
+    null = os.open(os.devnull, os.O_WRONLY)
+    file, link, pipe = (os.path.join(folder, name) for name in ("file", "link", "pipe"))
+    open(file, "w").close()
+    os.symlink(file, link)
+    for words in (["chmod", "644", file], ["chown", user, file], ["chgrp", group, file], ["readlink", link], ["realpath", link], ["mkdir", "-p", folder],
+                  ["rm", "-f", pipe]):
+        yield "start: " + words[0], words, null, 200
+    for name in ("mkfifo", "mknod", "rmdir"):
+        yield "start: " + name, [name, "--version"], null, 200
+
+
 def once(programs, words, out, times):
     program = os.path.join(programs, words[0])
     environment = {"LC_ALL": LANGUAGE, "PATH": "/usr/bin", "TERM": "xterm"}
@@ -249,6 +310,9 @@ def once(programs, words, out, times):
     if out == "fresh":
         # The last word is a folder that must not be there.
         shutil.rmtree(words[-1], ignore_errors=True)
+        out = os.open(os.devnull, os.O_WRONLY)
+    if callable(out):
+        out()
         out = os.open(os.devnull, os.O_WRONLY)
     if out == "pipe":
         reader = subprocess.Popen(["cat"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
@@ -296,6 +360,7 @@ def main():
     reader.add_argument("--language", default="C.UTF-8")
     reader.add_argument("--short", action="store_true", help="only commands that read no large file")
     reader.add_argument("--text", action="store_true", help="only commands that work through text")
+    reader.add_argument("--files", action="store_true", help="only commands that change files or ask about them")
     given = reader.parse_args()
     global LANGUAGE
     LANGUAGE = given.language
@@ -305,7 +370,7 @@ def main():
     print("| case | " + " | ".join(name for name, _ in sets) + " |")
     print("| --- |" + " ---: |" * len(sets))
     with tempfile.TemporaryDirectory(dir=os.environ.get("TIME_DIR")) as folder:
-        for title, words, out, times in (short_cases if given.short else text_cases if given.text else cases)(folder):
+        for title, words, out, times in (short_cases if given.short else text_cases if given.text else file_cases if given.files else cases)(folder):
             if not any(one in title for one in given.only.split(",")):
                 continue
             if len(sets) > 1 and not any(os.path.exists(os.path.join(place, words[0])) for _, place in sets[1:]):

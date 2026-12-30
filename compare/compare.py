@@ -74,7 +74,8 @@ def clean(folder):
             if not os.path.islink(path):
                 os.chmod(path, 0o755)
     shutil.rmtree(folder, ignore_errors=True)
-    os.mkdir(folder)
+    # The commands may have removed the folder above too.
+    os.makedirs(folder, exist_ok=True)
 
 
 def run(programs, folder, line, language, together, limit):
@@ -199,7 +200,7 @@ def main():
                 if failed >= given.stop:
                     STOPPED.set()
             STOPPED.clear()
-            print(f"{name}: {count} comparisons, {failed} different")
+            print(f"{name}: {count} comparisons, {failed} different", flush=True)
             wrong += failed
     sys.exit(1 if wrong else 0)
 

@@ -412,7 +412,7 @@ def line_seq(source):
         numbers = [decimal(source) for _ in range(count)]
         if count == 3:
             numbers[1] = decimal(source, True)
-        return " ".join(quoted(word) for word in words + numbers) + " 2>&1 | head -40"
+        return " ".join(quoted(word) for word in words + numbers) + " 2>&1 | head -40 | head -c 100000"
     return several(source, "seq", make)
 
 

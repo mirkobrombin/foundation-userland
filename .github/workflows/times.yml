@@ -1,0 +1,54 @@
+name: Times
+
+# Started by hand: the time of each command and of GNU on the same computer.
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: Texts that the titles of the cases have, with commas between them
+        default: ""
+      cases:
+        description: Large files (no word), --short, --text or --files
+        default: ""
+      turns:
+        description: Turns of each case
+        default: "7"
+
+permissions:
+  contents: read
+
+jobs:
+  times:
+    runs-on: ${{ matrix.runner }}
+    container: ubuntu:26.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        backend: [llvm, forge]
+    steps:
+      - name: Install tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates clang curl git gnu-coreutils grep libc6-dev lld llvm locales python3 xz-utils zstd
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: mirkobrombin/setup-foundation@41a4b0f9cfa5f86025f9b584877daeb69867261b
+        with:
+          foundation-version: "1.7.7"
+      - name: Build
+        run: tools/build --backend ${{ matrix.backend }}
+      - name: Measure
+        env:
+          ONLY: ${{ inputs.only }}
+          CASES: ${{ inputs.cases }}
+          TURNS: ${{ inputs.turns }}
+        run: |
+          mkdir -p build/gnu
+          for path in compare/cases/*.cases; do
+            name=$(basename "$path" .cases)
+            real="/usr/bin/gnu$name"
+            [ -e "$real" ] || real="/usr/bin/$name"
+            ln -s "$real" "build/gnu/$name"
+          done
+          python3 compare/time.py GNU=build/gnu Foundation=build/bin --turns "$TURNS" --only "$ONLY" $CASES | tee -a "$GITHUB_STEP_SUMMARY"
