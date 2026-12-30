@@ -2,13 +2,13 @@
 
 Commands such as `cat` and `wc` for Linux, written again to be faster than the GNU ones and to give the same results. I write them in [Foundation](https://github.com/mirkobrombin/foundation-lang), a compiled language I made. A command that would read past the end of its memory stops with an error instead of printing wrong data or letting a crafted file take over.
 
-Eight commands work today: `ls`, `cp`, `cat`, `sort`, `wc`, `grep`, `true` and `false`. They take the options of GNU Coreutils 9.7 and GNU grep 3.12, and print the same output, messages and exit codes. [docs/differences.md](docs/differences.md) lists the few things that differ.
+Fifteen commands work today: `basename`, `cat`, `cp`, `dirname`, `echo`, `false`, `grep`, `ls`, `printf`, `pwd`, `sleep`, `sort`, `true`, `wc` and `yes`. They take the options of GNU Coreutils 9.7 and GNU grep 3.12, and print the same output, messages and exit codes. [docs/differences.md](docs/differences.md) lists the few things that differ.
 
 They do not replace the commands of your system. You build them in a folder and run them from there.
 
 ## Build
 
-You need Linux on x86-64 and the [Foundation SDK](https://lang.foundation/getting-started/) 1.7.6. Then:
+You need Linux on x86-64 and the [Foundation SDK](https://lang.foundation/getting-started/) 1.7.7. Then:
 
 ```sh
 git clone https://github.com/mirkobrombin/foundation-userland
@@ -25,7 +25,7 @@ A script runs each command line twice in two equal folders, once with the GNU pr
 
 ```sh
 mkdir gnu
-ln -s /usr/bin/ls /usr/bin/cp /usr/bin/cat /usr/bin/sort /usr/bin/wc /usr/bin/grep /usr/bin/true /usr/bin/false gnu
+for name in $(ls compare/cases | sed 's/\.cases$//'); do ln -s "/usr/bin/$name" gnu; done
 python3 compare/compare.py --reference gnu --subject build/bin --random 1000
 ```
 
@@ -83,6 +83,8 @@ The last column is [uutils](https://github.com/uutils/coreutils) 0.12.0, the rew
 These are milliseconds, so lower is better. `cat`, `wc` and `grep` read a text of 200 MB, with lines of about 70 bytes. `sort` reads one of 50 MB, and for `-n` a file with a million lines of two numbers. The 3000 files are small ones in 66 folders. Each number is the median of 9 runs, 7 for `ls`, 15 for `cp`, and 25 for `cp -a` and `wc -l`, on an Intel Core i7-13700H that was also doing other work, on one processor unless the table says 8. For `grep`, nothing else was running. All programs took turns. uutils has no `grep`.
 
 Mine is not the fastest everywhere. uutils is far faster at `wc -m`, and a little at `cat -n` and at `sort -f` on 8 processors. `cp -a` takes about as long as the GNU one. `wc -l` takes as long as the others on one processor, because nearly all of that time goes into reading the file. With more processors `wc` shares a large file between them. All this is for programs built with the default backend, LLVM. The other one, Forge, makes slow code for the loop that counts lines: `wc -l` built with it takes 419 ms on one processor. `cat` from a file to a file is not in the table: both programs leave the whole copy to one call of the Linux kernel, so the time is that of the disk.
+
+Commands such as `echo` and `basename` mostly start and end. [docs/speed.md](docs/speed.md) has the table for them.
 
 A command that is slower than GNU at its main work stays out of this list until it is not. To measure on your computer, run `python3 compare/time.py GNU=gnu mine=build/bin`.
 
