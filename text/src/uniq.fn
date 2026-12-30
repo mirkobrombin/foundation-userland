@@ -4,7 +4,7 @@ import std.array
 import userland.base
 import userland.kernel
 
-const uniqHelp String = " [OPTION]... [INPUT [OUTPUT]]\nReads INPUT and writes one of several equal lines in a row to OUTPUT. Without names, it uses the input and the\noutput of the command.\n\n  -c, --count             write before each line how often it was there\n  -d, --repeated          write only lines that were there several times, once each\n  -D                      write all lines that were there several times\n      --all-repeated[=METHOD]    the same as -D, with an empty line between the groups:\n                          none (no such line), prepend or separate\n  -f, --skip-fields=N     compare without the first N fields\n      --group[=METHOD]    write all lines, with an empty line between the groups:\n                          separate, prepend, append or both\n  -i, --ignore-case       a small letter is equal to a large one\n  -s, --skip-chars=N      compare without the first N bytes\n  -u, --unique            write only lines that were there once\n  -w, --check-chars=N     compare no more than N bytes\n  -z, --zero-terminated   a line ends in a zero byte, not in a new line\n      --help              show this help\n      --version           show the version\n\nA field is blank space followed by other characters. Fields are skipped before bytes.\n"
+const uniqHelp String = " [OPTION]... [INPUT [OUTPUT]]\nReads INPUT and writes one of several equal lines in a row to OUTPUT. Without names, it uses the input and the\noutput of the command.\n\n  -c, --count             write before each line how often it was there\n  -d, --repeated          write only lines that were there several times, once each\n  -D                      write all lines that were there several times\n      --all-repeated[=METHOD]    the same as -D, with an empty line between the groups:\n                          none (no such line), prepend or separate\n  -f, --skip-fields=N     compare without the first N fields\n      --group[=METHOD]    write all lines, with an empty line between the groups:\n                          separate, prepend, append or both\n  -i, --ignore-case       a small letter is equal to a large one\n  -s, --skip-chars=N      compare without the first N characters\n  -u, --unique            write only lines that were there once\n  -w, --check-chars=N     compare no more than N characters\n  -z, --zero-terminated   a line ends in a zero byte, not in a new line\n      --help              show this help\n      --version           show the version\n\nA field is blank space followed by other characters. Fields are skipped before characters.\n"
 
 const uniqGroupKey i32 = 300
 const allRepeatedKey i32 = 301
@@ -205,27 +205,19 @@ fn keyStart(text kernel.Block, from usize, to usize, plan uniqPlan, language ker
         at = passBlanks(text, at, to, language, false)
         left -= 1
     }
-    if wide {
-        var skipped usize = 0
-        while skipped < plan.bytes && at < to {
-            const size = kernel.Decode(text, at, to).Size
-            at += size if size > 0 else 1
-            skipped += 1
-        }
-        return at
-    }
-    if plan.bytes < to - at return at + plan.bytes
-    to
+    keyStop(text, at, to, plan.bytes, wide)
 }
 
-// How many bytes are compared. In a language with long characters, GNU takes the length of the first one for all
-// of them.
-fn keyLimit(text kernel.Block, from usize, to usize, most usize, wide bool) usize {
-    if most == noEnd || from == to return most
-    const read = kernel.Decode(text, from, to).Size if wide else 1
-    const size = read if read > 0 else 1
-    if most > noEnd / size return noEnd
-    most * size
+// Where the part that is compared ends, after no more than `most` characters.
+fn keyStop(text kernel.Block, from usize, to usize, most usize, wide bool) usize {
+    if !wide || most >= to - from return from + most if most < to - from else to
+    var at = from
+    for _ in 0..most {
+        if at == to { break }
+        const size = kernel.Decode(text, at, to).Size if text[at] > 127 else 1
+        at += size if size > 0 else 1
+    }
+    at
 }
 
 // The end of the blanks at a place, or of the characters that are none.
@@ -263,18 +255,22 @@ fn largeByte(byte u8) u8 { byte - 32 if byte >= 97 && byte <= 122 else byte }
 fn uniqLines(&out base.Writer, file i32, plan uniqPlan, language kernel.Language) i32 {
     const wide = language.Wide
     var from = newFeed(file, plan.end)
-    // The line that the next ones are compared with, and the part of it that counts.
-    var held = kernel.New()
+    // The feed holds the line that the next ones are compared with. This is the part of it that counts.
+    const whole = plan.fields == 0 && plan.bytes == 0 && plan.most == noEnd
     var low usize = 0
     var high usize = 0
     var times u64 = 0
     var any = false
     while out.Failed == 0 {
         const one = from.next() else { break }
-        const start = keyStart(from.text, one.from, one.to, plan, language)
-        const most = keyLimit(from.text, start, one.to, plan.most, wide)
-        const stop = start + most if most < one.to - start else one.to
-        const same = times > 0 && isSameKey(held, low, high, from.text, start, stop, plan.anyCase)
+        var start = one.from
+        var stop = one.to
+        if !whole {
+            start = keyStart(from.text, one.from, one.to, plan, language)
+            stop = keyStop(from.text, start, one.to, plan.most, wide)
+        }
+        const same = times > 0 &&
+            isSameKey(from.text, from.held + low, from.held + high, from.text, start, stop, plan.anyCase)
         if same {
             times += 1
             if plan.grouped {
@@ -284,32 +280,32 @@ fn uniqLines(&out base.Writer, file i32, plan uniqPlan, language kernel.Language
             if times == 2 && plan.later { apartRepeated(&out, plan, &any) }
             // Without the wish for lines that were there once, the first of a group is written too. With it GNU
             // leaves out the last one.
-            if plan.later && (times == 2 || !plan.first) { addLine(&out, held, 0, len(held), plan.end) }
+            if plan.later && (times == 2 || !plan.first) { addLine(&out, from.text, from.held, from.heldEnd, plan.end) }
             if plan.later {
                 if plan.first { addLine(&out, from.text, one.from, one.to, plan.end) } else {
-                    held.Clear()
-                    held.AddPart(from.text, one.from, one.to)
+                    from.held = one.from
+                    from.heldEnd = one.to
                     low = start - one.from
                     high = stop - one.from
                 }
             }
             continue
         }
-        if times > 0 && !plan.grouped { endGroup(&out, held, times, plan) }
+        if times > 0 && !plan.grouped { endGroup(&out, from, times, plan) }
         if plan.grouped {
             const before = plan.apart == apartBefore || plan.apart == apartBoth
             if any && plan.apart != apartNone || before { out.Held.Push(plan.end) }
             any = true
             addLine(&out, from.text, one.from, one.to, plan.end)
         }
-        held.Clear()
-        held.AddPart(from.text, one.from, one.to)
+        from.held = one.from
+        from.heldEnd = one.to
         low = start - one.from
         high = stop - one.from
         times = 1
     }
     if from.failed != 0 return from.failed
-    if times > 0 && !plan.grouped { endGroup(&out, held, times, plan) }
+    if times > 0 && !plan.grouped { endGroup(&out, from, times, plan) }
     if plan.grouped && any && (plan.apart == apartAfter || plan.apart == apartBoth) { out.Held.Push(plan.end) }
     0
 }
@@ -326,7 +322,7 @@ fn addLine(&out base.Writer, text kernel.Block, from usize, to usize, end u8) vo
 }
 
 // Writes the line that stands for a group.
-fn endGroup(&out base.Writer, held kernel.Block, times u64, plan uniqPlan) void {
+fn endGroup(&out base.Writer, from feed, times u64, plan uniqPlan) void {
     if plan.later return
     const wanted = plan.single if times == 1 else plan.first
     if !wanted return
@@ -334,5 +330,5 @@ fn endGroup(&out base.Writer, held kernel.Block, times u64, plan uniqPlan) void 
         out.Held.AddNumber(times, 7)
         out.Held.Push(32)
     }
-    addLine(&out, held, 0, len(held), plan.end)
+    addLine(&out, from.text, from.held, from.heldEnd, plan.end)
 }

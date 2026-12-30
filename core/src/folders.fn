@@ -13,15 +13,33 @@ const mkfifoHelp String = " [OPTION]... NAME...\nMakes a pipe with each NAME.\n\
 const mknodHelp String = " [OPTION]... NAME KIND [MAJOR MINOR]\nMakes a file of a special KIND: b for a device with blocks, c or u for one with characters, p for a pipe.\nDevices have the numbers MAJOR and MINOR, in base 10, 16 behind 0x or 8 behind 0.\n\n  -m, --mode=MODE    the rights of the file, as chmod reads them, in place of a=rw less umask\n  -Z, --context[=CONTEXT]  accepted, without effect on systems without SELinux\n      --help         show this help\n      --version      show the version\n"
 
 const keyNotEmpty i32 = 2000
-const notEmpty i32 = 39
 const inUse i32 = 16
+const othersWrite u32 = 0x12
 const onlyRead i32 = 30
+
+// How long the name of the folder is that a name stands in, or 0.
+fn folderAbove(name kernel.Block) usize {
+    var end = len(name)
+    while end > 0 && name[end - 1] == 47 { end -= 1 }
+    while end > 0 && name[end - 1] != 47 { end -= 1 }
+    while end > 1 && name[end - 1] == 47 { end -= 1 }
+    end
+}
+
+// Names the folder above when the name could not be made because nobody may enter it.
+fn cannotMakeIn(&call base.Call, name kernel.Block, code i32) bool {
+    const above = folderAbove(name)
+    const shut = code == kernel.Denied && above > 0 && !kernel.May(call.Folder, name.Part(0, above), 1)
+    cannotMake(&call, name.Part(0, above) if shut else name.Copy(), code)
+}
 
 struct folderMaker {
     // Without steps when no mode was given.
     mode Mode
     parents bool
     verbose bool
+    // The rights that new files do not get.
+    hidden u32
 
     fn make(self, &call base.Call, name kernel.Block) bool {
         if self.parents {
@@ -41,21 +59,37 @@ struct folderMaker {
         var hidden u32 = 0
         const hasMode = !self.mode.steps.IsEmpty()
         if hasMode {
-            if self.mode.needsHidden() { hidden = kernel.HiddenRights() }
+            if self.mode.needsHidden() { hidden = self.hidden }
             rights = self.mode.Of(kernel.AllRights, true, hidden)
         }
         match kernel.MakeFolder(call.Folder, name, rights & kernel.AllRights) {
             Ok: {}
             Err(code): {
-                if self.parents && code == kernel.Exists && isFolder(call, name) return true
-                return cannotMake(&call, name, code)
+                if !self.parents return cannotMake(&call, name, code)
+                if code != kernel.Exists return cannotMakeIn(&call, name, code)
+                match kernel.AboutName(call.Folder, name, true) {
+                    Ok(there): { return there.IsFolder() || cannotMake(&call, name, code) }
+                    Err(reason): {
+                        if reason == kernel.NoEntry || reason == kernel.NotFolder return cannotMake(&call, name, code)
+                        var text = kernel.FromText("cannot stat ")
+                        text.Add(call.Word(name))
+                        warnAbout(&call, text, reason)
+                        return false
+                    }
+                }
             }
         }
         if self.verbose { self.tell(&call, name) }
         if !hasMode return true
         const made = kernel.AboutName(call.Folder, name, false) else code { return cannotMake(&call, name, code) }
         // What the folder got from the one above stays, unless the mode speaks of it.
-        const wanted = self.mode.Of(kernel.AllRights | made.Rights() & specialRights, true, hidden)
+        var wanted = self.mode.Of(kernel.AllRights | made.Rights() & specialRights, true, hidden)
+        const spoken = self.mode.Spoken(hidden)
+        if (wanted & 0x200) != 0 || (spoken & specialRights) != 0 {
+            // GNU leaves out the right of others to write here, unless the mode speaks of what is missing then.
+            const less = wanted & ~specialRights & ~othersWrite | made.Rights() & specialRights
+            if ((less ^ wanted) & spoken) == 0 { wanted = less }
+        }
         if wanted == made.Rights() return true
         match kernel.SetFolderRights(call.Folder, name, wanted) {
             Ok: true
@@ -73,15 +107,16 @@ struct folderMaker {
         match kernel.MakeFolder(call.Folder, name, kernel.AllRights) {
             Ok: {}
             Err(code): {
-                if code != kernel.Exists return cannotMake(&call, name, code)
-                const there = kernel.AboutName(call.Folder, name, true) else {
-                    return cannotMake(&call, name, code)
+                if code != kernel.Exists return cannotMakeIn(&call, name, code)
+                const there = kernel.AboutName(call.Folder, name, true) else reason {
+                    return cannotMake(&call, name, reason if reason != kernel.NoEntry else code)
                 }
                 if there.IsFolder() return true
                 return cannotMake(&call, name, kernel.NotFolder)
             }
         }
         if self.verbose { self.tell(&call, name) }
+        if (self.hidden & 0xc0) == 0 return true
         const made = kernel.AboutName(call.Folder, name, false) else code { return cannotMake(&call, name, code) }
         if (made.Rights() & 0xc0) == 0xc0 return true
         match kernel.SetFolderRights(call.Folder, name, made.Rights() | 0xc0) {
@@ -108,7 +143,7 @@ fn Mkdir(&call base.Call, words [String]) i32 {
     known.Push($base.Long(keyContext, "context", base.May))
     const opening = base.Opened(&call, words, $known, mkdirHelp, 1)
     if opening.Over return opening.Code
-    var maker = folderMaker { mode = NoMode() parents = false verbose = false }
+    var maker = folderMaker { mode = NoMode() parents = false verbose = false hidden = 0 }
     var mode kernel.Block = kernel.New()
     var hasMode = false
     for given in opening.Words.Options {
@@ -139,6 +174,7 @@ fn Mkdir(&call base.Call, words [String]) i32 {
             }
         }
     }
+    if maker.parents || hasMode { maker.hidden = kernel.HiddenRights() }
     var code i32 = 0
     for name in opening.Words.Names { if !maker.make(&call, name) { code = 1 } }
     call.EndLines(code)
@@ -268,9 +304,9 @@ fn Mknod(&call base.Call, words [String]) i32 {
     var what = kernel.PipeKind
     if letter != 112 {
         match letter {
-            98: { what = 0x6000 }
-            99: { what = 0x2000 }
-            117: { what = 0x2000 }
+            98: { what = kernel.BlockKind }
+            99: { what = kernel.CharacterKind }
+            117: { what = kernel.CharacterKind }
             _: { return misusedWithNote(&call, "invalid device type ", kind, "") }
         }
         const major = deviceNumber(order.opening.Words.Names[2]) else {
@@ -281,7 +317,7 @@ fn Mknod(&call base.Call, words [String]) i32 {
             base.WrongWord(&call, "invalid minor device number ", order.opening.Words.Names[3])
             return 1
         }
-        device = (major & 0xfffff000) << 32 | (major & 0xfff) << 8 | (minor & 0xffffff00) << 12 | minor & 0xff
+        device = kernel.DeviceOf(major, minor)
     }
     // The system takes the numbers of a device in 32 bits.
     const failed = kernel.Invalid if device > 0xffffffff else makeNode(call, name, order, what, device)
@@ -340,14 +376,13 @@ fn Rmdir(&call base.Call, words [String]) i32 {
     known.Push($base.Long(keyNotEmpty, "ignore-fail-on-non-empty", base.No))
     const opening = base.Opened(&call, words, $known, rmdirHelp, 1)
     if opening.Over return opening.Code
+    var remover = folderRemover { verbose = false ignore = false }
     var parents = false
-    var verbose = false
-    var ignore = false
     for given in opening.Words.Options {
         match given.Key {
             112: { parents = true }
-            118: { verbose = true }
-            _: { ignore = true }
+            118: { remover.verbose = true }
+            _: { remover.ignore = true }
         }
     }
     if opening.Words.Names.IsEmpty() {
@@ -356,41 +391,54 @@ fn Rmdir(&call base.Call, words [String]) i32 {
     }
     var code i32 = 0
     for name in opening.Words.Names {
-        var one = name.Copy()
-        var first = true
-        while true {
-            if verbose {
-                var line = call.Name()
-                line.AddText(": removing directory, ")
-                line.Add(call.Quoted(one))
-                call.Line(line)
+        var removed = remover.remove(&call, name, true)
+        if parents && removed == folderGone {
+            var one = above(name)
+            while removed == folderGone && !one.IsEmpty() {
+                removed = remover.remove(&call, one, false)
+                one = above(one)
             }
-            match kernel.Remove(call.Folder, one, true) {
-                Ok: {}
-                Err(failed): {
-                    if ignore && holdsSome(call, one, failed) { break }
-                    var text = kernel.FromText("failed to remove " if first else "failed to remove directory ")
-                    text.Add(call.Quoted(one))
-                    if first && failed == kernel.NotFolder && isLinkToFolder(call, one) {
-                        text.AddText(": Symbolic link not followed")
-                        call.Warn(text)
-                    } else { warnAbout(&call, text, failed) }
-                    code = 1
-                    break
-                }
-            }
-            if !parents { break }
-            one = above(one)
-            if one.IsEmpty() { break }
-            first = false
         }
+        if removed == folderFailed { code = 1 }
     }
     call.EndLines(code)
 }
 
+const folderGone i32 = 0
+const folderKept i32 = 1
+const folderFailed i32 = 2
+
+struct folderRemover {
+    verbose bool
+    // A folder that is not empty is no error.
+    ignore bool
+
+    fn remove(self, &call base.Call, name kernel.Block, first bool) i32 {
+        if self.verbose {
+            var line = call.Name()
+            line.AddText(": removing directory, ")
+            line.Add(call.Quoted(name))
+            call.Line(line)
+        }
+        match kernel.Remove(call.Folder, name, true) {
+            Ok: folderGone
+            Err(failed): {
+                if self.ignore && holdsSome(call, name, failed) return folderKept
+                var text = kernel.FromText("failed to remove " if first else "failed to remove directory ")
+                text.Add(call.Quoted(name))
+                if first && failed == kernel.NotFolder && isLinkToFolder(call, name) {
+                    text.AddText(": Symbolic link not followed")
+                    call.Warn(text)
+                } else { warnAbout(&call, text, failed) }
+                folderFailed
+            }
+        }
+    }
+}
+
 // Whether a folder could not be removed because it is not empty. Some systems tell another reason first.
 fn holdsSome(call base.Call, name kernel.Block, code i32) bool {
-    if code == notEmpty || code == kernel.Exists return true
+    if code == kernel.NotEmpty || code == kernel.Exists return true
     if code != kernel.Denied && code != kernel.NotAllowed && code != onlyRead && code != inUse return false
     const folder = kernel.Open(call.Folder, name, kernel.OnlyFolder | kernel.NoFollow, 0) else { return false }
     const listing = kernel.List(folder)
@@ -407,7 +455,10 @@ fn isLinkToFolder(call base.Call, name kernel.Block) bool {
     while len(bare) > 1 && bare[len(bare) - 1] == 47 { bare.Truncate(len(bare) - 1) }
     if len(bare) == len(name) return false
     const link = kernel.AboutName(call.Folder, bare, false) else { return false }
-    link.IsLink() && isFolder(call, name)
+    if !link.IsLink() return false
+    // A link to something else than a folder is not a folder, and one that leads nowhere was not followed.
+    const there = kernel.AboutName(call.Folder, bare, true) else { return true }
+    there.IsFolder()
 }
 
 // The name of the folder that a name is in, as far as the name tells. Empty when it does not.

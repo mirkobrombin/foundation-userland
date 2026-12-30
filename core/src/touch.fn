@@ -1,0 +1,203 @@
+package userland.core
+
+import userland.base
+import userland.kernel
+
+const touchHelp String = " [OPTION]... FILE...\nSets the times when FILE was read and written to now, and makes files that are not there.\n\n  -a                       only the time of reading\n  -m                       only the time of writing\n      --time=WHICH         access, atime or use mean -a, modify or mtime mean -m\n  -c, --no-create          make no files\n  -d, --date=TEXT          a time as people write it, such as 2005-06-07 10:11 or 1 day ago, in place of now\n  -r, --reference=FILE     the times of FILE in place of now\n  -t [[CC]YY]MMDDhhmm[.ss]  this time in place of now\n  -h, --no-dereference     the times of a link, not of what it leads to\n  -f                       accepted, without effect\n      --help               show this help\n      --version            show the version\nA FILE of - is the output.\n"
+
+const keyTime i32 = 2030
+
+// Sets the times of files.
+fn Touch(&call base.Call, words [String]) i32 {
+    var known = base.NoOptions()
+    known.Push($base.Letter(97, "", base.No))
+    known.Push($base.Letter(109, "", base.No))
+    known.Push($base.Letter(99, "no-create", base.No))
+    known.Push($base.Letter(100, "date", base.Must))
+    known.Push($base.Letter(102, "", base.No))
+    known.Push($base.Letter(104, "no-dereference", base.No))
+    known.Push($base.Letter(114, "reference", base.Must))
+    known.Push($base.Letter(116, "", base.Must))
+    known.Push($base.Long(keyTime, "time", base.Must))
+    const opening = base.Opened(&call, words, $known, touchHelp, 1)
+    if opening.Over return opening.Code
+    var isRead = false
+    var isWritten = false
+    var makes = true
+    var follow = true
+    var date = kernel.New()
+    var hasDate = false
+    var like = kernel.New()
+    var hasLike = false
+    var stamp = kernel.NowMark()
+    var hasStamp = false
+    for given in opening.Words.Options {
+        match given.Key {
+            97: { isRead = true }
+            109: { isWritten = true }
+            99: { makes = false }
+            100: {
+                date = given.Value.Copy()
+                hasDate = true
+            }
+            104: { follow = false }
+            114: {
+                like = given.Value.Copy()
+                hasLike = true
+            }
+            116: {
+                const found = readStamp(given.Value) else { return badDate(&call, given.Value) }
+                stamp = found
+                hasStamp = true
+            }
+            _: {
+                if given.Key == keyTime {
+                    const way = call.Choose(
+                        "--time", given.Value, ["atime", "access", "use", "mtime", "modify"], [0, 0, 0, 1, 1]
+                    )
+                    if way < 0 return 1
+                    if way == 0 { isRead = true } else { isWritten = true }
+                }
+            }
+        }
+    }
+    if hasStamp && (hasDate || hasLike) {
+        return misuse(&call, "cannot specify times from more than one source")
+    }
+    if !isRead && !isWritten {
+        isRead = true
+        isWritten = true
+    }
+    var read = kernel.NowMark()
+    var written = kernel.NowMark()
+    if hasStamp {
+        read = stamp
+        written = stamp
+    }
+    if hasLike {
+        const facts = kernel.AboutName(call.Folder, like, follow) else code {
+            tell(&call, "failed to get attributes of ", like, code)
+            return 1
+        }
+        read = facts.Read
+        written = facts.Written
+    }
+    if hasDate {
+        kernel.OpenZone()
+        if hasLike {
+            const first = base.ReadDate(date, read) else { return badDate(&call, date) }
+            const second = base.ReadDate(date, written) else { return badDate(&call, date) }
+            read = first
+            written = second
+        } else {
+            const now = kernel.Now()
+            const found = base.ReadDate(date, now) else { return badDate(&call, date) }
+            // The file system takes the time itself when it is now.
+            if !found.Same(now) || !isNow(date, now) {
+                read = found
+                written = found
+            }
+        }
+    }
+    if !isRead { read = kernel.KeptMark() }
+    if !isWritten { written = kernel.KeptMark() }
+    if opening.Words.Names.IsEmpty() return misuse(&call, "missing file operand")
+    var code i32 = 0
+    for name in opening.Words.Names {
+        if !touchOne(&call, name, read, written, makes, follow) { code = 1 }
+    }
+    code
+}
+
+// Whether a text means now whenever it is read.
+fn isNow(date kernel.Block, now kernel.Moment) bool {
+    var later = now
+    later.Seconds += 1
+    const found = base.ReadDate(date, later) else { return false }
+    found.Same(later)
+}
+
+fn badDate(&call base.Call, text kernel.Block) i32 {
+    var line = kernel.FromText("invalid date format ")
+    line.Add(call.Word(text))
+    call.Warn(line)
+    1
+}
+
+fn touchOne(
+    &call base.Call, name kernel.Block, read kernel.Moment, written kernel.Moment, makes bool, follow bool
+) bool {
+    if len(name) == 1 && name[0] == 45 {
+        match kernel.SetTimes(call.Out, read, written) {
+            Ok: { return true }
+            Err(code): {
+                if code == kernel.BadFile && !makes return true
+                tell(&call, "setting times of ", name, code)
+                return false
+            }
+        }
+    }
+    // Why the file could not be opened, or 0.
+    var why i32 = 0
+    if makes && follow {
+        match kernel.Open(call.Folder, name, touchFlags, kernel.PlainRights) {
+            Ok(file): {
+                const done = kernel.SetTimes(file, read, written)
+                discard kernel.Close(file)
+                match done {
+                    Ok: { return true }
+                    Err(code): {
+                        tell(&call, "setting times of ", name, code)
+                        return false
+                    }
+                }
+            }
+            Err(code): { why = code }
+        }
+    }
+    const done = kernel.SetTargetTimes(call.Folder, name, read, written) if follow else
+    kernel.SetNameTimes(call.Folder, name, read, written)
+    match done {
+        Ok: { return true }
+        Err(code): {
+            if code == kernel.NoEntry && !makes return true
+            // A folder cannot be opened to write, so that says nothing.
+            if why != 0 && why != kernel.IsFolder && why != kernel.Invalid {
+                tell(&call, "cannot touch ", name, why)
+            } else { tell(&call, "setting times of ", name, code) }
+        }
+    }
+    false
+}
+
+const touchFlags u32 = kernel.WriteOnly | kernel.Create | kernel.NoTerminal | kernel.NoWait
+
+// Reads [[CC]YY]MMDDhhmm[.ss], a time in the zone of this place.
+fn readStamp(text kernel.Block) Option<kernel.Moment> {
+    const point = kernel.Find(text, 0, len(text), 46)
+    if point != 8 && point != 10 && point != 12 return .None
+    if point < len(text) && len(text) != point + 3 return .None
+    for at in 0..len(text) { if at != point && !kernel.IsDigit(text[at]) return .None }
+    kernel.OpenZone()
+    const today = kernel.LocalDay(kernel.Now().Seconds) else { return .None }
+    var day = today
+    if point == 10 {
+        const year = pairAt(text, 0)
+        day.Year = year if year >= 69 else year + 100
+    }
+    if point == 12 { day.Year = pairAt(text, 0) * 100 + pairAt(text, 2) - 1900 }
+    day.Month = pairAt(text, point - 8) - 1
+    day.Date = pairAt(text, point - 6)
+    day.Hour = pairAt(text, point - 4)
+    day.Minute = pairAt(text, point - 2)
+    day.Second = 0
+    day.Summer = -1
+    const seconds = pairAt(text, point + 1) if point < len(text) else 0
+    if day.Month < 0 || day.Month > 11 || day.Date < 1 || day.Hour > 23 || day.Minute > 59 || seconds > 60 return .None
+    const month = day.Month
+    const found = kernel.SecondsOf(&day) else { return .None }
+    if day.Month != month return .None
+    .Some(kernel.Moment { Seconds = found + i64.From(seconds) Nanos = 0 Spare = 0 })
+}
+
+fn pairAt(text kernel.Block, at usize) i32 { i32.From(text[at] - 48) * 10 + i32.From(text[at + 1] - 48) }

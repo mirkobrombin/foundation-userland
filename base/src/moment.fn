@@ -1,0 +1,524 @@
+package userland.base
+
+import std.array
+import userland.kernel
+
+// What the pieces of a date say so far.
+struct wanted {
+    pieces array.Array<piece>
+    at usize = 0
+    // How often each kind of thing was told. Nothing may be told twice.
+    dates i32 = 0
+    clocks i32 = 0
+    days i32 = 0
+    zones i32 = 0
+    moves i32 = 0
+    year i64 = 0
+    // The digits of the year, or 0 when none was told.
+    yearSize i64 = 0
+    month i64 = 0
+    day i64 = 0
+    hour i64 = 0
+    minute i64 = 0
+    second i64 = 0
+    nanos i64 = 0
+    // 0 for the morning, 1 for the afternoon, or 2 for hours up to 24.
+    half i64 = 2
+    ordinal i64 = 0
+    weekDay i64 = 0
+    // Minutes ahead of UTC when hasZone, else what the zone of this place says about summer.
+    zone i64 = 0
+    hasZone bool = false
+    summer i32 = -1
+    // By how much the date is moved, one for each unit, and nanoseconds.
+    move [6]i64
+    moveNanos i64 = 0
+
+    fn peek(self, ahead usize) piece {
+        const place = self.at + ahead
+        if place < len(self.pieces) return self.pieces[place]
+        nothing(isEnd)
+    }
+
+    fn isByteAt(self, ahead usize, byte i64) bool {
+        const one = self.peek(ahead)
+        one.kind == isByte && one.value == byte
+    }
+
+    // Reads everything. False when it is no date.
+    fn read(&self) bool {
+        while self.peek(0).kind != isEnd { if !self.item() return false }
+        self.dates < 2 && self.clocks < 2 && self.days < 2 && self.zones < 2
+    }
+
+    fn item(&self) bool {
+        const one = self.peek(0)
+        const after = self.peek(1)
+        match one.kind {
+            isNumber: { return self.fromNumber(one, after) }
+            isDecimal | isSignedDecimal: {
+                if after.kind != isUnit || after.value != bySeconds return false
+                return self.moveBy(one, after, 2, true)
+            }
+            isSigned: {
+                if after.kind != isUnit return false
+                return self.moveBy(one, after, 2, true)
+            }
+            isUnit: { return self.moveBy(piece { kind = isNumber value = 1 }, one, 1, true) }
+            isOrdinal: {
+                if after.kind == isUnit return self.moveBy(one, after, 2, true)
+                if after.kind != isDay return false
+                self.setDay(one.value, after.value)
+                self.at += 2
+                return true
+            }
+            isDay: {
+                self.setDay(0, one.value)
+                self.at += 2 if self.isByteAt(1, 44) else 1
+                return true
+            }
+            isShift: {
+                self.moves += 1
+                self.at += 1
+                return self.shift(byDays, one.value)
+            }
+            isMonth: { return self.fromMonth(one, after) }
+            isLocalZone: {
+                self.zones += 1
+                const turns = after.kind == isSummer && one.value >= 0
+                self.at += 2 if turns else 1
+                self.summer = 1 if turns || one.value == 1 else 0 if one.value == 0 else -1
+                return true
+            }
+            isZone | isSummerZone | isT: { return self.fromZone(one, after) }
+            _: { return false }
+        }
+    }
+
+    // A number is a date, a time, or how much of a unit, as what follows tells.
+    fn fromNumber(&self, one piece, after piece) bool {
+        const third = self.peek(2)
+        if self.isByteAt(1, 58) return self.clock(one)
+        if self.isByteAt(1, 47) return self.slashed(one, third)
+        match after.kind {
+            isHalf: {
+                self.setClock(one.value, 0, 0, 0, after.value)
+                self.at += 2
+                return true
+            }
+            isMonth: {
+                self.setDate(0, 0, after.value, one.value)
+                self.at += 2
+                if third.kind == isNumber || third.kind == isSigned {
+                    self.year = turned(third.value) if third.kind == isSigned else third.value
+                    self.yearSize = third.size
+                    self.at += 1
+                }
+                return true
+            }
+            isUnit: { return self.moveBy(one, after, 2, true) }
+            isDay: {
+                self.setDay(one.value, after.value)
+                self.at += 2
+                return true
+            }
+            isSigned: {
+                if third.kind == isSigned {
+                    self.setDate(one.value, one.size, turned(after.value), turned(third.value))
+                    self.at += 3
+                    if self.peek(0).kind != isT return true
+                    // The time after T has minutes or a zone.
+                    self.at += 1
+                    const hour = self.peek(0)
+                    if hour.kind != isNumber return false
+                    if self.isByteAt(1, 58) return self.clock(hour) && self.half == 2
+                    if self.peek(1).kind != isSigned return false
+                    self.setClock(hour.value, 0, 0, 0, 2)
+                    self.at += 1
+                    return self.offset(0)
+                }
+                if third.kind == isUnit {
+                    self.lone(one)
+                    self.at += 1
+                    return self.moveBy(after, third, 2, false)
+                }
+                self.setClock(one.value, 0, 0, 0, 2)
+                self.at += 1
+                return self.offset(0)
+            }
+            isSignedDecimal: {
+                if third.kind != isUnit || third.value != bySeconds return false
+                self.lone(one)
+                self.at += 1
+                return self.moveBy(after, third, 2, false)
+            }
+            _: {
+                self.lone(one)
+                self.at += 1
+                return true
+            }
+        }
+    }
+
+    // A number that stands alone: the year of a date that lacks one, a date in one word, or a time.
+    fn lone(&self, one piece) void {
+        if self.dates > 0 && self.yearSize == 0 && self.moves == 0 && (self.clocks > 0 || one.size > 2) {
+            self.year = one.value
+            self.yearSize = one.size
+            return
+        }
+        if one.size > 4 {
+            self.setDate(one.value / 10000, one.size - 4, one.value / 100 % 100, one.value % 100)
+            return
+        }
+        if one.size <= 2 { self.setClock(one.value, 0, 0, 0, 2) } else {
+            self.setClock(one.value / 100, one.value % 100, 0, 0, 2)
+        }
+    }
+
+    // A time like 10:11, 10:11:12.5 pm or 10:11 +02:00.
+    fn clock(&self, hour piece) bool {
+        const minute = self.peek(2)
+        if minute.kind != isNumber return false
+        self.at += 3
+        var second = nothing(isNumber)
+        if self.isByteAt(0, 58) {
+            second = self.peek(1)
+            if second.kind != isNumber && second.kind != isDecimal return false
+            self.at += 2
+        }
+        self.setClock(hour.value, minute.value, second.value, second.nanos, 2)
+        const after = self.peek(0)
+        if after.kind == isHalf {
+            self.half = after.value
+            self.at += 1
+        }
+        if after.kind == isSigned return self.offset(0)
+        true
+    }
+
+    // A zone as hours and minutes ahead of another one, such as +02:00, +0200 or +2.
+    fn offset(&self, from i64) bool {
+        const one = self.peek(0)
+        self.at += 1
+        const isBelow = one.value < 0
+        const size = amountOf(one.value)
+        if size > 9999 return false
+        var minutes = size * 60 if one.size <= 2 else size / 100 * 60 + size % 100
+        if self.isByteAt(0, 58) {
+            const more = self.peek(1)
+            if more.kind != isNumber || more.value > 9999 return false
+            minutes = size * 60 + more.value
+            self.at += 2
+        }
+        if minutes > 1440 return false
+        self.setZone(from - minutes if isBelow else from + minutes)
+        true
+    }
+
+    // 6/7, 6/7/2005 or 2005/6/7.
+    fn slashed(&self, one piece, second piece) bool {
+        if second.kind != isNumber return false
+        self.at += 3
+        if !self.isByteAt(0, 47) {
+            self.setDate(0, 0, one.value, second.value)
+            return true
+        }
+        const third = self.peek(1)
+        if third.kind != isNumber return false
+        self.at += 2
+        if one.size >= 4 { self.setDate(one.value, one.size, second.value, third.value) } else {
+            self.setDate(third.value, third.size, one.value, second.value)
+        }
+        true
+    }
+
+    // June 3, June 3, 2005 or Jun-3-2005.
+    fn fromMonth(&self, one piece, after piece) bool {
+        const third = self.peek(2)
+        if after.kind == isSigned && third.kind == isSigned {
+            self.setDate(turned(third.value), third.size, one.value, turned(after.value))
+            self.at += 3
+            return true
+        }
+        if after.kind != isNumber return false
+        self.setDate(0, 0, one.value, after.value)
+        self.at += 2
+        if self.isByteAt(0, 44) {
+            const year = self.peek(1)
+            if year.kind != isNumber return false
+            self.year = year.value
+            self.yearSize = year.size
+            self.at += 2
+        }
+        true
+    }
+
+    fn fromZone(&self, one piece, after piece) bool {
+        const third = self.peek(2)
+        self.at += 1
+        if one.kind == isSummerZone {
+            self.setZone(one.value)
+            return true
+        }
+        const isMove = after.kind == isSigned && third.kind == isUnit ||
+            after.kind == isSignedDecimal && third.kind == isUnit && third.value == bySeconds
+        if isMove {
+            self.setZone(one.value)
+            return self.moveBy(after, third, 2, false)
+        }
+        if one.kind == isZone && after.kind == isSigned return self.offset(one.value)
+        if one.kind == isZone && after.kind == isSummer {
+            self.setZone(one.value + 60)
+            self.at += 1
+            return true
+        }
+        self.setZone(one.value)
+        true
+    }
+
+    fn setDate(&self, year i64, size i64, month i64, day i64) void {
+        self.dates += 1
+        self.year = year
+        self.yearSize = size
+        self.month = month
+        self.day = day
+    }
+
+    fn setClock(&self, hour i64, minute i64, second i64, nanos i64, half i64) void {
+        self.clocks += 1
+        self.hour = hour
+        self.minute = minute
+        self.second = second
+        self.nanos = nanos
+        self.half = half
+    }
+
+    fn setDay(&self, ordinal i64, day i64) void {
+        self.days += 1
+        self.ordinal = ordinal
+        self.weekDay = day
+    }
+
+    fn setZone(&self, minutes i64) void {
+        self.zones += 1
+        self.hasZone = true
+        self.zone = minutes
+    }
+
+    // Moves the date by some of a unit, which ends `size` pieces from here. `ago` may turn it round.
+    fn moveBy(&self, much piece, unit piece, size usize, turns bool) bool {
+        self.at += size
+        const isAgoNext = turns && self.peek(0).kind == isAgo
+        if isAgoNext { self.at += 1 }
+        self.moves += 1
+        const count = times(much.value, unit.size) else { return false }
+        const signed = times(count, -1 if isAgoNext else 1) else { return false }
+        self.moveNanos += 0 - much.nanos if isAgoNext else much.nanos
+        self.shift(unit.value, signed)
+    }
+
+    fn shift(&self, unit i64, count i64) bool {
+        const place = usize.From(unit) else { return false }
+        const total = plus(self.move[place], count) else { return false }
+        self.move[place] = total
+        true
+    }
+}
+
+fn amountOf(value i64) i64 { turned(value) if value < 0 else value }
+
+// The number with the other sign, or the largest one when there is none.
+fn turned(value i64) i64 { 0x7fffffffffffffff if value == -0x7fffffffffffffff - 1 else 0 - value }
+
+// Adds to a number, or tells that the sum is too large.
+fn addTo(&total i64, more i64) bool {
+    const sum = plus(total, more) else { return false }
+    total = sum
+    true
+}
+
+// Puts a number into a field of a day, or tells that there is no room for it.
+fn put(&field i32, value i64) bool {
+    const small = i32.From(value) else { return false }
+    field = small
+    true
+}
+
+// A date in the zone of this place, before it is a moment.
+fn dayFrom(asked wanted, now kernel.Day, isOnlyMoved bool) Option<kernel.Day> {
+    var day = now
+    if asked.yearSize > 0 {
+        var year = asked.year
+        // A minus sign only divides here, so a plus sign makes the year negative. Such a year has no century added.
+        if year < 0 { year = turned(year) } else if asked.yearSize == 2 { year += 2000 if year < 69 else 1900 }
+        if !addTo(&year, -1900) || !put(&day.Year, year) return .None
+    }
+    if asked.dates > 0 {
+        if asked.month < 1 || asked.month > 12 return .None
+        if !put(&day.Month, asked.month - 1) || !put(&day.Date, asked.day) return .None
+    }
+    if !isOnlyMoved {
+        const hour = fullHour(asked.hour, asked.half) if asked.clocks > 0 else 0
+        if hour < 0 || !put(&day.Hour, hour) return .None
+        if !put(&day.Minute, asked.minute) || !put(&day.Second, asked.second) return .None
+        // With a day or an hour the zone tells whether it is summer. Without them it stays as it is now, and midnight
+        // may lie on the other side of the change.
+        if asked.dates > 0 || asked.days > 0 || asked.clocks > 0 { day.Summer = -1 }
+    }
+    if asked.zones > 0 && !asked.hasZone { day.Summer = asked.summer }
+    .Some(day)
+}
+
+// The hour of a day of 24 hours. Below zero there is no such hour.
+fn fullHour(hour i64, half i64) i64 {
+    if half == 2 return hour if hour < 24 else -1
+    if hour < 1 || hour > 12 return -1
+    hour % 12 + half * 12
+}
+
+// Whether both days are the same, so that nothing had to be put right.
+fn isSameDay(a kernel.Day, b kernel.Day) bool {
+    a.Second == b.Second && a.Minute == b.Minute && a.Hour == b.Hour && a.Date == b.Date && a.Month == b.Month &&
+        a.Year == b.Year
+}
+
+// The moment that a text means, seen from another moment. Nothing when it is no date.
+fn ReadDate(text kernel.Block, now kernel.Moment) Option<kernel.Moment> {
+    var at usize = 0
+    while at < len(text) && isBlank(text[at]) { at += 1 }
+    if at + 4 > len(text) || !text.Part(at, at + 4).Same(kernel.FromText("TZ=\"")) return readHere(text, now)
+    // The text brings the zone that all of it is read in.
+    at += 4
+    var zone = kernel.New()
+    while at < len(text) && text[at] != 34 {
+        if text[at] == 92 {
+            at += 1
+            if at == len(text) || text[at] != 92 && text[at] != 34 return .None
+        }
+        zone.Push(text[at])
+        at += 1
+    }
+    if at == len(text) return .None
+    inZone(zone, text.Part(at + 1, len(text)), now)
+}
+
+fn oldZone() Option<kernel.Block> {
+    if !kernel.HasVariable("TZ") return .None
+    .Some(kernel.VariableBytes("TZ"))
+}
+
+fn inZone(zone kernel.Block, text kernel.Block, now kernel.Moment) Option<kernel.Moment> {
+    const old = oldZone()
+    kernel.SetZone(.Some(zone.Copy()))
+    const found = readHere(text, now)
+    kernel.SetZone(old)
+    found
+}
+
+fn readHere(text kernel.Block, now kernel.Moment) Option<kernel.Moment> {
+    // A text without a word is midnight, like 0.
+    var start usize = 0
+    while start < len(text) && isBlank(text[start]) { start += 1 }
+    var cut = cutter {
+        text = $kernel.FromText("0") if start == len(text) else text.Copy() at = 0 now = now.Seconds knows = false
+        zones = $noZones()
+    }
+    var pieces = array.New<piece>()
+    var more = true
+    while more {
+        const one = cut.next() else { return .None }
+        more = one.kind != isEnd
+        pieces.Push(one)
+    }
+    if pieces[0].kind == isByte && pieces[0].value == 64 {
+        // Seconds since 1970.
+        if len(pieces) != 3 return .None
+        const one = pieces[1]
+        if one.kind < isNumber || one.kind > isSignedDecimal return .None
+        return moment(one.value, one.nanos)
+    }
+    var asked = wanted { pieces = $pieces move = [0, 0, 0, 0, 0, 0] }
+    if !asked.read() return .None
+    const today = kernel.LocalDay(now.Seconds) else { return .None }
+    evaluate(asked, now, today, false)
+}
+
+// The seconds of a zone text that says how far it is from UTC, such as XXX-02:00.
+fn plainZone(minutes i64) kernel.Block {
+    var name = kernel.FromText("XXX-" if minutes >= 0 else "XXX+")
+    const size = u64.From(amountOf(minutes)) else { 0 }
+    name.AddNumber(size / 60, 0)
+    name.Push(58)
+    name.AddNumber(size % 60, 0)
+    name
+}
+
+// `today` is the day of `now` in this place. It stays the same when the zone of the text is tried.
+fn evaluate(asked wanted, now kernel.Moment, today kernel.Day, isPlain bool) Option<kernel.Moment> {
+    const isOnlyMoved = asked.moves > 0 && asked.clocks == 0 && asked.dates == 0 && asked.days == 0
+    const first = dayFrom(asked, today, isOnlyMoved) else { return .None }
+    // A zone that is only so far from UTC has no summer.
+    if isPlain && first.Summer > 0 return .None
+    var day = first
+    var seconds i64 = 0
+    var isReal = false
+    match kernel.SecondsOf(&day) {
+        Some(found): {
+            seconds = found
+            isReal = isSameDay(day, first)
+        }
+        None: {}
+    }
+    if !isReal {
+        // The zone of the text may have a time that this place skips.
+        if !asked.hasZone || isPlain return .None
+        const old = oldZone()
+        kernel.SetZone(.Some(plainZone(asked.zone)))
+        const again = evaluate(asked, now, today, true)
+        kernel.SetZone(old)
+        return again
+    }
+    if asked.days > 0 && asked.dates == 0 {
+        const ahead = (asked.weekDay - i64.From(day.WeekDay) + 7) % 7
+        const weeks = asked.ordinal - (1 if asked.ordinal > 0 && ahead != 0 else 0)
+        const days = times(weeks, 7) else { return .None }
+        var date = days
+        if !addTo(&date, ahead + i64.From(day.Date)) || !put(&day.Date, date) return .None
+        day.Summer = -1
+        const moved = kernel.SecondsOf(&day) else { return .None }
+        seconds = moved
+    }
+    if asked.move[0] != 0 || asked.move[1] != 0 || asked.move[2] != 0 {
+        var year = asked.move[0]
+        var month = asked.move[1]
+        var date = asked.move[2]
+        if !addTo(&year, i64.From(day.Year)) || !put(&day.Year, year) return .None
+        if !addTo(&month, i64.From(day.Month)) || !put(&day.Month, month) return .None
+        if !addTo(&date, i64.From(day.Date)) || !put(&day.Date, date) return .None
+        day.Hour = first.Hour
+        day.Minute = first.Minute
+        day.Second = first.Second
+        day.Summer = first.Summer
+        const moved = kernel.SecondsOf(&day) else { return .None }
+        seconds = moved
+    }
+    if asked.hasZone && !addTo(&seconds, day.Ahead - asked.zone * 60) return .None
+    var nanos = asked.moveNanos + (i64.From(now.Nanos) if isOnlyMoved else asked.nanos)
+    var carried = nanos / 1000000000
+    nanos = nanos % 1000000000
+    if nanos < 0 {
+        nanos += 1000000000
+        carried -= 1
+    }
+    const minutes = times(asked.move[4], 60) else { return .None }
+    const hours = times(asked.move[3], 3600) else { return .None }
+    if !addTo(&seconds, hours) || !addTo(&seconds, minutes) return .None
+    if !addTo(&seconds, asked.move[5]) || !addTo(&seconds, carried) return .None
+    moment(seconds, nanos)
+}
+
+fn moment(seconds i64, nanos i64) Option<kernel.Moment> {
+    const small = u32.From(nanos) else { return .None }
+    .Some(kernel.Moment { Seconds = seconds Nanos = small Spare = 0 })
+}

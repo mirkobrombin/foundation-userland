@@ -1,0 +1,148 @@
+every: echo a >a; mkdir -p d/e; echo x >d/x; echo y >d/e/y; ln -s a l; ln -s d k; ln -s none n; ln -s ../a d/l; ln -s none d/bad; I=$(id -u); G=$(id -g); U=$(id -un); H=$(id -gn)
+chown; echo $?
+chown $I; echo $?
+chown --reference=a; echo $?
+chown -v $I a; echo $?
+chown -v $I:$G a; echo $?
+chown -v $I: a; echo $?
+chown -v :$G a; echo $?
+chown -v : a; echo $?
+chown -v '' a; echo $?
+chown -v $U a; echo $?
+chown -v $U:$H a; echo $?
+chown -v $U: a; echo $?
+chown -v :$H a; echo $?
+chown -v $U.$H a; echo $?
+chown -v $I.$G a; echo $?
+chown -v nobodyx a; echo $?
+chown -v $U:nogrp a; echo $?
+chown -v nouser:nogrp a; echo $?
+chown -v :nogrp a; echo $?
+chown -v 1x a; echo $?
+chown -v -1 a; echo $?
+chown -v 4294967295 a; echo $?
+chown -v 4294967296 a; echo $?
+chown -v 4294967294 a; echo $?
+chown -v +$I a; echo $?
+chown -v " $I" a; echo $?
+chown -v $I:4294967296 a; echo $?
+chown -v $I:12 a; echo $?
+chown -v 12 a; echo $?
+chown -v 12:12 a; echo $?
+chown -v :12 a; echo $?
+chown -v 12: a; echo $?
+chown -c 12 a; echo $?
+chown -f 12 a; echo $?; echo $?
+chown -fv 12 a; echo $?; echo $?
+chown 12 a; echo $?
+chown 12:13 a; echo $?
+chown :13 a; echo $?
+chown $I none; echo $?
+chown -v $I none; echo $?
+chown -f $I none; echo $?; echo $?
+chown -v $I l; echo $?
+chown -hv $I l; echo $?
+chown -v $I n; echo $?
+chown -hv $I n; echo $?
+chown $I n; echo $?
+chown -h 12 l; echo $?
+chown -hv :12 l; echo $?
+chown -Rv $I d; echo $?
+chown -Rv $I k; echo $?
+chown -RHv $I k; echo $?
+chown -RLv $I d; echo $?
+chown -RPv $I k; echo $?
+chown -Rhv $I d; echo $?
+chown -R -h -H $I d; echo $?
+chown -R -h -L $I d; echo $?
+chown -R --dereference $I d; echo $?
+chown -R --dereference -Hv $I d; echo $?
+chown -R --dereference -Lv $I d; echo $?
+chown -R --dereference -P $I d; echo $?
+chown -Hv $I k; echo $?
+chown -Pv $I k; echo $?
+chown -Lv $I k; echo $?
+chown -Rv 12 d; echo $?
+chown -Rc 12 d; echo $?
+chown -R 12 d; echo $?
+chown -Rf 12 d; echo $?; echo $?
+chown -v --reference=a d; echo $?
+chown -v --reference=none d; echo $?
+chown -v --reference=l d; echo $?
+chown -v --reference=n d; echo $?
+chown -v --reference=a $I d; echo $?
+chown -v --from=$I $I a; echo $?
+chown -v --from=12 $I a; echo $?
+chown -v --from=:12 $I a; echo $?
+chown -v --from=$U:$H $I a; echo $?
+chown -v --from=12 13 a; echo $?
+chown -v --from=nouser $I a; echo $?
+chown -v --from=:nogrp $I a; echo $?
+chown -hv --from=12 $I l k n; echo $?
+chown -Rv --from=12 13 d; echo $?
+chown -v --from= $I a; echo $?
+chown -v --from=: $I a; echo $?
+chown -x; echo $?
+chown -v $I ''; echo $?
+chown -v $I a/; echo $?
+chown -v $I a/x; echo $?
+chown -v $I a -c; echo $?
+chown -c $I a -v; echo $?
+chown -v : d; echo $?
+chown -v '' d; echo $?
+chown -v 12: d; echo $?
+chown -v :12 d; echo $?
+chown -v 12 d; echo $?
+chown -v $U:12 d; echo $?
+chown -v 12:$G d; echo $?
+chmod 0 d; chown -Rv $I d; chmod 700 d; echo $?
+chmod 0 d/e; chown -Rv $I d; chmod 700 d/e; echo $?
+chown -v :: a; echo $?
+chown -v $I:$G: a; echo $?
+chown -v $I:$G:1 a; echo $?
+chown -v a:b:c a; echo $?
+chown -v root a; echo $?
+chown -v root: a; echo $?
+chown -v root:root a; echo $?
+chown -v 0:0 a; echo $?
+chown -v :root a; echo $?
+chown -v $I a a; echo $?
+chown -v 'x y' a; echo $?
+chown -v x. a; echo $?
+chown -v .x a; echo $?
+chown -v $U. a; echo $?
+chown -v .$H a; echo $?
+chown $U.$H a; echo $?
+chown $U. a; echo $?; echo $?
+chown -v 12. a; echo $?
+chown -v 12.13 a; echo $?
+chmod 6755 a; chown -v $I a; stat -c %a a; echo $?
+chmod 6755 a; chown -v : a; stat -c %a a; echo $?
+chmod 6755 a; chown -v :$G a; stat -c %a a; echo $?
+chown -v ' 12' a; echo $?
+chown -v +12 a; echo $?
+chown -v +12:+13 a; echo $?
+chown -v :+13 a; echo $?
+chown -v ': 13' a; echo $?
+chown -v 12:+13 a; echo $?
+chown -v +12.+13 a; echo $?
+chown -v 012:013 a; echo $?
+chown -v +0 a; echo $?
+chown -v +root a; echo $?
+chown -v root:+0 a; echo $?
+chown -v ' root' a; echo $?
+chown -v +12: a; echo $?
+chown -v +12. a; echo $?
+chown -v user.nogroup:x a; echo $?
+chown -v --from=12 $I n; echo $?
+chown -RLv --from=12 $I d; echo $?
+chown -v --from=:12 13 a d; echo $?
+chown -c --from=$U 13 a; echo $?
+chown -v --from=$U: 13 a; echo $?
+chown -v --from=$U.$H 13 a; echo $?
+ln -s ../d d/up; chown -RLv $I d; echo $?; echo $?
+ln -s ../d d/up; ln -s up d/up2; chown -RLv $I d; echo $?; echo $?
+chown -hRLv $I d k; echo $?
+chown -Rv $I a l d//; echo $?
+chown -Rv $I:12 l; echo $?
+chown $I a none l d/x k n a/ d/ ''; echo $?; chown -h $I a none l n k a/; echo $?; chown -f $I a none d; echo $?; chown $I:$G a l; echo $?; chown : a none; echo $?; chown -R $I d none l; echo $?; chown -RL $I d; echo $?

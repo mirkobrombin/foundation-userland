@@ -50,6 +50,9 @@ GREP = [
     ("grep -E, three words", "-cE", "(foo|bar|baz)"),
     ("grep -F, three words", "-cF", "-e", "foo", "-e", "bar", "-e", "baz"),
     ("grep, a group again", "-c", "\\(ab\\).*\\1"),
+    ("grep -c, a common word", "-c", "the"),
+    ("grep -v, a common word", "-v", "the"),
+    ("grep -x, no match", "-x", "the"),
     ("grep, most lines", "e"),
     ("grep -v", "-v", "e"),
     ("grep -n", "-n", "ea"),
@@ -150,6 +153,8 @@ def short_cases(folder):
     yield "seq 0 0.1 1000000", ["seq", "0", "0.1", "1000000"], "pipe", 1
     yield "seq -w 10000000", ["seq", "-w", "10000000"], "pipe", 1
     yield "seq -f %.3f 1000000", ["seq", "-f", "%.3f", "1000000"], "pipe", 1
+    yield "seq -f %e 1000000", ["seq", "-f", "%e", "1000000"], "pipe", 1
+    yield "seq -f %.1f 0 0.25 200000", ["seq", "-f", "%.1f", "0", "0.25", "200000"], "pipe", 1
     yield "seq 1e-3 1e-3 3000", ["seq", "1e-3", "1e-3", "3000"], "pipe", 1
     few, many, large = (os.path.join(folder, name) for name in ("few", "many", "large"))
     source = random.Random(9)
@@ -193,9 +198,9 @@ TEXT = [
     ["basenc", "--base16", "{lines}"], ["basenc", "--base64url", "{lines}"], ["basenc", "--z85", "{even}"],
     ["tsort", "{pairs}"], ["shuf", "{lines}"], ["shuf", "-n", "10", "{lines}"], ["shuf", "-i", "1-1000000"], ["shuf", "-r", "-n", "1000000", "{few}"],
     ["sum", "{lines}"], ["sum", "-s", "{lines}"], ["md5sum", "{lines}"], ["b2sum", "{lines}"],
-    ["split", "-l", "100000", "{lines}", "{folder}/part."], ["split", "-b", "1M", "{lines}", "{folder}/part."],
-    ["split", "-C", "1M", "{lines}", "{folder}/part."], ["split", "-n", "l/20", "{lines}", "{folder}/part."], ["split", "-n", "r/20", "{lines}", "{folder}/part."],
-    ["csplit", "-s", "-f", "{folder}/part.", "{lines}", "100000", "{{3}}"], ["csplit", "-s", "-f", "{folder}/part.", "{lines}", "/^zzz/", "{{*}}"],
+    ["split", "-l", "100000", "{lines}", "{memory}/part."], ["split", "-b", "1M", "{lines}", "{memory}/part."],
+    ["split", "-C", "1M", "{lines}", "{memory}/part."], ["split", "-n", "l/20", "{lines}", "{memory}/part."], ["split", "-n", "r/20", "{lines}", "{memory}/part."],
+    ["csplit", "-s", "-f", "{memory}/part.", "{lines}", "100000", "{{3}}"], ["csplit", "-s", "-f", "{memory}/part.", "{lines}", "/^zzz/", "{{*}}"],
     ["numfmt", "--to=si", "<{amounts}"], ["numfmt", "--from=si", "<{units}"], ["numfmt", "--to=iec", "--field=2", "--format=%.2f", "<{pairs}"],
     ["pr", "{lines}"], ["pr", "-t", "-n", "{lines}"], ["pr", "-3", "{lines}"], ["pr", "-m", "-t", "{lines}", "{table}"], ["pr", "-e", "-t", "{table}"],
 ]
@@ -219,20 +224,22 @@ def text_cases(folder):
         "units": b"".join(b"%d.%d%c\n" % (source.randrange(1000), source.randrange(10), source.choice(b"KMGT")) for _ in range(500000)),
         "pairs": b"".join(b"%d %d\n" % tuple(sorted(source.sample(range(100000), 2))) for _ in range(200000)),
     }
-    places = {"folder": folder}
+    # Files in memory: the time to write 50 MB to a disk changes from run to run more than that of the command.
+    memory = tempfile.TemporaryDirectory(dir="/dev/shm" if os.path.isdir("/dev/shm") else folder)
+    places = {"folder": folder, "memory": memory.name}
     for name, content in made.items():
         places[name] = os.path.join(folder, name)
         with open(places[name], "wb") as file:
             file.write(content)
     null = os.open(os.devnull, os.O_WRONLY)
     for words in TEXT:
-        title = " ".join(words).replace("{folder}/", "").replace("{", "").replace("}", "")
+        title = " ".join(words).replace("{memory}/", "").replace("{", "").replace("}", "")
         yield title, [word.format(**places) if "{" in word else word for word in words], null, 1
     for name in sorted({words[0] for words in TEXT}):
         words = {
             "tr": ["a", "b", "<{small}"], "tee": ["<{small}"], "comm": ["{tiny}", "{tiny}"], "join": ["{tiny}", "{tiny}"], "basenc": ["--base16", "{tiny}"],
-            "split": ["{tiny}", "{folder}/part."], "tsort": ["{tiny}"], "cut": ["-c1", "{tiny}"],
-            "csplit": ["-s", "-f", "{folder}/part.", "{tiny}", "2"], "numfmt": ["--to=si", "1500"],
+            "split": ["{tiny}", "{memory}/part."], "tsort": ["{tiny}"], "cut": ["-c1", "{tiny}"],
+            "csplit": ["-s", "-f", "{memory}/part.", "{tiny}", "2"], "numfmt": ["--to=si", "1500"],
         }.get(name, ["{tiny}"])
         places["tiny"] = places["small"] = os.path.join(folder, "tiny")
         with open(places["tiny"], "wb") as file:
@@ -290,15 +297,39 @@ def file_cases(folder):
     yield "chmod -R of 3300 files", ["chmod", "-R", "u+x,g-w", tree], nothing, 1
     yield "chown -R of 3300 files", ["chown", "-R", user, tree], nothing, 1
     yield "chgrp -R of 3300 files", ["chgrp", "-R", group, tree], nothing, 1
+    there = os.path.join(folder, "there")
+
+    def apart():
+        files()
+        shutil.rmtree(there, ignore_errors=True)
+        os.mkdir(there)
+
+    yield "mv of 3000 files into a folder", ["mv"] + names + [there], apart, 1
+    yield "ln of 3000 files into a folder", ["ln"] + names + [there], apart, 1
+    yield "ln -s of 3000 files into a folder", ["ln", "-s"] + names + [there], apart, 1
+    yield "touch of 3000 new files", ["touch"] + names, empty, 1
+    yield "touch of 3000 files", ["touch"] + names, files, 1
+    yield "truncate of 3000 files", ["truncate", "-s", "100"] + names, files, 1
     null = os.open(os.devnull, os.O_WRONLY)
     file, link, pipe = (os.path.join(folder, name) for name in ("file", "link", "pipe"))
     open(file, "w").close()
     os.symlink(file, link)
     for words in (["chmod", "644", file], ["chown", user, file], ["chgrp", group, file], ["readlink", link], ["realpath", link], ["mkdir", "-p", folder],
-                  ["rm", "-f", pipe]):
+                  ["rm", "-f", pipe], ["touch", file], ["ln", "-f", file, file + "2"]):
         yield "start: " + words[0], words, null, 200
-    for name in ("mkfifo", "mknod", "rmdir"):
+    yield "start: touch -d", ["touch", "-d", "2 days ago 14:30", file], null, 200
+    yield "start: truncate", ["truncate", "-s", "100", file], null, 200
+    yield "start: mktemp", ["mktemp", "-u"], null, 200
+    for name in ("mkfifo", "mknod", "mv", "rmdir"):
         yield "start: " + name, [name, "--version"], null, 200
+    # 50000 times, one in each line of a file.
+    times = os.path.join(folder, "times")
+    with open(times, "w") as out:
+        out.writelines("@%d\n" % (place * 30011) for place in range(50000))
+    yield "date -f of 50000 times", ["date", "-f", times], null, 1
+    yield "date -f of 50000 times with a format", ["date", "-f", times, "+%Y-%m-%d %H:%M:%S.%N"], null, 1
+    yield "start: date", ["date"], null, 200
+    yield "start: date -d", ["date", "-d", "2005-06-07 10:11 +0200 3 days ago"], null, 200
 
 
 def once(programs, words, out, times):

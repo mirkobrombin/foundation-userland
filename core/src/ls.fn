@@ -546,7 +546,7 @@ methods Lister {
             files.Names.Add(self.later[index].Path)
             files.Names.Push(0)
             var item = Item {
-                Start = start End = len(files.Names) - 1 Kind = 0x4000
+                Start = start End = len(files.Names) - 1 Kind = kernel.FolderKind
                 Time = kernel.Moment { Seconds = 0 Nanos = 0 Spare = 0 }
             }
             if self.Sort == ByTime || self.Sort == BySize { discard self.ask(call, &files, colors, &item, &found, true) }
@@ -597,7 +597,7 @@ methods Lister {
         if self.Recurse {
             for at in 0..len(files.Order) {
                 const item = files.Items[files.Order[len(files.Order) - 1 - at]]
-                if item.Kind != 0x4000 { continue }
+                if item.Kind != kernel.FolderKind { continue }
                 const name = files.Names.Part(item.Start, item.End)
                 if name[0] == 46 && (len(name) == 1 || len(name) == 2 && name[1] == 46) { continue }
                 var inner = path.Copy()

@@ -163,15 +163,15 @@ methods seeker {
                 const what = kernel.AboutName(file, short, false) else { kernel.NoFacts() }
                 kind = what.Kind()
             }
-            if kind == 0xa000 {
+            if kind == kernel.LinkKind {
                 if !self.rules.follow { continue }
                 const what = kernel.AboutName(file, short, true) else { kernel.NoFacts() }
                 kind = what.Kind()
             }
-            const isInner = kind == 0x4000
+            const isInner = kind == kernel.FolderKind
             if self.leavesOut(call, short, isInner, false) { continue }
             // Devices inside folders are read only when that was asked for.
-            const device = kind == 0x1000 || kind == 0x2000 || kind == 0x6000 || kind == 0xc000
+            const device = kind == kernel.PipeKind || kind == kernel.CharacterKind || kind == kernel.BlockKind || kind == kernel.SocketKind
             if device && self.rules.devices != asText { continue }
             var path = name.Copy()
             if !path.IsEmpty() && path[len(path) - 1] != 47 { path.Push(47) }
@@ -647,7 +647,7 @@ methods seeker {
 
 fn isDevice(facts kernel.Facts) bool {
     const kind = facts.Kind()
-    kind == 0x1000 || kind == 0x2000 || kind == 0x6000 || kind == 0xc000
+    kind == kernel.PipeKind || kind == kernel.CharacterKind || kind == kernel.BlockKind || kind == kernel.SocketKind
 }
 
 // The width of numbers for a file, so that they stay in columns.

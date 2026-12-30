@@ -8,9 +8,11 @@ import userland.text
 
 // Commands that are safe in a program shared by all of them. None of them ever runs as root for
 // somebody else.
-const names String = "[ arch basename cat comm cp cut dirname echo env expr false fold grep groups head hostid " +
-    "id link logname ls nice nl nohup nproc paste printenv printf pwd seq sleep sort sync tee " +
-    "test true tsort tty uname unexpand unlink wc whoami yes"
+const names String = "[ arch b2sum base32 base64 basename basenc cat chgrp chmod chown comm cp csplit cut date " +
+    "dirname echo env expand expr false fold grep groups head hostid id join link ln logname ls " +
+    "md5sum mkdir mkfifo mknod mktemp mv nice nl nohup nproc numfmt paste pr printenv printf " +
+    "pwd readlink realpath rm rmdir seq shuf sleep sort split sum sync tac tail tee test touch " +
+    "tr true truncate tsort tty uname unexpand uniq unlink wc whoami yes"
 
 // All commands in one program. It is the command whose name it was started with, through a link, or
 // the one its first word names.
@@ -73,13 +75,41 @@ fn run(&call base.Call, name kernel.Block, words [String]) i32 {
         call.Command = "arch"
         return core.Arch(&call, words)
     }
+    if name.Same(kernel.FromText("b2sum")) {
+        call.Command = "b2sum"
+        return text.B2sum(&call, words)
+    }
+    if name.Same(kernel.FromText("base32")) {
+        call.Command = "base32"
+        return text.Base32(&call, words)
+    }
+    if name.Same(kernel.FromText("base64")) {
+        call.Command = "base64"
+        return text.Base64(&call, words)
+    }
     if name.Same(kernel.FromText("basename")) {
         call.Command = "basename"
         return core.Basename(&call, words)
     }
+    if name.Same(kernel.FromText("basenc")) {
+        call.Command = "basenc"
+        return text.Basenc(&call, words)
+    }
     if name.Same(kernel.FromText("cat")) {
         call.Command = "cat"
         return core.Cat(&call, words)
+    }
+    if name.Same(kernel.FromText("chgrp")) {
+        call.Command = "chgrp"
+        return core.Chgrp(&call, words)
+    }
+    if name.Same(kernel.FromText("chmod")) {
+        call.Command = "chmod"
+        return core.Chmod(&call, words)
+    }
+    if name.Same(kernel.FromText("chown")) {
+        call.Command = "chown"
+        return core.Chown(&call, words)
     }
     if name.Same(kernel.FromText("comm")) {
         call.Command = "comm"
@@ -89,9 +119,17 @@ fn run(&call base.Call, name kernel.Block, words [String]) i32 {
         call.Command = "cp"
         return core.Cp(&call, words)
     }
+    if name.Same(kernel.FromText("csplit")) {
+        call.Command = "csplit"
+        return text.Csplit(&call, words)
+    }
     if name.Same(kernel.FromText("cut")) {
         call.Command = "cut"
         return text.Cut(&call, words)
+    }
+    if name.Same(kernel.FromText("date")) {
+        call.Command = "date"
+        return core.Date(&call, words)
     }
     if name.Same(kernel.FromText("dirname")) {
         call.Command = "dirname"
@@ -104,6 +142,10 @@ fn run(&call base.Call, name kernel.Block, words [String]) i32 {
     if name.Same(kernel.FromText("env")) {
         call.Command = "env"
         return core.Env(&call, words)
+    }
+    if name.Same(kernel.FromText("expand")) {
+        call.Command = "expand"
+        return text.Expand(&call, words)
     }
     if name.Same(kernel.FromText("expr")) {
         call.Command = "expr"
@@ -137,9 +179,17 @@ fn run(&call base.Call, name kernel.Block, words [String]) i32 {
         call.Command = "id"
         return core.Id(&call, words)
     }
+    if name.Same(kernel.FromText("join")) {
+        call.Command = "join"
+        return text.Join(&call, words)
+    }
     if name.Same(kernel.FromText("link")) {
         call.Command = "link"
         return core.Link(&call, words)
+    }
+    if name.Same(kernel.FromText("ln")) {
+        call.Command = "ln"
+        return core.Ln(&call, words)
     }
     if name.Same(kernel.FromText("logname")) {
         call.Command = "logname"
@@ -148,6 +198,30 @@ fn run(&call base.Call, name kernel.Block, words [String]) i32 {
     if name.Same(kernel.FromText("ls")) {
         call.Command = "ls"
         return core.Ls(&call, words)
+    }
+    if name.Same(kernel.FromText("md5sum")) {
+        call.Command = "md5sum"
+        return text.Md5sum(&call, words)
+    }
+    if name.Same(kernel.FromText("mkdir")) {
+        call.Command = "mkdir"
+        return core.Mkdir(&call, words)
+    }
+    if name.Same(kernel.FromText("mkfifo")) {
+        call.Command = "mkfifo"
+        return core.Mkfifo(&call, words)
+    }
+    if name.Same(kernel.FromText("mknod")) {
+        call.Command = "mknod"
+        return core.Mknod(&call, words)
+    }
+    if name.Same(kernel.FromText("mktemp")) {
+        call.Command = "mktemp"
+        return core.Mktemp(&call, words)
+    }
+    if name.Same(kernel.FromText("mv")) {
+        call.Command = "mv"
+        return core.Mv(&call, words)
     }
     if name.Same(kernel.FromText("nice")) {
         call.Command = "nice"
@@ -165,9 +239,17 @@ fn run(&call base.Call, name kernel.Block, words [String]) i32 {
         call.Command = "nproc"
         return core.Nproc(&call, words)
     }
+    if name.Same(kernel.FromText("numfmt")) {
+        call.Command = "numfmt"
+        return text.Numfmt(&call, words)
+    }
     if name.Same(kernel.FromText("paste")) {
         call.Command = "paste"
         return text.Paste(&call, words)
+    }
+    if name.Same(kernel.FromText("pr")) {
+        call.Command = "pr"
+        return text.Pr(&call, words)
     }
     if name.Same(kernel.FromText("printenv")) {
         call.Command = "printenv"
@@ -181,9 +263,29 @@ fn run(&call base.Call, name kernel.Block, words [String]) i32 {
         call.Command = "pwd"
         return core.Pwd(&call, words)
     }
+    if name.Same(kernel.FromText("readlink")) {
+        call.Command = "readlink"
+        return core.Readlink(&call, words)
+    }
+    if name.Same(kernel.FromText("realpath")) {
+        call.Command = "realpath"
+        return core.Realpath(&call, words)
+    }
+    if name.Same(kernel.FromText("rm")) {
+        call.Command = "rm"
+        return core.Rm(&call, words)
+    }
+    if name.Same(kernel.FromText("rmdir")) {
+        call.Command = "rmdir"
+        return core.Rmdir(&call, words)
+    }
     if name.Same(kernel.FromText("seq")) {
         call.Command = "seq"
         return core.Seq(&call, words)
+    }
+    if name.Same(kernel.FromText("shuf")) {
+        call.Command = "shuf"
+        return text.Shuf(&call, words)
     }
     if name.Same(kernel.FromText("sleep")) {
         call.Command = "sleep"
@@ -193,9 +295,25 @@ fn run(&call base.Call, name kernel.Block, words [String]) i32 {
         call.Command = "sort"
         return core.Sort(&call, words)
     }
+    if name.Same(kernel.FromText("split")) {
+        call.Command = "split"
+        return text.Split(&call, words)
+    }
+    if name.Same(kernel.FromText("sum")) {
+        call.Command = "sum"
+        return text.Sum(&call, words)
+    }
     if name.Same(kernel.FromText("sync")) {
         call.Command = "sync"
         return core.Sync(&call, words)
+    }
+    if name.Same(kernel.FromText("tac")) {
+        call.Command = "tac"
+        return text.Tac(&call, words)
+    }
+    if name.Same(kernel.FromText("tail")) {
+        call.Command = "tail"
+        return text.Tail(&call, words)
     }
     if name.Same(kernel.FromText("tee")) {
         call.Command = "tee"
@@ -205,9 +323,21 @@ fn run(&call base.Call, name kernel.Block, words [String]) i32 {
         call.Command = "test"
         return core.Test(&call, words)
     }
+    if name.Same(kernel.FromText("touch")) {
+        call.Command = "touch"
+        return core.Touch(&call, words)
+    }
+    if name.Same(kernel.FromText("tr")) {
+        call.Command = "tr"
+        return text.Tr(&call, words)
+    }
     if name.Same(kernel.FromText("true")) {
         call.Command = "true"
         return core.True(&call, words)
+    }
+    if name.Same(kernel.FromText("truncate")) {
+        call.Command = "truncate"
+        return core.Truncate(&call, words)
     }
     if name.Same(kernel.FromText("tsort")) {
         call.Command = "tsort"
@@ -224,6 +354,10 @@ fn run(&call base.Call, name kernel.Block, words [String]) i32 {
     if name.Same(kernel.FromText("unexpand")) {
         call.Command = "unexpand"
         return text.Unexpand(&call, words)
+    }
+    if name.Same(kernel.FromText("uniq")) {
+        call.Command = "uniq"
+        return text.Uniq(&call, words)
     }
     if name.Same(kernel.FromText("unlink")) {
         call.Command = "unlink"

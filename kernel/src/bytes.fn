@@ -1,5 +1,6 @@
 package userland.kernel
 
+import std.bits
 import std.bytes
 import std.memory
 
@@ -20,11 +21,16 @@ struct Block {
         const wanted = self.count + more
         if wanted <= self.room return
         const twice = self.room * 2 + 24
-        const room = twice if twice > wanted else wanted
-        // SAFETY: lifetime: the block came from the same allocator with this much room, or is null.
+        // One byte more than asked for, so that a zero after a name fits. See `ended`.
+        const room = twice if twice > wanted else wanted + 1
+        // SAFETY: lifetime: the block came from the same allocator with this much room, or is null. Without room but
+        // with bytes it is part of a loan, and gets memory of its own.
+        // bounds: the new memory has room for the bytes that are there.
         unsafe {
-            const moved = memory.Resize(pointerCast<*void>(self.items), self.room, room)
+            const mine = self.items if self.room > 0 else null<*u8>()
+            const moved = memory.Resize(pointerCast<*void>(mine), self.room, room)
             if isNull(moved) { panic("out of memory") }
+            if self.room == 0 && self.count > 0 { copyMemory(pointerCast<*u8>(moved), self.items, self.count) }
             self.items = pointerCast<*u8>(moved)
         }
         self.room = room
@@ -44,7 +50,7 @@ struct Block {
     }
 
     fn Push(&self, value u8) void {
-        if self.count == self.room { self.Reserve(1) }
+        if self.count >= self.room { self.Reserve(1) }
         // SAFETY: bounds: the block has room past the count.
         unsafe { *(self.items + self.count) = value }
         self.count += 1
@@ -55,10 +61,15 @@ struct Block {
         if start > end || end > from.count { panic("range outside the block") }
         const size = end - start
         if size == 0 return
-        self.Reserve(size)
+        // Asked here as well, since most of the time there is room and then no call is needed.
+        if self.count + size > self.room { self.Reserve(size) }
         // SAFETY: bounds: the range lies inside the other block, there is room here, and two
         // blocks never overlap.
-        unsafe { copyMemory(self.items + self.count, from.items + start, size) }
+        unsafe {
+            const target = self.items + self.count
+            const source = from.items + start
+            if size >= 8 && size <= 32 { copyShort(target, source, size) } else { copyMemory(target, source, size) }
+        }
         self.count += size
     }
 
@@ -163,6 +174,14 @@ struct Block {
         self.count = size
     }
 
+    // Copies a part to another place in the block that holds bytes already.
+    fn MoveWithin(&self, from usize, to usize, target usize) void {
+        requireRange(self.count, from, to)
+        requireRange(self.count, target, target + (to - from))
+        // SAFETY: bounds: both ranges lie in the block. moveBytes allows them to overlap.
+        unsafe { if to > from { discard moveBytes(self.items + target, self.items + from, to - from) } }
+    }
+
     // How many bytes before `start` have to stay when the others are dropped, so that what is read next
     // starts a page. The system copies faster to such places.
     fn Spare(self, start usize) usize {
@@ -190,8 +209,8 @@ struct Block {
     }
 
     fn drop(&self) void {
-        // SAFETY: lifetime: the block was last given this size and is released once.
-        unsafe { memory.Release(pointerCast<*void>(self.items), self.room) }
+        // SAFETY: lifetime: the block was last given this size and is released once. A part of a loan has no room.
+        unsafe { if self.room > 0 { memory.Release(pointerCast<*void>(self.items), self.room) } }
     }
 }
 
@@ -232,6 +251,59 @@ fn FromText(value String) Block {
     out
 }
 
+// Copies 8 to 32 bytes without a call, as two numbers from the start and two from the end. They may overlap.
+fn copyShort(target *u8, source *const u8, size usize) void {
+    // SAFETY: bounds: both places have `size` bytes, which are 8 or more, and all reads lie inside them.
+    unsafe {
+        const first = *pointerCast<*const u64>(source)
+        const last = *pointerCast<*const u64>(source + (size - 8))
+        if size > 16 {
+            const second = *pointerCast<*const u64>(source + 8)
+            const third = *pointerCast<*const u64>(source + (size - 16))
+            *pointerCast<*u64>(target + 8) = second
+            *pointerCast<*u64>(target + (size - 16)) = third
+        }
+        *pointerCast<*u64>(target) = first
+        *pointerCast<*u64>(target + (size - 8)) = last
+    }
+}
+
+// Adds lines of a text that ends one after the other at `ends`, in the order of `places`. It starts at one of the places
+// and goes on until the block holds `most` bytes or more. Returns the place that comes next.
+fn AddChosen(&target Block, text Block, ends [usize], places [u64], start usize, most usize) usize {
+    for turn in start..len(places) {
+        if target.count >= most return turn
+        const line = usize.From(places[turn])
+        const from = ends[line - 1] if line > 0 else 0
+        const to = ends[line]
+        requireRange(text.count, from, to)
+        const size = to - from
+        if target.room - target.count < size { target.Reserve(size) }
+        // SAFETY: bounds: the range lies inside the text, there is room here, and two blocks never overlap.
+        unsafe {
+            const into = target.items + target.count
+            if size >= 8 && size <= 32 { copyShort(into, text.items + from, size) } else {
+                copyMemory(into, text.items + from, size)
+            }
+        }
+        target.count += size
+    }
+    len(places)
+}
+
+// Lets two blocks change places.
+fn Swap(&one Block, &other Block) void {
+    const items = one.items
+    const count = one.count
+    const room = one.room
+    one.items = other.items
+    one.count = other.count
+    one.room = other.room
+    other.items = items
+    other.count = count
+    other.room = room
+}
+
 fn requireRange(size usize, from usize, to usize) void {
     if from > to || to > size { panic("range outside the block") }
 }
@@ -270,7 +342,22 @@ fn Compare(a [u8], from usize, to usize, b [u8], start usize, end usize) i32 {
     if size > 0 {
         // SAFETY: bounds: both ranges were checked above.
         unsafe {
-            const order = compareBytes(a.pointer + from, b.pointer + start, size)
+            const one = a.pointer + from
+            const other = b.pointer + start
+            if size >= 8 {
+                // The first bytes tell most ranges apart. As numbers with the first byte highest they have the same order.
+                const early = *pointerCast<*const u64>(one)
+                const against = *pointerCast<*const u64>(other)
+                if early != against return -1 if bits.Swap(early) < bits.Swap(against) else 1
+                if size <= 16 {
+                    const late = *pointerCast<*const u64>(one + (size - 8))
+                    const facing = *pointerCast<*const u64>(other + (size - 8))
+                    if late != facing return -1 if bits.Swap(late) < bits.Swap(facing) else 1
+                    if left == right return 0
+                    return -1 if left < right else 1
+                }
+            }
+            const order = compareBytes(one, other, size)
             if order != 0 return order
         }
     }
@@ -320,22 +407,65 @@ fn WordAt(values [u8], at usize) u64 {
     unsafe { return *pointerCast<*const u64>(values.pointer + at) }
 }
 
-// The sum of the bytes between two positions.
+// Four bytes as a number whose first byte is the lowest.
+fn HalfAt(values [u8], at usize) u32 {
+    requireRange(len(values), at, at + 4)
+    // SAFETY: bounds: four bytes are left in the block.
+    unsafe { return *pointerCast<*const u32>(values.pointer + at) }
+}
+
+// Sixteen numbers of four bytes each, read like `HalfAt`.
+fn Halves(values [u8], at usize) [16]u32 {
+    requireRange(len(values), at, at + 64)
+    // SAFETY: bounds: 64 bytes are left in the block.
+    unsafe {
+        const start = pointerCast<*const u32>(values.pointer + at)
+        return [
+            *start, *(start + 1), *(start + 2), *(start + 3),
+            *(start + 4), *(start + 5), *(start + 6), *(start + 7),
+            *(start + 8), *(start + 9), *(start + 10), *(start + 11),
+            *(start + 12), *(start + 13), *(start + 14), *(start + 15)
+        ]
+    }
+}
+
+// Sixteen numbers of eight bytes each, read like `WordAt`.
+fn Words(values [u8], at usize) [16]u64 {
+    requireRange(len(values), at, at + 128)
+    // SAFETY: bounds: 128 bytes are left in the block.
+    unsafe {
+        const start = pointerCast<*const u64>(values.pointer + at)
+        return [
+            *start, *(start + 1), *(start + 2), *(start + 3),
+            *(start + 4), *(start + 5), *(start + 6), *(start + 7),
+            *(start + 8), *(start + 9), *(start + 10), *(start + 11),
+            *(start + 12), *(start + 13), *(start + 14), *(start + 15)
+        ]
+    }
+}
+
+// The sum of the bytes between two positions. Each of the four parts of a word adds two bytes at a time, at most
+// 128 times before the parts are added.
 fn SumOf(values Block, from usize, to usize) u64 {
     requireRange(values.count, from, to)
     const none usize = 0
     var sum u64 = 0
     var at = from
-    // SAFETY: bounds: only places of the range are read. 4096 bytes together fit a number of 32 bits.
-    unsafe {
-        while at < to {
-            const size = to - at if to - at < 4096 else 4096
-            const start = values.items + at
-            var part u32 = 0
-            for index in none..size { part += u32.From(*(start + index)) }
-            sum += u64.From(part)
-            at += size
+    while to - at >= 8 {
+        var turns = (to - at) / 8
+        if turns > 128 { turns = 128 }
+        var parts u64 = 0
+        // SAFETY: bounds: the turns stay inside the range.
+        unsafe {
+            const start = pointerCast<*const u64>(values.items + at)
+            for turn in none..turns {
+                const value = *(start + turn)
+                parts = Sum64(parts, (value & 0x00ff00ff00ff00ff) + (value >> 8 & 0x00ff00ff00ff00ff))
+            }
         }
+        sum += (parts & 0xffff) + (parts >> 16 & 0xffff) + (parts >> 32 & 0xffff) + (parts >> 48)
+        at += turns * 8
     }
+    for one in values[at..to] { sum += u64.From(one) }
     sum
 }

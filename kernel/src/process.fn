@@ -156,7 +156,7 @@ fn GoToFile(folder i32) Result<void, i32> {
 
 // The path of an open folder, or of the one that names start from.
 fn FolderPath(folder i32) Result<Block, i32> {
-    if folder != Here return linkOf(folder)
+    if folder != Here return NameBehind(folder)
     var room = Zeros(4096)
     // SAFETY: bounds: the system writes at most as many bytes as it is told.
     unsafe {
@@ -219,12 +219,7 @@ fn SetBlocked(set u64) void {
 }
 
 // Where an open file is, as the system knows it.
-fn linkOf(file i32) Result<Block, i32> {
-    const number = u64.From(file) else { return .Err(BadFile) }
-    var name = FromText("/proc/self/fd/")
-    name.AddNumber(number, 1)
-    LinkTarget(Here, name)
-}
+fn NameBehind(file i32) Result<Block, i32> { LinkTarget(Here, NameOfOpen(file)) }
 
 fn waited(process i32, &state i32) Result<usize, i32> {
     // SAFETY: abi: the state is one number of four bytes, and nobody asks for the use of the machine.

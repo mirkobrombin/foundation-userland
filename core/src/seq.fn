@@ -12,8 +12,9 @@ struct span {
     value numbers.Real
     width usize
     places usize
-    // The places are not known for a number in base 16 with a point.
+    // The places are not known for a number in base 16 with a point or an exponent, nor for an endless one.
     unknown bool
+    based bool
     // All of it is digits.
     plain bool
 }
@@ -23,7 +24,7 @@ fn measure(word kernel.Block, value numbers.Real) span {
     var at usize = 0
     while at < len(word) && (word[at] == 32 || word[at] >= 9 && word[at] <= 13 || word[at] == 43) { at += 1 }
     const from = at
-    var found = span { value = value.Copy() width = 0 places = 0 unknown = false plain = from < len(word) }
+    var found = span { value = value.Copy() width = 0 places = 0 unknown = false based = false plain = from < len(word) }
     var point = len(word)
     var exponent = len(word)
     var based = false
@@ -35,8 +36,9 @@ fn measure(word kernel.Block, value numbers.Real) span {
         if (byte == 112 || byte == 80) && based { found.unknown = true }
         if (byte == 101 || byte == 69) && !based && exponent == len(word) { exponent = index }
     }
-    if !value.IsNumber() || value.IsEndless() { found.unknown = true }
     if based && point < len(word) { found.unknown = true }
+    found.based = found.unknown
+    if !value.IsNumber() || value.IsEndless() { found.unknown = true }
     if found.unknown return found
     // GNU does not count the digits of a hexadecimal number.
     if based return found
@@ -156,7 +158,7 @@ fn wrongFormatIn(&call base.Call, format kernel.Block, what kernel.Block) void {
 // Reads one of the numbers. False after a message.
 fn readSpan(&call base.Call, word kernel.Block, &into span) bool {
     const read = numbers.ReadNumber(word, 0)
-    if read.End == 0 || read.End < len(word) {
+    if read.End == 0 || read.End < len(word) || read.Far && read.Value.IsEndless() {
         base.MisusedWord(&call, "invalid floating point argument: ", word)
         return false
     }
@@ -251,7 +253,8 @@ fn Seq(&call base.Call, words [String]) i32 {
         }
         if !readSpan(&call, names[len(names) - 1], &last) return 1
     }
-    const simple = !formatted && !equal && single && !first.unknown && !step.unknown && first.places == 0 &&
+    const clear = !first.unknown && !step.unknown && !last.based
+    const simple = !formatted && !equal && single && clear && first.places == 0 &&
         step.places == 0 && last.places == 0 && !first.value.Minus && !step.value.Minus
     if simple {
         const size = step.value.Above() else 0
@@ -265,15 +268,14 @@ fn Seq(&call base.Call, words [String]) i32 {
     }
     const places = first.places if first.places > step.places else step.places
     if !formatted {
-        const known = !first.unknown && !step.unknown
-        made.kind = 102 if known else 103
-        made.shape.HasPrecision = known
+        made.kind = 102 if clear else 103
+        made.shape.HasPrecision = clear
         made.shape.Precision = places
-        if equal && known && !last.unknown {
+        if equal && clear && !last.unknown {
             made.shape.Zeros = true
             made.shape.Width = widest(first, last, places)
         }
-        if known && !last.unknown && countPlaces(&out, names, places, made, separator) return base.Ended(&call, &out)
+        if clear && !last.unknown && countPlaces(&out, names, places, made, separator) return base.Ended(&call, &out)
     } else {
         if countLayout(&out, names, places, made, separator) return base.Ended(&call, &out)
     }
@@ -281,7 +283,7 @@ fn Seq(&call base.Call, words [String]) i32 {
     base.Ended(&call, &out)
 }
 
-fn oneSpan() span { span { value = numbers.RealOf(1) width = 1 places = 0 unknown = false plain = true } }
+fn oneSpan() span { span { value = numbers.RealOf(1) width = 1 places = 0 unknown = false based = false plain = true } }
 
 fn isAllDigits(word kernel.Block) bool {
     for byte in word { if !isDigit(byte) return false }
@@ -684,6 +686,12 @@ fn countReals(
     // Used again for each number, so that its memory is asked for once.
     var text = kernel.New()
     var turn u64 = 0
+    // Numbers that are whole when they are multiplied by 65536 are counted as such, without the way for all others.
+    const most u64 = 0x3fffffffffffffff
+    var whole u64 = smallOf(first)
+    const by = smallOf(step)
+    const end = smallOf(last)
+    const quick = whole <= most && by <= most && end <= most
     while out.Failed == 0 {
         text.Clear()
         numbers.AddReal(&text, now, made.kind, made.shape)
@@ -693,6 +701,12 @@ fn countReals(
         out.Held.Add(made.behind)
         out.Pass()
         turn += 1
+        if quick && whole + by <= end {
+            whole += by
+            now = numbers.RealOf(whole)
+            if whole > 0 { now.Power -= 16 }
+            continue
+        }
         const next = first.Plus(numbers.RealOf(turn).Times(step))
         if isBeyond(next, step, last) {
             // A small error can take the last number past the end. It counts when it is written like the end.
@@ -711,6 +725,15 @@ fn countReals(
         now = next.Copy()
     }
     out.Held.Push(10)
+}
+
+// A number that is not below zero times 65536, or the highest number when that is not whole.
+fn smallOf(value numbers.Real) u64 {
+    if value.Minus || !value.IsNumber() || value.IsEndless() return 0xffffffffffffffff
+    var more = value.Copy()
+    more.Power += 16
+    const small = more.Small() else { return 0xffffffffffffffff }
+    small
 }
 
 fn isBeyond(now numbers.Real, step numbers.Real, last numbers.Real) bool {

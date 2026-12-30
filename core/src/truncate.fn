@@ -1,0 +1,259 @@
+package userland.core
+
+import userland.base
+import userland.kernel
+
+const truncateHelp String = " OPTION... FILE...\nMakes files as long as SIZE. What is past the end is lost, what is added reads as zeros.\n\n  -s, --size=SIZE        the new size\n  -r, --reference=FILE   the size of FILE, or the one that SIZE changes\n  -o, --io-blocks        SIZE counts blocks of the file system in place of bytes\n  -c, --no-create        make no files\n      --help             show this help\n      --version          show the version\n\nSIZE is a number that can end in K, M, G, T, P, E, Z, Y, R or Q for powers of 1024 (KiB is the same)\nor in KB, MB and so on for powers of 1000. In front of it can stand:\n  +   make the file longer by SIZE\n  -   make it shorter by SIZE\n  <   make it at most SIZE long\n  >   make it at least SIZE long\n  /   round down to a multiple of SIZE\n  %   round up to a multiple of SIZE\n"
+
+const truncateUnits String = "KkMmGgTtPEZYRQ"
+const longest u64 = 0x7fffffffffffffff
+
+// How long files become.
+struct SizePlan {
+    hasSize bool
+    // The sign in front of the size, or 0.
+    way u8
+    size u64
+    // Whether the size has a minus sign.
+    isLess bool
+    inBlocks bool
+    makes bool
+    hasBase bool
+    base u64
+}
+
+// Sets the size of files.
+fn Truncate(&call base.Call, words [String]) i32 {
+    var known = base.NoOptions()
+    known.Push($base.Letter(99, "no-create", base.No))
+    known.Push($base.Letter(111, "io-blocks", base.No))
+    known.Push($base.Letter(114, "reference", base.Must))
+    known.Push($base.Letter(115, "size", base.Must))
+    const opening = base.Opened(&call, words, $known, truncateHelp, 1)
+    if opening.Over return opening.Code
+    var plan = SizePlan {
+        hasSize = false
+        way = 0
+        size = 0
+        isLess = false
+        inBlocks = false
+        makes = true
+        hasBase = false
+        base = 0
+    }
+    var like = kernel.New()
+    for given in opening.Words.Options {
+        match given.Key {
+            99: { plan.makes = false }
+            111: { plan.inBlocks = true }
+            114: {
+                like = given.Value.Copy()
+                plan.hasBase = true
+            }
+            _: { if !readSize(&call, given.Value, &plan) return 1 }
+        }
+    }
+    if !plan.hasSize && !plan.hasBase {
+        return misusedSizes(&call, "you must specify either ", "--size", " or ", "--reference", "")
+    }
+    if plan.hasBase && plan.hasSize && plan.way == 0 {
+        return misusedSizes(&call, "you must specify a relative ", "--size", " with ", "--reference", "")
+    }
+    if plan.inBlocks && !plan.hasSize {
+        return misusedSizes(&call, "", "--io-blocks", " was specified but ", "--size", " was not")
+    }
+    if opening.Words.Names.IsEmpty() return misuse(&call, "missing file operand")
+    if plan.hasBase {
+        match sizeLike(call.Folder, like) {
+            Ok(size): { plan.base = size }
+            Err(problem): {
+                tell(&call, "cannot get the size of " if problem.isSize else "cannot stat ", like, problem.code)
+                return 1
+            }
+        }
+    }
+    var code i32 = 0
+    for name in opening.Words.Names { if !truncateOne(&call, name, plan) { code = 1 } }
+    code
+}
+
+fn misusedSizes(&call base.Call, start String, a String, between String, b String, end String) i32 {
+    var line = kernel.FromText(start)
+    line.Add(call.Word(kernel.FromText(a)))
+    line.AddText(between)
+    line.Add(call.Word(kernel.FromText(b)))
+    line.AddText(end)
+    call.Misused(line)
+    1
+}
+
+// Reads a size with the sign in front of it. False after a message.
+fn readSize(&call base.Call, text kernel.Block, &plan SizePlan) bool {
+    var at = pastBlanks(text, 0)
+    if at < len(text) && (text[at] == 60 || text[at] == 62 || text[at] == 47 || text[at] == 37) {
+        plan.way = text[at]
+        at = pastBlanks(text, at + 1)
+    }
+    const word = text.Part(at, len(text))
+    const hasSign = at < len(text) && (text[at] == 43 || text[at] == 45)
+    if hasSign {
+        if plan.way != 0 {
+            discard misuse(&call, "multiple relative modifiers specified")
+            return false
+        }
+        plan.way = 43
+        at += 1
+    }
+    plan.isLess = hasSign && word[0] == 45
+    const isNumber = at < len(text) && (kernel.IsDigit(text[at]) || !hasSign && text[at] != 43)
+    const amount = base.ReadAmount(text.Part(at, len(text)), truncateUnits)
+    const most = longest + 1 if plan.isLess else longest
+    const isFar = amount.State == base.TooLarge || amount.Value > most
+    if !isNumber || amount.State == base.WrongAmount || isFar {
+        var line = kernel.FromText("Invalid number: ")
+        line.Add(call.Word(word))
+        if isNumber && amount.State != base.WrongAmount {
+            line.AddText(": ")
+            line.AddText(kernel.Message(kernel.TooFar))
+        }
+        call.Warn(line)
+        return false
+    }
+    if (plan.way == 47 || plan.way == 37) && amount.Value == 0 {
+        call.WarnText("division by zero")
+        return false
+    }
+    plan.size = amount.Value
+    plan.hasSize = true
+    true
+}
+
+fn pastBlanks(text kernel.Block, from usize) usize {
+    var at = from
+    while at < len(text) && (text[at] == 32 || text[at] >= 9 && text[at] <= 13) { at += 1 }
+    at
+}
+
+// Why the size of a file is unknown.
+struct SizeProblem {
+    isSize bool
+    code i32
+}
+
+// The size of a file, a folder or a device.
+fn sizeLike(folder i32, name kernel.Block) Result<u64, SizeProblem> {
+    const facts = kernel.AboutName(folder, name, true) else code {
+        return .Err(SizeProblem { isSize = false code = code })
+    }
+    if facts.IsFile() return .Ok(facts.Size)
+    const file = kernel.Open(folder, name, 0, 0) else code {
+        return .Err(SizeProblem { isSize = true code = code })
+    }
+    const end = kernel.SeekTo(file, 0, 2)
+    discard kernel.Close(file)
+    match end {
+        Ok(size): { return .Ok(size) }
+        Err(code): { return .Err(SizeProblem { isSize = true code = code }) }
+    }
+}
+
+fn truncateOne(&call base.Call, name kernel.Block, plan SizePlan) bool {
+    const flags = kernel.WriteOnly | kernel.NoWait | (kernel.Create if plan.makes else 0)
+    const file = kernel.Open(call.Folder, name, flags, kernel.PlainRights) else code {
+        if code == kernel.NoEntry && !plan.makes return true
+        var line = kernel.FromText("cannot open ")
+        line.Add(call.Quoted(name))
+        line.AddText(" for writing: ")
+        line.AddText(kernel.Message(code))
+        call.Warn(line)
+        return false
+    }
+    const done = truncateOpen(&call, file, name, plan)
+    match kernel.Close(file) {
+        Ok: {}
+        Err(code): {
+            tell(&call, "failed to close ", name, code)
+            return false
+        }
+    }
+    done
+}
+
+fn truncateOpen(&call base.Call, file i32, name kernel.Block, plan SizePlan) bool {
+    var facts = kernel.NoFacts()
+    if plan.inBlocks || plan.way != 0 && !plan.hasBase {
+        const found = kernel.About(file) else code {
+            tell(&call, "cannot fstat ", name, code)
+            return false
+        }
+        facts = found
+    }
+    var size = plan.size
+    if plan.inBlocks {
+        const block = u64.From(facts.BlockSize)
+        const most = longest + 1 if plan.isLess else longest
+        if block > 0 && size > most / block {
+            var line = kernel.FromText("overflow in ")
+            if plan.isLess { line.Push(45) }
+            line.AddNumber(size, 0)
+            line.AddText(" * ")
+            line.AddNumber(block, 0)
+            line.AddText(" byte blocks for file ")
+            line.Add(call.Quoted(name))
+            call.Warn(line)
+            return false
+        }
+        size = size * block
+    }
+    var now = plan.base
+    if plan.way != 0 && !plan.hasBase {
+        now = facts.Size
+        if !facts.IsFile() {
+            const end = kernel.SeekTo(file, 0, 2) else code {
+                tell(&call, "cannot get the size of ", name, code)
+                return false
+            }
+            now = end
+        }
+    }
+    if plan.way == 0 {
+        // Without a size it is that of the other file.
+        if !plan.hasSize { size = now }
+    } else {
+        match plan.way {
+            60: { if now < size { size = now } }
+            62: { if now > size { size = now } }
+            47: { size = now - now % size }
+            37: {
+                const over = now % size
+                if over == 0 { size = now } else {
+                    if size - over > longest - now {
+                        tell(&call, "overflow rounding up size of file ", name, 0)
+                        return false
+                    }
+                    size = now + (size - over)
+                }
+            }
+            _: {
+                if plan.isLess { size = now - size if size < now else 0 } else {
+                    if size > longest - now {
+                        tell(&call, "overflow extending size of file ", name, 0)
+                        return false
+                    }
+                    size = now + size
+                }
+            }
+        }
+    }
+    kernel.SetSize(file, size) else code {
+        var line = kernel.FromText("failed to truncate ")
+        line.Add(call.Quoted(name))
+        line.AddText(" at ")
+        line.AddNumber(size, 0)
+        line.AddText(" bytes: ")
+        line.AddText(kernel.Message(code))
+        call.Warn(line)
+        return false
+    }
+    true
+}

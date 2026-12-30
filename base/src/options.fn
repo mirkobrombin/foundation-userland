@@ -45,6 +45,8 @@ struct Words {
     Places array.Array<usize>
     // How many of the names stood before the word that ends the options.
     Before usize = 0
+    // The memory of the words.
+    held kernel.Loan
 
     fn push(&self, $given Given, word usize) void {
         var one = $given
@@ -66,12 +68,21 @@ fn wrong(start String, word kernel.Block, end String) Given {
 
 // Reads the words of a command as getopt_long does: options may stand after names, long ones may
 // be cut short while they stay clear, and `--` ends them. The first wrong one ends the reading.
-fn Read(words [String], known [Known]) Words {
-    ReadBlocks(Blocks(words), known, kernel.HasVariable("POSIXLY_CORRECT"))
-}
+fn Read(words [String], known [Known]) Words { readTexts(words, known, kernel.HasVariable("POSIXLY_CORRECT")) }
 
 // Like Read, but the first name ends the options, for a command that starts another one.
-fn ReadFirst(words [String], known [Known]) Words { ReadBlocks(Blocks(words), known, true) }
+fn ReadFirst(words [String], known [Known]) Words { readTexts(words, known, true) }
+
+fn readTexts(words [String], known [Known], strict bool) Words {
+    var reader = newReader(strict, len(words))
+    var loan = kernel.Lend(words)
+    for index in 0..len(words) {
+        const word = replace loan.Texts[index] with kernel.New()
+        if !reader.take($word, known) { break }
+    }
+    reader.read.held = $loan
+    reader.close(known)
+}
 
 // The words of a command as bytes.
 fn Blocks(words [String]) array.Array<kernel.Block> {
@@ -81,76 +92,126 @@ fn Blocks(words [String]) array.Array<kernel.Block> {
 }
 
 // Reads words of any bytes. With `strict` the first name ends the options.
-fn ReadBlocks(words array.Array<kernel.Block>, known [Known], strict bool) Words {
-    var read = Words { Options = array.New<Given>() Names = array.New<kernel.Block>() Places = array.New<usize>() }
-    var ended = false
-    var parted = false
-    var at usize = 0
-    while at < len(words) {
-        const word = words[at].Copy()
-        at += 1
-        if ended || len(word) < 2 || word[0] != 45 {
-            if strict { ended = true }
-            read.Names.Push($word)
-            read.Places.Push(at - 1)
-            continue
+fn ReadBlocks($words array.Array<kernel.Block>, known [Known], strict bool) Words {
+    var rest = $words
+    var reader = newReader(strict, len(rest))
+    for index in 0..len(rest) {
+        const word = replace rest[index] with kernel.New()
+        if !reader.take($word, known) { break }
+    }
+    reader.close(known)
+}
+
+// Takes the words of a command one after the other.
+struct reader {
+    read Words
+    strict bool
+    // How many words were taken.
+    count usize = 0
+    // Whether only names follow, and whether a `--` said so.
+    ended bool = false
+    parted bool = false
+    // The option whose value is the next word.
+    waits bool = false
+    key i32 = 0
+    isLong bool = false
+    letter u8 = 0
+
+    // False ends the reading.
+    fn take(&self, $word kernel.Block, known [Known]) bool {
+        self.count += 1
+        if self.waits {
+            self.waits = false
+            var given = valued(self.key, $word)
+            given.IsLong = self.isLong
+            self.read.push($given, self.count)
+            return true
         }
-        if word[1] == 45 {
-            if len(word) == 2 {
-                ended = true
-                read.Before = len(read.Names)
-                parted = true
-                continue
-            }
-            var given = longOption(word, known)
-            const lacks = given.Key != Wrong && !given.HasValue && mustHave(known, given.Key)
-            if lacks {
-                if at == len(words) {
-                    given = wrong("option '", fullName(known, given.Key), "' requires an argument")
-                } else {
-                    given = valued(given.Key, $words[at].Copy())
-                    at += 1
-                }
-            }
-            const stop = given.Key == Wrong
-            given.Word = at
-            given.IsLong = true
-            read.Options.Push($given)
-            if stop return read
-            continue
+        if self.ended || len(word) < 2 || word[0] != 45 {
+            if self.strict { self.ended = true }
+            self.read.Names.Push($word)
+            self.read.Places.Push(self.count - 1)
+            return true
         }
+        if word[1] == 45 return self.takeLong(word, known)
         var place usize = 1
         while place < len(word) {
             const letter = word[place]
             place += 1
             const index = byLetter(known, letter)
             if index == len(known) {
-                read.Options.Push($wrong("invalid option -- '", word.Part(place - 1, place), "'"))
-                return read
+                self.read.push($wrong("invalid option -- '", word.Part(place - 1, place), "'"), 0)
+                return false
             }
             const key = known[index].Key
             if known[index].Value == No {
-                read.Options.Push(Given { Key = key Value = kernel.New() HasValue = false Word = at })
+                self.read.push($plain(key), self.count)
                 continue
             }
             if place < len(word) {
-                read.push($valued(key, $word.Part(place, len(word))), at)
-                break
+                self.read.push($valued(key, $word.Part(place, len(word))), self.count)
+                return true
             }
             if known[index].Value == May {
-                read.push($plain(key), at)
+                self.read.push($plain(key), self.count)
                 continue
             }
-            if at == len(words) {
-                read.Options.Push($wrong("option requires an argument -- '", word.Part(place - 1, place), "'"))
-                return read
-            }
-            at += 1
-            read.push($valued(key, $words[at - 1].Copy()), at)
+            self.wait(key, letter)
         }
+        true
     }
-    if !parted { read.Before = len(read.Names) }
-    read
+
+    fn takeLong(&self, word kernel.Block, known [Known]) bool {
+        if len(word) == 2 {
+            self.ended = true
+            self.parted = true
+            self.read.Before = len(self.read.Names)
+            return true
+        }
+        var given = longOption(word, known)
+        if given.Key != Wrong && !given.HasValue && mustHave(known, given.Key) {
+            self.wait(given.Key, 0)
+            return true
+        }
+        const goes = given.Key != Wrong
+        given.IsLong = true
+        self.read.push($given, self.count)
+        goes
+    }
+
+    fn wait(&self, key i32, letter u8) void {
+        self.waits = true
+        self.key = key
+        self.isLong = letter == 0
+        self.letter = letter
+    }
+
+    fn close(&self, known [Known]) Words {
+        if self.waits {
+            if self.isLong {
+                var given = wrong("option '", fullName(known, self.key), "' requires an argument")
+                given.IsLong = true
+                self.read.push($given, self.count)
+            } else {
+                var name = kernel.New()
+                name.Push(self.letter)
+                self.read.push($wrong("option requires an argument -- '", name, "'"), 0)
+            }
+        }
+        if !self.parted { self.read.Before = len(self.read.Names) }
+        replace self.read with noWords()
+    }
+}
+
+fn noWords() Words {
+    Words { Options = array.New<Given>() Names = array.New<kernel.Block>() Places = array.New<usize>() held = kernel.NoLoan() }
+}
+
+fn newReader(strict bool, count usize) reader {
+    var read = noWords()
+    read.Names.Reserve(count)
+    read.Places.Reserve(count)
+    reader { read = $read strict = strict }
 }
 
 fn byLetter(known [Known], letter u8) usize {

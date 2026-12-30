@@ -49,14 +49,14 @@ fn isWider(size i64, other i64) bool {
 
 fn signOfMode(mode u32, known bool, signs i32) u8 {
     if signs == NoSigns return 0
-    const kind = mode & 0xf000
-    if kind == 0x4000 return 47
+    const kind = kernel.KindOf(mode)
+    if kind == kernel.FolderKind return 47
     if signs == Slashes return 0
-    if kind == 0x8000 { return 42 if known && signs == AllSigns && (mode & 0x49) != 0 else 0 }
+    if kind == kernel.FileKind { return 42 if known && signs == AllSigns && (mode & 0x49) != 0 else 0 }
     match kind {
-        0xa000: 64
-        0x1000: 124
-        0xc000: 61
+        kernel.LinkKind: 64
+        kernel.PipeKind: 124
+        kernel.SocketKind: 61
         _: 0
     }
 }
@@ -167,7 +167,7 @@ methods Lister {
             const at = self.person(item.Group, true)
             raise(&widths.Group, self.groups[at].Width)
         }
-        if item.Kind == 0x2000 || item.Kind == 0x6000 {
+        if item.Kind == kernel.CharacterKind || item.Kind == kernel.BlockKind {
             raise(&widths.Major, digitsOf(u64.From(item.Major)))
             raise(&widths.Minor, digitsOf(u64.From(item.Minor)))
             const both = widths.Major + 2 + widths.Minor
@@ -288,11 +288,11 @@ methods Lister {
     }
 
     fn lookOf(self, colors Colors, item Item) usize {
-        if item.Kind != 0xa000 return colors.Of(item.Kind, item.Rights, item.Known, item.Links, item.Capable)
+        if item.Kind != kernel.LinkKind return colors.Of(item.Kind, item.Rights, item.Known, item.Links, item.Capable)
         if item.Followed {
             if item.TargetMode == 0 return Orphan if colors.Shows(Orphan) || colors.AsTarget else ALink
             if colors.AsTarget {
-                return colors.Of(item.TargetMode & 0xf000, item.TargetMode & 0xfff, true, item.TargetLinks, false)
+                return colors.Of(kernel.KindOf(item.TargetMode), item.TargetMode & 0xfff, true, item.TargetLinks, false)
             }
         }
         ALink
@@ -477,7 +477,7 @@ methods Lister {
             out.Held.Push(32)
             const start = i64.From(out.Total + u64.From(len(out.Held)) - line) else { 0 }
             self.showName(&call, files, &out, &colors, item, start)
-            if item.Kind == 0xa000 {
+            if item.Kind == kernel.LinkKind {
                 if item.TargetTo > item.TargetFrom {
                     out.Held.AddText(" -> ")
                     self.showTarget(&call, files, &out, &colors, item, start + bytesOf(files, item) + 4)
@@ -508,7 +508,7 @@ methods Lister {
             var look = Missing
             if item.Followed && item.TargetMode != 0 {
                 look = colors.Of(
-                    item.TargetMode & 0xf000, item.TargetMode & 0xfff, true, item.TargetLinks, false
+                    kernel.KindOf(item.TargetMode), item.TargetMode & 0xfff, true, item.TargetLinks, false
                 )
             } else {
                 if !colors.Shows(Missing) { look = Orphan }
@@ -553,7 +553,7 @@ methods Lister {
             addRight(&out, kernel.FromText("?"), widths.Size)
             return
         }
-        if item.Kind == 0x2000 || item.Kind == 0x6000 {
+        if item.Kind == kernel.CharacterKind || item.Kind == kernel.BlockKind {
             const left = widths.Size - 2 - widths.Minor
             out.AddNumber(u64.From(item.Major), left)
             out.AddText(", ")
@@ -572,13 +572,13 @@ methods Lister {
 
 fn addMode(&out kernel.Block, item Item, anyMark bool) void {
     out.Push(match item.Kind {
-        0x8000: 45
-        0x4000: 100
-        0xa000: 108
-        0x1000: 112
-        0xc000: 115
-        0x6000: 98
-        0x2000: 99
+        kernel.FileKind: 45
+        kernel.FolderKind: 100
+        kernel.LinkKind: 108
+        kernel.PipeKind: 112
+        kernel.SocketKind: 115
+        kernel.BlockKind: 98
+        kernel.CharacterKind: 99
         _: 63
     })
     if !item.Known {
@@ -631,10 +631,7 @@ fn wholePath(folder i32, path kernel.Block) kernel.Block {
     const flags = kernel.OnlyPlace
     match kernel.Open(folder, path, flags, 0) {
         Ok(file): {
-            var name = kernel.FromText("/proc/self/fd/")
-            const number = u64.From(file) else { return path.Copy() }
-            name.AddNumber(number, 0)
-            const found = kernel.LinkTarget(kernel.Here, name) else { path.Copy() }
+            const found = kernel.NameBehind(file) else { path.Copy() }
             discard kernel.Close(file)
             return found
         }

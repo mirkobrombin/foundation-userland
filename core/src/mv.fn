@@ -1,0 +1,185 @@
+package userland.core
+
+import std.array
+import userland.base
+import userland.kernel
+
+const keyExchange i32 = 400
+const keyNoCopy i32 = 401
+
+const mvHelp String = " [OPTION]... SOURCE TARGET\n   or: {} [OPTION]... SOURCE... FOLDER\n   or: {} [OPTION]... -t FOLDER SOURCE...\nGives SOURCE the name TARGET, or moves each SOURCE into FOLDER.\n\nWhat stands in the way:\n  -f, --force              do not ask before a file is replaced\n  -i, --interactive        ask before a file is replaced\n  -n, --no-clobber         keep files that are there\n  -u, --update[=WHICH]     which files to replace: all, none, none-fail or older. -u means older\n  -b, --backup[=WAY]       rename a file before it is replaced: none, simple, numbered or existing\n  -S, --suffix=SUFFIX      the end of the name of a simple backup, in place of ~\n      --exchange           let SOURCE and TARGET change places\n\n  -t, --target-directory=FOLDER  move into FOLDER\n  -T, --no-target-directory      TARGET is a file, never a folder to move into\n      --no-copy            fail when SOURCE would have to be copied to another file system\n      --strip-trailing-slashes   drop slashes at the end of each SOURCE\n  -v, --verbose            tell what is moved\n      --debug              tell how a file is copied, and which ones are left out\n  -Z, --context            accepted, without effect on systems without SELinux\n      --help               show this help\n      --version            show the version\nOf -i, -f and -n the last one counts.\n"
+
+fn mvOptions() array.Array<base.Known> {
+    var known = base.NoOptions()
+    known.Push($base.Long(keyBackup, "backup", base.May))
+    known.Push($base.Letter(98, "", base.No))
+    known.Push($base.Long(keyDebug, "debug", base.No))
+    known.Push($base.Long(keyExchange, "exchange", base.No))
+    known.Push($base.Letter(102, "force", base.No))
+    known.Push($base.Letter(105, "interactive", base.No))
+    known.Push($base.Letter(110, "no-clobber", base.No))
+    known.Push($base.Long(keyNoCopy, "no-copy", base.No))
+    known.Push($base.Letter(84, "no-target-directory", base.No))
+    known.Push($base.Long(keyStrip, "strip-trailing-slashes", base.No))
+    known.Push($base.Letter(83, "suffix", base.Must))
+    known.Push($base.Letter(116, "target-directory", base.Must))
+    known.Push($base.Long(keyUpdate, "update", base.May))
+    known.Push($base.Letter(117, "", base.No))
+    known.Push($base.Letter(118, "verbose", base.No))
+    known.Push($base.Letter(90, "context", base.No))
+    known
+}
+
+// Moves files and folders.
+fn Mv(&call base.Call, words [String]) i32 {
+    const read = base.ReadUsual(words, $mvOptions())
+    const nothing = kernel.New()
+    var plan = CopyPlan { rules = $NewCopyRules() backup = $kernel.New() target = $nothing }
+    var force = false
+    for given in read.Options {
+        const over = base.AnswerTo(&call, given, mvHelp, 1)
+        if over >= 0 return over
+        match given.Key {
+            keyDebug: {
+                plan.rules.Verbose = true
+                plan.rules.Debug = true
+            }
+            118: { plan.rules.Verbose = true }
+            keyExchange: { plan.rules.Exchange = true }
+            keyNoCopy: { plan.rules.OnlyRename = true }
+            keyStrip: { plan.strip = true }
+            84: { plan.asFile = true }
+            90: {}
+            117: { plan.rules.Update = UpdateOlder }
+            102: {
+                force = true
+                plan.rules.Ask = false
+                plan.silent = false
+            }
+            105: {
+                force = false
+                plan.rules.Ask = true
+                plan.silent = false
+            }
+            110: {
+                force = false
+                plan.rules.Ask = false
+                plan.silent = true
+            }
+            // The others mean the same as for cp.
+            _: {
+                const code = readCopyOption(&call, given, &plan)
+                if code >= 0 return code
+            }
+        }
+    }
+    plan.rules.Moves = true
+    plan.rules.IsWatched = !force && !plan.rules.Ask && kernel.IsTerminal(call.In)
+    moveNames(&call, &plan, read.Names)
+}
+
+// Looks at options that do not go together. A number from zero up is the exit code.
+fn checkMove(&call base.Call, &plan CopyPlan) i32 {
+    const keeps = plan.silent || plan.rules.Update == UpdateNone || plan.rules.Update == UpdateRefuse
+    if plan.hasBackup && (keeps || plan.rules.Exchange) {
+        return misuse(&call, "cannot combine --backup with --exchange, -n, or --update=none-fail")
+    }
+    if plan.silent { plan.rules.Update = UpdateNone }
+    if plan.hasBackup && !readBackupPlan(&call, &plan) return 1
+    // What a copy on another file system keeps.
+    plan.rules.Follow = FollowNever
+    plan.rules.Recursive = true
+    keepAll(&plan.rules, true)
+    - 1
+}
+
+fn moveNames(&call base.Call, &plan CopyPlan, names [kernel.Block]) i32 {
+    var many = len(names)
+    if many == 0 return misuse(&call, "missing file operand")
+    if many == 1 && !plan.hasTarget {
+        var line = kernel.FromText("missing destination file operand after ")
+        line.Add(call.Quoted(names[0]))
+        call.Misused(line)
+        return 1
+    }
+    if plan.asFile {
+        if plan.hasTarget {
+            call.WarnText("cannot combine --target-directory (-t) and --no-target-directory (-T)")
+            return 1
+        }
+        if many > 2 {
+            var line = kernel.FromText("extra operand ")
+            line.Add(call.Quoted(names[2]))
+            call.Misused(line)
+            return 1
+        }
+    }
+    var into = plan.hasTarget
+    var tried i32 = 0
+    if !plan.hasTarget {
+        many -= 1
+        plan.target = names[many].Copy()
+    }
+    if plan.hasTarget || many > 1 {
+        const what = "target directory " if plan.hasTarget else "target "
+        const facts = kernel.AboutName(call.Folder, plan.target, true) else code {
+            return tellTarget(&call, what, plan.target, code)
+        }
+        if !facts.IsFolder() return tellTarget(&call, what, plan.target, kernel.NotFolder)
+        into = true
+    }
+    const wrong = checkMove(&call, &plan)
+    if wrong >= 0 return wrong
+    if !into && !plan.asFile {
+        // A target that is not there yet needs no look, since the first try to rename finds out.
+        if !plan.rules.Exchange {
+            const from = names[0].Part(0, withoutSlashes(names[0])) if plan.strip else names[0].Copy()
+            match kernel.RenameAs(call.Folder, from, call.Folder, plan.target, kernel.OnlyNew) {
+                Ok: {
+                    if plan.rules.Verbose { sayMoved(&call, from, plan.target, kernel.New()) }
+                    return call.EndLines(0)
+                }
+                Err(code): { tried = code }
+            }
+        }
+        match kernel.AboutName(call.Folder, plan.target, true) {
+            Ok(facts): { into = facts.IsFolder() }
+            Err(_): {}
+        }
+        if into { tried = 0 }
+    }
+    const strip = plan.strip
+    const target = plan.target.Copy()
+    const rules = replace plan.rules with NewCopyRules()
+    var folder = kernel.New()
+    if into { folder.AddPart(target, 0, withoutSlashes(target)) }
+    var path = folder.Copy()
+    if into { join(&path, kernel.New()) }
+    const start = len(path)
+    var copier = NewCopier($rules, $folder, into && many > 1)
+    const several = into && many > 1
+    // Names in the target are looked up from the folder as it is now, whatever happens to its own name.
+    const here = call.Folder
+    var place = here
+    if into {
+        const opened = openPlace(call, target, false) else code { return tellTarget(&call, "target ", target, code) }
+        place = opened
+    }
+    var before = noMoved()
+    var good = true
+    for index in 0..many {
+        const name = names[index].Part(0, withoutSlashes(names[index])) if strip else names[index].Copy()
+        var done = false
+        if into {
+            path.Truncate(start)
+            const last = withoutEnd(name)
+            path.Add(last)
+            done = copier.Move(&call, name, Place { Folder = place Name = $last }, path, 0, &before)
+        } else {
+            done = copier.Move(&call, name, Place { Folder = here Name = target.Copy() }, target, tried, &before)
+        }
+        if done { if several { before.names.Push($name) } } else { good = false }
+        if call.LineError != 0 { break }
+    }
+    call.EndLines(0 if good else 1)
+}

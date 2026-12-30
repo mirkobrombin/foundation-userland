@@ -1,6 +1,7 @@
 package userland.numbers
 
 import std.bits
+import userland.kernel
 
 // Counting with whole numbers of 64 bits, for numbers that are far from the smallest and the largest ones.
 
@@ -13,8 +14,13 @@ const RoundNearest i32 = 4
 
 const topBit u64 = 0x8000000000000000
 
+// Of the second word of a number with 113 bits, the last bit that it keeps and those behind it.
+const lastLong u64 = 0x8000
+const halfLong u64 = 0x4000
+const belowLong u64 = 0x7fff
+
 // The nearest number to 128 bits times two to the power. `more` says that there is a little more.
-fn nearWide(high u64, low u64, more bool, power i64, minus bool) Real {
+fn nearWide(high u64, low u64, more bool, power i64, minus bool, long bool) Real {
     var top = high
     var rest = low
     var up = power + 64
@@ -30,15 +36,34 @@ fn nearWide(high u64, low u64, more bool, power i64, minus bool) Real {
         rest = leftOf(rest, by)
         up -= signed(by)
     }
+    if long return nearLong(top, rest, more, up, minus)
     if rest > topBit || rest == topBit && (more || (top & 1) == 1) {
-        if top == 0xffffffffffffffff return Real { Minus = minus kind = plainNumber Digits = topBit Power = up + 1 }
+        if top == 0xffffffffffffffff return oneBit(up + 1, minus, false)
         top += 1
     }
-    Real { Minus = minus kind = plainNumber Digits = top Power = up }
+    Real { Minus = minus Long = false kind = plainNumber Digits = top Under = 0 Power = up }
+}
+
+// The same with 113 bits, for digits with the highest bit set.
+fn nearLong(top u64, rest u64, more bool, power i64, minus bool) Real {
+    const cut = rest & belowLong
+    var under = rest & ~belowLong
+    if cut > halfLong || cut == halfLong && (more || (rest & lastLong) != 0) {
+        under = kernel.Sum64(under, lastLong)
+        if under == 0 {
+            if top == 0xffffffffffffffff return oneBit(power + 1, minus, true)
+            return Real { Minus = minus Long = true kind = plainNumber Digits = top + 1 Under = 0 Power = power }
+        }
+    }
+    Real { Minus = minus Long = true kind = plainNumber Digits = top Under = under Power = power }
+}
+
+fn oneBit(power i64, minus bool, long bool) Real {
+    Real { Minus = minus Long = long kind = plainNumber Digits = topBit Under = 0 Power = power }
 }
 
 // A whole number, which always fits.
-fn Whole(value u64, minus bool) Real { nearWide(0, value, false, 0, minus) }
+fn Whole(value u64, minus bool) Real { nearWide(0, value, false, 0, minus, kernel.IsArm()) }
 
 // Ten to a power below 20.
 fn tenOf(power usize) u64 {
@@ -65,24 +90,41 @@ fn digitsOf(value u64) usize {
 // Ten to a power that is not below zero.
 fn TenTo(power usize) Real {
     if power < 20 return Whole(tenOf(power), false)
-    FromDecimal(FromNumber(1), wide(power), false).Value
+    FromDecimal(FromNumber(1), wide(power), false, kernel.IsArm()).Value
 }
 
 methods Real {
     fn TimesQuick(self, other Real) Real {
+        const minus = self.Minus != other.Minus
+        const power = self.Power + other.Power
+        const long = self.Long || other.Long
         const product = bits.MulWide(self.Digits, other.Digits)
-        nearWide(product.High, product.Low, false, self.Power + other.Power, self.Minus != other.Minus)
+        if self.Under == 0 && other.Under == 0 return nearWide(product.High, product.Low, false, power, minus, long)
+        var sum = triple { high = 0 middle = 0 low = 0 }
+        addWide(&sum, bits.MulWide(self.Under, other.Under))
+        const last = nextWord(&sum)
+        addWide(&sum, bits.MulWide(self.Digits, other.Under))
+        addWide(&sum, bits.MulWide(self.Under, other.Digits))
+        const next = nextWord(&sum)
+        addWide(&sum, product)
+        const low = nextWord(&sum)
+        nearWide(sum.low, low, (last | next) != 0, power, minus, long)
     }
 
     // The other number is not zero.
     fn OverQuick(self, other Real) Real {
         const minus = self.Minus != other.Minus
         if self.Digits == 0 return zeroReal(minus)
+        const long = self.Long || other.Long
+        if self.Under != 0 || other.Under != 0 {
+            const share = self.natural().Raised(130).Over(other.natural())
+            return near(share.Count, self.naturalPower() - other.naturalPower() - 130, !share.Rest.IsZero(), minus, long).Value
+        }
         // The highest bit of both is set, so one bit less is always below the other.
         const share = bits.DivWide(self.Digits >> 1, leftOf(self.Digits, 63), other.Digits)
         // One more round gives the bits that decide how the result is rounded.
         const last = bits.DivWide(share.Rest, 0, other.Digits)
-        nearWide(share.Quotient, last.Quotient, last.Rest != 0, self.Power - other.Power - 127, minus)
+        nearWide(share.Quotient, last.Quotient, last.Rest != 0, self.Power - other.Power - 127, minus, long)
     }
 
     // Adds a number to one with the same sign.
@@ -92,34 +134,53 @@ methods Real {
             if self.Digits == 0 return other.Copy()
             return other.PlusQuick(self.Copy())
         }
+        const long = self.Long || other.Long
         const by = usizeOfPower(self.Power - other.Power)
-        if by > 127 return nearWide(self.Digits, 0, true, self.Power - 64, self.Minus)
+        if by > 127 return nearWide(self.Digits, self.Under, true, self.Power - 64, self.Minus, long)
         var high u64 = 0
         var low u64 = 0
         var more = false
         if by >= 64 {
             low = other.Digits >> (by - 64)
-            more = by > 64 && leftOf(other.Digits, 128 - by) != 0
+            more = other.Under != 0 || by > 64 && leftOf(other.Digits, 128 - by) != 0
         } else {
             high = other.Digits >> by
-            low = leftOf(other.Digits, 64 - by) if by > 0 else 0
+            low = other.Under
+            if by > 0 {
+                low = leftOf(other.Digits, 64 - by) | other.Under >> by
+                more = leftOf(other.Under, 64 - by) != 0
+            }
         }
-        const sum = bits.Add(self.Digits, high)
-        if sum >= high return nearWide(sum, low, more, self.Power - 64, self.Minus)
+        low = kernel.Sum64(low, self.Under)
+        const first u64 = 1 if low < self.Under else 0
+        const half = kernel.Sum64(high, first)
+        const sum = kernel.Sum64(self.Digits, half)
+        // Digits of the other one are all ones only when nothing was moved, and then there was nothing to carry.
+        if sum >= half && half >= high return nearWide(sum, low, more, self.Power - 64, self.Minus, long)
         // One bit more than there is place for.
-        nearWide(topBit | sum >> 1, leftOf(sum, 63) | low >> 1, more || (low & 1) == 1, self.Power - 63, self.Minus)
+        nearWide(topBit | sum >> 1, leftOf(sum, 63) | low >> 1, more || (low & 1) == 1, self.Power - 63, self.Minus, long)
     }
+
+    // The digits as one whole number, and the power of two that belongs to it.
+    fn natural(self) Natural {
+        const top = FromNumber(self.Digits)
+        if self.Under == 0 return top
+        top.Raised(64).Add(FromNumber(self.Under))
+    }
+
+    fn naturalPower(self) i64 { self.Power - 64 if self.Under != 0 else self.Power }
 
     // A whole number near this one, without a sign when it is zero.
     fn Rounded(self, way i32) Real {
         if self.Digits == 0 return zeroReal(false)
-        if self.Power >= 0 return self.Copy()
+        if self.Power >= 0 && self.Under == 0 return self.Copy()
+        if self.Power >= 0 || self.Under != 0 && self.Power > -2 return self.roundedLong(way)
         const by = usizeOfPower(0 - self.Power)
         const whole = self.Digits >> by if by < 64 else 0
         const rest = leftOf(self.Digits, 64 - by) if by < 64 else self.Digits
         // Without a part above, `rest` counts halves only when all bits are behind the point.
         const half = rest >= topBit && by <= 64
-        const any = rest != 0
+        const any = rest != 0 || self.Under != 0
         var up = false
         match way {
             RoundUp: { up = any && !self.Minus }
@@ -132,10 +193,27 @@ methods Real {
         Whole(taken, self.Minus && taken != 0)
     }
 
+    // The same when the whole number may take more than 64 bits.
+    fn roundedLong(self, way i32) Real {
+        const by = count(64 - self.Power) if self.Power < 64 else 0
+        const all = self.natural()
+        if by == 0 return self.Copy()
+        const any = all.AnyBelow(by)
+        const up = match way {
+            RoundUp: any && !self.Minus
+            RoundDown: any && self.Minus
+            RoundAway: any
+            RoundNearest: all.Bit(by - 1)
+            _: false
+        }
+        const whole = all.Lowered(by)
+        near(whole.Add(FromNumber(1)) if up else whole, 0, false, self.Minus, true).Value
+    }
+
     // The whole number without its sign, when it takes at most 64 bits.
     fn Small(self) Option<u64> {
         if self.Digits == 0 return .Some(0)
-        if self.Power > 0 return .None
+        if self.Power > 0 || self.Under != 0 return .None
         const by = usizeOfPower(0 - self.Power)
         if by >= 64 return .None
         const value = self.Digits >> by
@@ -147,7 +225,7 @@ methods Real {
         if other.Digits == 0 return true
         if self.Digits == 0 return false
         if self.Power != other.Power return self.Power > other.Power
-        self.Digits >= other.Digits
+        self.Digits > other.Digits || self.Digits == other.Digits && self.Under >= other.Under
     }
 }
 

@@ -1,0 +1,8 @@
+every: printf 'a\n' >a; printf 'hello\n' >b; printf 'x' >'c d'; printf 'y' >$'n\nl'; printf 'z' >'b\s'
+sum a b; echo $?; sum <a; echo $?; sum - <a; echo $?; sum -s a b; echo $?; sum -r a; echo $?; sum none; echo $?
+sum a >/dev/full; echo $?; sum -x; echo $?
+every: printf 'a\n' >a; printf 'b' >b
+sum a none b; echo $?; sum -s a none b; echo $?; sum -rs a; echo $?; sum -sr a; echo $?; sum --sysv a; echo $?; sum --sys a; echo $?
+sum .; echo $?; sum -s .; echo $?; sum - - <a; echo $?; sum -s <a; echo $?; sum -s - <a; echo $?; sum -s a - <b; echo $?
+sum $'x\ny'; echo $?; cp a $'x\ny'; sum $'x\ny'; echo $?; cp a $'x\ny'; sum -s $'x\ny'; echo $?; sum /dev/null; echo $?; sum -s /dev/null; echo $?; seq 100000 | sum; echo $?
+seq 100000 | sum -s; echo $?; seq 10000000 | sum -s; echo $?; sum <&-; echo $?; sum -s a >/dev/full; echo $?

@@ -1,0 +1,17 @@
+every: seq 1 5 >a
+shuf -n0 a; echo $?; shuf -n0 none; echo $?; shuf -i 1-0; echo $?; shuf -i 1-1; echo $?; shuf -i 5-3; echo $?; shuf -i 1-x; echo $?
+shuf -i x; echo $?; shuf -i 1; echo $?; shuf -i 1-; echo $?; shuf -i -1-2; echo $?; shuf -i 1-99999999999999999999; echo $?; shuf -i 0-18446744073709551615 -n1 | wc -l; echo $?
+shuf -i 1-1 -i 1-1; echo $?; shuf -i 1-2 a; echo $?; shuf -e; echo $?; shuf -e a; echo $?; shuf -e a -i 1-2; echo $?; shuf -n x a; echo $?
+shuf -n -1 a; echo $?; shuf -n 99999999999999999999 -e a; echo $?; shuf -n1 -n0 a; echo $?; shuf -r -n3 -e a; echo $?; shuf -r -n3 /dev/null; echo $?; shuf -r -n0 /dev/null; echo $?
+shuf -r -i 1-0 -n1; echo $?; shuf -r -e; echo $?; shuf a a; echo $?; shuf none; echo $?; shuf .; echo $?; shuf --random-source=none a; echo $?
+shuf --random-source=/dev/null a; echo $?; shuf --random-source=a a; echo $?; shuf --random-source=a -n2 a; echo $?; shuf --random-source=a -i 1-100 -n 3; echo $?; shuf --random-source=a -r -n 4 a; echo $?; shuf --random-source=a --random-source=b a; echo $?
+shuf -o x -o y a; echo $?; shuf -o ./n/x a; echo $?; shuf -z a | od -c | tail -2; echo $?; shuf -ze a b | tr '\0' x | wc -c; echo $?; printf 'a' | shuf; echo $?; printf 'a\0b\0a\0' | shuf -zn3 | wc -c; echo $?
+shuf -x; echo $?; shuf a >/dev/full; echo $?; shuf --random-source=<(yes) -i 1-20; echo $?; shuf --random-source=<(yes) -i 1-1000000 -n 5; echo $?; shuf --random-source=<(yes) -n 3 a; echo $?; shuf --random-source=<(yes) -r -n 5 -i 1-300; echo $?
+shuf --random-source=<(yes) -i 1-20 -n 20; echo $?; shuf --random-source=<(yes) <a; echo $?; shuf --random-source=<(yes) -e a b c d e f; echo $?; shuf --random-source=<(seq 1000) <(seq 40); echo $?; shuf --random-source=<(seq 1000) -n 7 <(seq 40); echo $?; seq 40 | shuf --random-source=<(seq 1000) -n 7; echo $?
+seq 40 | shuf --random-source=<(seq 1000) -n 70; echo $?; seq 40 | shuf --random-source=<(seq 1000) -n 40; echo $?
+every: seq 1000 >r; seq 40 >f; seq 5 >g
+cat f | shuf --random-source=r -n 1; echo $?; cat f | shuf --random-source=r -n 2; echo $?; cat f | shuf --random-source=r -n 3; echo $?; cat f | shuf --random-source=r -n 7; echo $?; cat f | shuf --random-source=r -n 39 | head -12 | tr '\n' ' '; echo $?; cat f | shuf --random-source=r -n 40 | head -12 | tr '\n' ' '; echo $?
+cat f | shuf --random-source=r -n 41 | head -12 | tr '\n' ' '; echo $?; shuf --random-source=r -n 7 f; echo $?; shuf --random-source=r -n 1 f; echo $?; shuf --random-source=r -n 2 f; echo $?; cat g | shuf --random-source=r -n 2; echo $?; cat g | shuf --random-source=r -n 3; echo $?
+cat g | shuf --random-source=r -n 4; echo $?; cat g | shuf --random-source=r -n 5; echo $?; cat g | shuf --random-source=r -n 6; echo $?; cat g | shuf --random-source=r; echo $?; shuf --random-source=r -n 3 g; echo $?; shuf --random-source=. g; echo $?
+shuf --random-source=none g; echo $?; shuf --random-source=r -e a b c d -n 2; echo $?; shuf --random-source=r -i 1-40 -n 7; echo $?; shuf -r --random-source=r -n 5 g; echo $?; cat g | shuf -r --random-source=r -n 5; echo $?
+seq 20000 | sed 's/$/ some words that make the line longer than before/' >b; shuf b | sort -n | cksum; shuf -r -n 3000 a | sort -u; shuf -r -n 5000 b | wc -l; shuf -n 700 b | sort -u | wc -l; shuf --random-source=b b | cksum; shuf -r -n 2000 --random-source=b b | cksum; shuf -r --random-source=a a | cksum

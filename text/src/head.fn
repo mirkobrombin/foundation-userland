@@ -250,6 +250,13 @@ struct passed {
 fn passLines(text kernel.Block, from usize, count u64, end u8) passed {
     var left = count
     var at = from
+    // Whole pieces that hold fewer lines than are left need no search for each line.
+    while left > 32 && len(text) - at >= 2048 {
+        const some = kernel.Count(text, at, at + 2048, end)
+        if some >= left { break }
+        left -= some
+        at += 2048
+    }
     while left > 0 {
         const stop = kernel.Find(text, at, len(text), end)
         if stop == len(text) return passed { end = stop left = left }
@@ -371,6 +378,13 @@ fn lastLines(file i32, from u64, to u64, count u64, end u8, &place u64) i32 {
         if last && stop > 0 {
             if text[stop - 1] == end { stop -= 1 }
             last = false
+        }
+        // Whole pieces that hold fewer lines than are left need no search for each line.
+        while left > 32 && stop >= 2048 {
+            const some = kernel.Count(text, stop - 2048, stop, end)
+            if some >= left { break }
+            left -= some
+            stop -= 2048
         }
         while stop > 0 {
             const found = kernel.FindLast(text, 0, stop, end)

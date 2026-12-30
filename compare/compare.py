@@ -49,7 +49,10 @@ def state(folder):
             if kind == stat.S_IFREG:
                 try:
                     with open(path, "rb") as file:
-                        entry.append(file.read())
+                        # A file with a hole can be larger than the memory: its start and its size are enough.
+                        entry.append(file.read(1 << 24))
+                        if facts.st_size > 1 << 24:
+                            entry.append(facts.st_size)
                 except PermissionError:
                     entry.append("closed")
             found.append(entry)

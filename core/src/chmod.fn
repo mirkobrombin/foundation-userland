@@ -175,6 +175,19 @@ struct rightsGiver {
         call.Line(line)
     }
 
+    // A link on the command line may lead nowhere, but not to a place that cannot be looked at. False after a message.
+    fn reaches(self, &call base.Call, walk base.Walk) bool {
+        match kernel.AboutName(walk.Folder, walk.Name, true) {
+            Ok(_): { return true }
+            Err(code): {
+                if code == kernel.NoEntry return true
+                self.rules.lost(&call, "cannot access ", walk.Path, code)
+            }
+        }
+        self.notReached(&call, walk.Path)
+        false
+    }
+
     fn leaveLink(self, &call base.Call, name kernel.Block) void {
         if self.rules.tell != tellAll return
         var line = kernel.FromText("neither symbolic link ")
@@ -183,13 +196,27 @@ struct rightsGiver {
         call.Line(line)
     }
 
+    // A link on the command line is followed unless an option says otherwise.
+    fn follows(self) i32 {
+        const never = self.rules.links == 2 || self.rules.enter == base.FollowNone
+        const plain = base.FollowNone if never else base.FollowNamed
+        self.rules.enter if self.rules.recursive else plain
+    }
+
+    // Gives a file its rights when nothing has to be told. After a failure the walk finds out why.
+    fn quick(self, folder i32, name kernel.Block) bool {
+        const facts = kernel.AboutName(folder, name, true) else { return false }
+        isDone(kernel.SetNameRights(folder, name, self.mode.Of(facts.Rights(), facts.IsFolder(), self.hidden)))
+    }
+
     // Goes through a name on the command line. False after a message.
-    fn go(self, &call base.Call, name kernel.Block) bool {
+    fn go(self, &call base.Call, &walk base.Walk, name kernel.Block) bool {
         const rules = self.rules
-        // A link on the command line is followed unless an option says otherwise.
-        const plain = base.FollowNone if rules.links == 2 || rules.enter == base.FollowNone else base.FollowNamed
-        const follow = rules.enter if rules.recursive else plain
-        var walk = base.NewWalk(call.Folder, name, follow)
+        const follow = self.follows()
+        if !rules.recursive && !self.asOption && rules.tell == tellNothing && follow != base.FollowNone && self.quick(call.Folder, name) {
+            return true
+        }
+        walk.Start(name)
         var good = true
         while true {
             const found = walk.Next()
@@ -207,16 +234,25 @@ struct rightsGiver {
                     good = false
                 }
                 base.LinkLost: {
-                    if rules.links == 2 {
+                    const dangles = walk.Code == kernel.NoEntry
+                    if dangles && rules.links == 2 {
                         self.leaveLink(&call, walk.Path)
                         continue
                     }
-                    rules.lost(&call, "cannot operate on dangling symlink ", walk.Path, 0)
+                    rules.lost(
+                        &call, "cannot operate on dangling symlink " if dangles else "cannot access ", walk.Path,
+                        0 if dangles else walk.Code
+                    )
                     self.notReached(&call, walk.Path)
                     good = false
                 }
                 _: {
                     if !rules.recursive { walk.Skip() }
+                    const looks = rules.links == 2 && rules.enter != base.FollowNone
+                    if looks && walk.Facts.IsLink() && walk.Depth() == 0 && !self.reaches(&call, walk) {
+                        good = false
+                        continue
+                    }
                     if walk.Facts.IsLink() && rules.links == 1 {
                         // What the link leads to gets the rights, but is not entered.
                         match kernel.AboutName(walk.Folder, walk.Name, true) {
@@ -246,6 +282,13 @@ struct rightsGiver {
             }
         }
         good
+    }
+}
+
+fn isDone(result Result<void, i32>) bool {
+    match result {
+        Ok: true
+        Err(_): false
     }
 }
 
@@ -290,15 +333,18 @@ fn isModeByte(byte u8) bool {
 // Gives files other rights.
 fn Chmod(&call base.Call, words [String]) i32 {
     // Modes such as -w are taken out first, for they are no options.
-    const all = base.Blocks(words)
+    var all = kernel.Lend(words)
     var others = array.New<kernel.Block>()
     var mode = kernel.New()
     var hasMode = false
     var ended = false
-    for index in 0..len(all) {
-        const word = all[index].Copy()
-        if word.Same(kernel.FromText("--")) { ended = true }
-        if ended || !isModeWord(word) || index > 0 && takesNext(all[index - 1]) {
+    var isValue = false
+    for index in 0..len(words) {
+        const word = replace all.Texts[index] with kernel.New()
+        const wasValue = isValue
+        isValue = takesNext(word)
+        if len(word) == 2 && word[0] == 45 && word[1] == 45 { ended = true }
+        if ended || wasValue || !isModeWord(word) {
             others.Push($word)
             continue
         }
@@ -306,7 +352,7 @@ fn Chmod(&call base.Call, words [String]) i32 {
         mode.Add(word)
         hasMode = true
     }
-    const opening = base.OpenedBlocks(&call, others, $treeOptions(), chmodHelp, 1)
+    const opening = base.OpenedBlocks(&call, $others, $treeOptions(), chmodHelp, 1)
     if opening.Over return opening.Code
     var rules = newTreeRules()
     var reference = kernel.New()
@@ -355,12 +401,16 @@ fn Chmod(&call base.Call, words [String]) i32 {
     }
     if giver.mode.needsHidden() { giver.hidden = kernel.HiddenRights() }
     var code i32 = 0
-    for index in first..count { if !giver.go(&call, opening.Words.Names[index]) { code = 1 } }
+    var walk = base.NewWalk(call.Folder, giver.follows())
+    // Files that get the same rights whatever they have need no look.
+    walk.OnlyKinds = giver.mode.isFixed() && !hasMode && giver.rules.tell == tellNothing && giver.follows() != base.FollowAll
+    for index in first..count { if !giver.go(&call, &walk, opening.Words.Names[index]) { code = 1 } }
     call.EndLines(code)
 }
 
 // Whether a word is an option that takes the next word.
 fn takesNext(text kernel.Block) bool {
+    if len(text) < 5 || text[0] != 45 || text[1] != 45 return false
     const full = kernel.FromText("--reference")
-    len(text) > 4 && len(text) <= len(full) && kernel.Compare(text, 0, len(text), full, 0, len(text)) == 0
+    len(text) <= len(full) && kernel.Compare(text, 0, len(text), full, 0, len(text)) == 0
 }

@@ -28,6 +28,7 @@ methods tabStops {
     fn after(self, column usize) usize {
         for stop in self.stops { if stop > column return stop }
         if self.each == 0 return noStop
+        if self.each == 8 && self.base == 0 return (column | 7) + 1
         const distance = column - self.base
         self.base + distance - distance % self.each + self.each
     }
@@ -165,6 +166,19 @@ fn eachInput(&call base.Call, names array.Array<kernel.Block>, stops tabStops, w
         }
         var from = newFeed(file, 10)
         while out.Failed == 0 {
+            if state.column == 0 && state.fresh && !state.settled && state.held.IsEmpty() {
+                const many = from.lines()
+                match many {
+                    Some(part): {
+                        if joins { joinLines(&out, from.text, part, stops, whole) } else {
+                            spreadLines(&out, from.text, part, stops, whole)
+                        }
+                        out.Pass()
+                        continue
+                    }
+                    None: {}
+                }
+            }
             const one = from.next() else { break }
             if joins {
                 joinSpaces(&out, from.text, one, stops, whole, &state)
@@ -219,6 +233,54 @@ fn Expand(&call base.Call, words [String]) i32 {
     if !stops.finish(&call) return 1
     if read.Names.IsEmpty() { read.Names.Push($kernel.FromText("-")) }
     eachInput(&call, read.Names, stops, whole, false)
+}
+
+// Writes whole lines with spaces in place of tabs.
+fn spreadLines(&out base.Writer, text kernel.Block, part line, stops tabStops, whole bool) void {
+    var column usize = 0
+    var at = part.from
+    if whole && len(stops.stops) == 0 && stops.base == 0 && stops.each > 0 {
+        while at < part.to && out.Failed == 0 {
+            at = kernel.AddSpread(&out.Held, text, at, part.to, stops.each, &column)
+            out.Pass()
+        }
+        return
+    }
+    while at < part.to {
+        if !whole {
+            // Only the blanks at the start of a line change.
+            while text[at] == 32 || text[at] == 9 {
+                const next = stops.after(column) if text[at] == 9 else column + 1
+                const size usize = 1 if next == noStop else next - column
+                addBlanks(&out, size)
+                column += size
+                at += 1
+            }
+            const end = kernel.Find(text, at, part.to, 10) + 1
+            out.Held.AddPart(text, at, end)
+            column = 0
+            at = end
+            continue
+        }
+        const stop = kernel.AddPlain(&out.Held, text, at, part.to, false)
+        column += stop - at
+        if stop == part.to return
+        const byte = text[stop]
+        at = stop + 1
+        if byte == 9 {
+            const next = stops.after(column)
+            const size usize = 1 if next == noStop else next - column
+            addBlanks(&out, size)
+            column += size
+            continue
+        }
+        out.Held.Push(byte)
+        match byte {
+            10: { column = 0 }
+            8: { if column > 0 { column -= 1 } }
+            _: { column += 1 }
+        }
+    }
 }
 
 fn spreadTabs(
@@ -295,6 +357,47 @@ fn Unexpand(&call base.Call, words [String]) i32 {
     if !stops.finish(&call) return 1
     if read.Names.IsEmpty() { read.Names.Push($kernel.FromText("-")) }
     eachInput(&call, read.Names, stops, whole && !firstOnly, true)
+}
+
+// Writes whole lines with tabs in place of spaces.
+fn joinLines(&out base.Writer, text kernel.Block, part line, stops tabStops, whole bool) void {
+    var column usize = 0
+    var first = true
+    var at = part.from
+    while at < part.to {
+        const byte = text[at]
+        if byte == 32 || byte == 9 {
+            var end = at + 1
+            while text[end] == 32 || text[end] == 9 { end += 1 }
+            column = addRun(&out, text, at, end, column, first, stops)
+            first = false
+            at = end
+            continue
+        }
+        if byte == 10 {
+            out.Held.Push(10)
+            column = 0
+            first = true
+            at += 1
+            continue
+        }
+        first = false
+        if !whole {
+            const end = kernel.Find(text, at, part.to, 10)
+            out.Held.AddPart(text, at, end)
+            at = end
+            continue
+        }
+        const stop = kernel.AddPlain(&out.Held, text, at, part.to, true)
+        column += stop - at
+        if stop == at {
+            out.Held.Push(byte)
+            at += 1
+            if byte == 8 { if column > 0 { column -= 1 } } else { column += 1 }
+            continue
+        }
+        at = stop
+    }
 }
 
 fn joinSpaces(

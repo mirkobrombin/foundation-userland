@@ -1,0 +1,17 @@
+format foundation.lock/v1
+root userland.program.chmod 0.1.0
+target linux
+package userland.base 0.1.0 sha256:84b939047a7bfc50697ac44308a744ddbaee2bff70230a7a490895264b50614b path ../../base
+package userland.core 0.1.0 sha256:eda4d12cafc200654f7ff8229d6bab2dd0eaa6b143b5a6bf77b0e4c9545c4295 path ../../core
+package userland.kernel 0.1.0 sha256:70bee14ebafd19a0361af97f44a094e59a1e04221eb4583cb04cafffb20e7202 path ../../kernel
+package userland.numbers 0.1.0 sha256:647f44224908360a5c02f560c512d6bf21d6f1a3bb552f6af7cb82974d165716 path ../../numbers
+package userland.regex 0.1.0 sha256:5eaaec41308b821a2550b70fb889593bf28b4c4246d768e19eda3b2938e44732 path ../../regex
+edge userland.base userland.kernel
+edge userland.core userland.base
+edge userland.core userland.kernel
+edge userland.core userland.numbers
+edge userland.core userland.regex
+edge userland.numbers userland.kernel
+edge userland.program.chmod userland.base
+edge userland.program.chmod userland.core
+edge userland.regex userland.kernel

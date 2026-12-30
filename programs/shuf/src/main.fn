@@ -1,0 +1,10 @@
+package userland.program.shuf
+
+import userland.base
+import userland.text
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("shuf")
+    const code = text.Shuf(&call, words)
+    base.Finish(&call, code, 1)
+}

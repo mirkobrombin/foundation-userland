@@ -52,7 +52,7 @@ fn ReadAmount(text kernel.Block, units String) Amount {
         if at < len(text) return wrong
         var factor u64 = 1
         for step in 0..power {
-            if factor > most / unit { far = true } else { factor = factor * unit }
+            if factor > most / unit { far = far || value > 0 } else { factor = factor * unit }
         }
         if letter == 98 { factor = 512 }
         if letter == 119 { factor = 2 }

@@ -1,0 +1,34 @@
+every: TZ=Europe/Rome; export TZ; touch -d '2005-05-04 03:02:01.25' r; printf '@0\n2005-06-07 10:11\nno date\n\n2005-06-07 1 day ago\n@1.5' >dates; ln -s r k
+date -d; echo $?; date --date; echo $?; date --rfc-3339; echo $?; date --rfc; echo $?; date -z; echo $?; date --file; echo $?
+for zone in UTC0 Europe/Rome America/St_Johns Asia/Kathmandu; do TZ=$zone date -d @1000000000.123456789; TZ=$zone date -u -d @1000000000; TZ=$zone date -R -d @1000000000; done
+for how in -I -Ihours -Ih -Imin -Iminutes -Is -Iseconds -Ins -In -Idate -Id --iso-8601 --iso-8601=ns --iso-8601=; do date $how -d @1000000000.123456789; echo $?; done
+for how in date d seconds s ns n x ''; do date --rfc-3339=$how -d @1000000000.5; echo $?; done
+for how in --rfc-822 --rfc-2822 --rfc-email --rfc-e --uct --utc --universal --u; do date $how -d @1000000000; echo $?; done
+date --resolution; date --resolution +%s; date --resolution +%N; date --resolution -R; date --resolution -I; date --resolution -u --rfc-3339=ns
+date -d @0 -r r; echo $?; date -d @0 -f dates; echo $?; date -r r -f dates; echo $?; date --resolution -d @0; echo $?; date -d @0 -s x9y; echo $?; date -r r -s x9y; echo $?; date -f dates -s x9y; echo $?
+date -d @0 -d @1 -u +%s; date -r none -r r -u; date -r r -r none; echo $?; date -r k; date -r . >/dev/null; echo $?; date -r none; echo $?; date -f none; echo $?; date -f .; echo $?
+date -f dates; echo $?; date -f - <dates; echo $?; date -f dates -u +%s.%N; echo $?; date -f /dev/null; echo $?; date -f dates -R; echo $?; date -f - </dev/null
+date -R -I; echo $?; date -R -R -d @0; echo $?; date -I -R +%s; echo $?; date -d @0 +%s +%s; echo $?; date -I +%s; echo $?; date --rfc-3339=ns -Ins; echo $?
+date -d @0 x; echo $?; date -d @0 x y; echo $?; date -d @0 +%s y; echo $?; date -u +%s x; echo $?; date x9y; echo $?; date 1234x; echo $?; date x y; echo $?; date 01011200x; echo $?; date ''; echo $?; date -d @0 ''; echo $?; date -r r ''; echo $?
+date 13011200; echo $?; date 01321200; echo $?; date 01012460; echo $?; date 010112; echo $?; date 0101120; echo $?; date 01011200.; echo $?; date 01011200.1; echo $?; date 01011200.61; echo $?; date 010112001.00; echo $?; date 02301200; echo $?; date -- -5; echo $?
+date -s 'no date'; echo $?; date --set='2005-02-30'; echo $?; date --set; echo $?; date -s 'no date' x; echo $?; date -s 'no date' +%s; echo $?
+date +; date +% -d @0; date +%% -d @0; date +%Q -d @0; date +%-d%_d%05d%^a%#p%E%O -d @0 -u; date '+a b%nc%td' -d @0
+date -u -d @1000000000.012345678 '+%N %1N %3N %6N %9N %12N %-N %-3N %_N %_12N %012N %-12N'; date -u -d @1000000000.5 '+%-N %-9N %_3N %N'; date -u -d @1000000000 '+%-N|%_N|%-3N'
+for zone in UTC0 Europe/Rome America/St_Johns XXX-1:02:03 XXX+0:00:30; do TZ=$zone date -d @1000000000 '+%z %:z %::z %:::z %::::z %Z'; TZ=$zone date -d @1000000000 '+%_z|%-z|%010z|%_10z|%10z|%_:z|%-:z|%-:::z|%+z'; done
+date -d @1118138472 '+%a|%A|%b|%B|%c|%C|%d|%D|%e|%F|%g|%G|%h|%H|%I|%j|%k|%l|%m|%M|%n|%p|%P|%q|%r|%R|%s|%S|%t|%T|%u|%U|%V|%w|%W|%x|%X|%y|%Y|%z|%Z'
+date -u -d @1118138472 '+%-d|%-e|%-H|%-I|%-j|%-k|%-l|%-m|%-M|%-S|%-u|%-U|%-V|%-y|%-Y|%-C|%-g|%-G|%-s|%-F|%-D|%-T'
+date -u -d @1118138472 '+%_d|%_e|%_H|%_I|%_j|%_k|%_l|%_m|%_M|%_S|%_u|%_U|%_V|%_y|%_Y|%_C|%_g|%_G|%_s|%_F|%_D|%_T'
+date -u -d @1118138472 '+%^a|%^A|%^b|%^B|%^c|%^h|%^p|%^P|%^r|%^x|%^X|%^Z|%#a|%#A|%#b|%#c|%#p|%#P|%#Z|%#B'
+date -u -d @1118138472 '+%10a|%-10a|%_10a|%010a|%5d|%_5d|%05d|%10Y|%_10Y|%+10Y|%3Y|%12F|%+12F|%_12F|%10s|%012s|%15s|%_15s|%4H|%20c|%_20T|%20T|%3%|%5n|%4t|%3q|%_3q|%-q'
+date -u -d @1118138472 '+%Ey|%EY|%Ec|%Ex|%EX|%EC|%Od|%Oe|%OH|%OI|%Om|%OM|%OS|%Ou|%OU|%OV|%Ow|%OW|%Oy|%Ed|%OY|%EOd|%Ob|%OB|%Eb|%5Od'
+date -u -d @67767976233532799 '+%Y %F %c %s'; date -u -d @67768036191676799 +%Y; date -u -d @67768036191676800; echo $?; date -u -d @-67768040609740800 '+%Y %F %C %y %G'; date -u -d @-67768040609740801; echo $?; date -u -d 99999-01-01 '+%F %+F %Y %+Y %C %y %D %G'; date -u -d 0005-01-01 '+%F %Y %C %y %-Y %_Y %+F %G %c'
+date -d '2005-06-07 10:11' ; date -d '1 day ago' -r r 2>&1 | head -1; date -d @99999999999999999999; echo $?; date -d ''  +%T; date -d ' ' +%T; date -d "it's"; echo $?; date -d 'a
+b'; echo $?; date -d 'ù'; echo $?
+date -u -d 'TZ="Asia/Tokyo" 2005-01-01 12:00'; date -d 'TZ="America/New_York" 2005-01-01 12:00'; TZ=Asia/Tokyo date -u -d '2005-01-01 12:00'; date -d '2005-03-27 02:30'; echo $?; date -d '2005-10-30 02:30' '+%c %z'; date -d '2005-03-27 03:00 1 hour ago'
+date --debug -d @0 >/dev/null 2>&1; date +%s -d @1 -u --; date -- +%s -d @1 2>&1 | head -2; date -u +%s --date=@1; date -ud@1 +%s; date -uIs -d@1; date -uRd@1
+date -d 'Tue, 07 Jun 2005 10:11:12 +0200' -u; date -d "$(date -R -d @1118138472)" +%s; date -d "$(date -Ins -d @1118138472.123456789)" +%s.%N; date -d "$(date --rfc-3339=ns -d @1118138472.123456789)" +%s.%N; date -d "$(date -d @1118138472)" +%s
+LC_ALL=de_DE.UTF-8; export LC_ALL; date -d @1118138472; date -u -d @1118138472; date -R -d @1118138472; date -d @1118138472 '+%c|%x|%X|%r|%p|%a %A %b %B|%Ec|%EY|%Ex|%Od|%OB|%^B|%#c'; date -d x9y; date x y; date -Ix
+LC_ALL=en_US.UTF-8; export LC_ALL; date -d @1118138472; date -u -d @1118138472; date -R -d @1118138472; date -d @1118138472 '+%c|%x|%X|%r|%p|%a %A %b %B|%Ec|%EY|%Ex|%Od|%OB|%^B|%#c'; date -d x9y; date x y; date -Ix
+LC_ALL=ja_JP.UTF-8; export LC_ALL; date -d @1118138472; date -u -d @1118138472; date -R -d @1118138472; date -d @1118138472 '+%c|%x|%X|%r|%p|%a %A %b %B|%Ec|%EY|%Ex|%Od|%OB|%^B|%#c'; date -d x9y; date x y; date -Ix
+LC_ALL=C; export LC_ALL; date -d @1118138472; date -u -d @1118138472; date -R -d @1118138472; date -d @1118138472 '+%c|%x|%X|%r|%p|%a %A %b %B|%Ec|%EY|%Ex|%Od|%OB|%^B|%#c'; date -d x9y; date x y; date -Ix
+TZ=America/St_Johns date -d @1.5 '+%O:z|%:z|%E:z|%14O::z|%--N|%-N|%-3N|%^-N'; TZ=Asia/Tokyo date -d @1.5 '+%O:z|%:z|%E:z|%14O::z|%--N|%-N|%-_N|%_-N'

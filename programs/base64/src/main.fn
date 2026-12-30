@@ -1,0 +1,10 @@
+package userland.program.base64
+
+import userland.base
+import userland.text
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("base64")
+    const code = text.Base64(&call, words)
+    base.Finish(&call, code, 1)
+}

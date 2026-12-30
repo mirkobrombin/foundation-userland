@@ -476,6 +476,6 @@ fn isFolder(call base.Call, name kernel.Block) bool {
 
 // Whether what is written goes to /dev/null.
 fn isNothing(output kernel.Facts) bool {
-    const nothing = kernel.AboutName(kernel.Here, kernel.FromText("/dev/null"), true) else { return false }
+    const nothing = kernel.AboutName(kernel.Here, kernel.FromText(kernel.NullFile), true) else { return false }
     output.SameFile(nothing)
 }

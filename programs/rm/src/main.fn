@@ -1,0 +1,10 @@
+package userland.program.rm
+
+import userland.base
+import userland.core
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("rm")
+    const code = core.Rm(&call, words)
+    base.Finish(&call, code, 1)
+}

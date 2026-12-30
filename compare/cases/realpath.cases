@@ -1,0 +1,148 @@
+every: echo a >a; mkdir -p d/e; ln -s a l; ln -s d k; ln -s none n; ln -s l l2; ln -s loop loop; ln -s /etc/passwd p; ln -s ../a d/up; ln -s "it's" q
+realpath; echo $?
+realpath a l l2 k; echo $?
+realpath n; echo $?; echo $?
+realpath n/x; echo $?; echo $?
+realpath none; echo $?; echo $?
+realpath none/x; echo $?; echo $?
+realpath -e none; echo $?; echo $?
+realpath -e l none k; echo $?; echo $?
+realpath -m none/x; echo $?
+realpath -q none/x; echo $?; echo $?
+realpath loop; echo $?; echo $?
+realpath -m loop; echo $?
+realpath -e loop; echo $?
+realpath '' ; echo $?; echo $?
+realpath -m ''; echo $?
+realpath -s l l2 k; echo $?
+realpath -s k/e/..; echo $?
+realpath -s k/..; echo $?
+realpath -L k/..; echo $?
+realpath -L k/../l; echo $?
+realpath -P k/..; echo $?
+realpath -L -P k/e/..; echo $?
+realpath -P -L d/up; echo $?
+realpath -s d/up; echo $?
+realpath -s loop; echo $?
+realpath -s none/x; echo $?
+realpath -se l none; echo $?
+realpath -sm none/x; echo $?
+realpath -se n; echo $?
+realpath -z l k; echo $?
+realpath . / //; echo $?
+realpath a/; echo $?
+realpath -m a/; echo $?
+realpath -s a/; echo $?
+realpath a/x; echo $?
+realpath -m a/x; echo $?
+realpath --relative-to=. a d/e k; echo $?
+realpath --relative-to=d a d/e k; echo $?
+realpath --relative-to=d/e a; echo $?
+realpath --relative-to=none a; echo $?
+realpath --relative-to=none/x a; echo $?
+realpath --relative-to=a a d; echo $?
+realpath --relative-to=/ a | cut -c1-3; echo $?
+realpath --relative-to=/usr /usr/bin /etc /usr /; echo $?
+realpath --relative-base=. a d/e /; echo $?
+realpath --relative-base=d a d/e d; echo $?
+realpath --relative-base=. --relative-to=d a d/e /; echo $?
+realpath --relative-base=d --relative-to=. a d/e; echo $?
+realpath --relative-base=/usr --relative-to=/usr/bin /usr/bin/a /usr/lib /etc /usr; echo $?
+realpath --relative-to= a; echo $?
+realpath --relative-base= a; echo $?
+realpath -m --relative-to=x/y x/z x x/y w; echo $?
+realpath -e --relative-to=a a; echo $?
+realpath -e --relative-to=none a; echo $?
+realpath -e --relative-to=a d; echo $?
+realpath --relative-to=. .; echo $?
+realpath --relative-to=d d/.; echo $?
+realpath -s --relative-to=k d a k; echo $?
+realpath -q '' none/x a; echo $?
+realpath -E none; echo $?
+realpath -E none/x; echo $?
+realpath -x; echo $?
+realpath --strip l; echo $?
+realpath --no-symlinks l; echo $?
+realpath --can none; echo $?
+realpath --rel=. a; echo $?
+realpath --relative-t=. a; echo $?
+realpath --logical k/..; echo $?
+realpath --physical k/..; echo $?
+realpath -m -e none; echo $?
+realpath -e -m none; echo $?
+realpath --zero --relative-to=. a; echo $?
+chmod 0 d; realpath d/e; echo $?; chmod 700 d; echo $?
+realpath /nothing /usr/../etc; echo $?
+realpath -s //a//b/../c; echo $?
+realpath -s /../../x; echo $?
+realpath -s .; echo $?
+realpath -s ..//. | wc -l; echo $?
+realpath --relative-base=/usr /usr/bin/env /; echo $?
+realpath -m --relative-base=/a/b /a/b/c /a/bc /a; echo $?
+every: echo a >a; mkdir -p d/e; ln -s a l; ln -s d k; ln -s none n; ln -s b1 b2; ln -s b2 b1; ln -s n nn; ln -s n/ ns; ln -s none/x nx; ln -s d/ ds; ln -s a/ as; ln -s . dot; ln -s /etc ab; ln -s ../../.. up
+realpath -m b1 b2 b1/x; echo $?
+realpath b1; echo $?
+realpath nn; echo $?
+realpath ns; echo $?
+realpath nx; echo $?
+realpath -m nx ns; echo $?
+realpath ds as; echo $?
+realpath as/; echo $?
+realpath -m as as/x; echo $?
+realpath dot/dot/dot/a; echo $?
+realpath dot/k/../dot/l; echo $?
+realpath ab/passwd ab/.. ab/none; echo $?
+realpath up/etc; echo $?
+realpath -e ns; echo $?
+realpath a/..; echo $?
+realpath a/../l; echo $?
+realpath -e a/..; echo $?
+realpath -m a/..; echo $?
+realpath none/..; echo $?
+realpath none/.; echo $?
+realpath none/; echo $?
+realpath none//; echo $?
+realpath none/./; echo $?
+realpath n/.; echo $?
+realpath n/; echo $?
+realpath -s a/..; echo $?
+realpath -s none/..; echo $?
+realpath -s a/../l; echo $?
+realpath -s k/../l/../d; echo $?
+realpath -s none/../a; echo $?
+realpath -s n/; echo $?
+realpath -s none/; echo $?
+realpath -s l/; echo $?
+realpath -s k/; echo $?
+realpath -s a/x; echo $?
+realpath -s none/x/y; echo $?
+realpath -s d/none; echo $?
+realpath -s d/none/x; echo $?
+realpath -s d/e/x/y; echo $?
+realpath -es d/none; echo $?
+realpath -es k/e l; echo $?
+realpath -ms none/../x a/x; echo $?
+realpath -L k/none/../e; echo $?
+realpath -L k/none/../../l; echo $?
+realpath -L l/..; echo $?
+realpath -L a/../k; echo $?
+realpath -Le k/../none; echo $?
+realpath -Lm none/../k/x; echo $?
+realpath -Le a/..; echo $?
+realpath -Ls k/..; echo $?
+realpath -sL k; echo $?
+realpath -sP k; echo $?
+realpath -s -e --relative-to=d a; echo $?
+realpath -s --relative-to=a a d; echo $?
+realpath --relative-to=d/ d/e; echo $?
+realpath --relative-to=n a; echo $?
+realpath --relative-base=none a; echo $?
+realpath --relative-base=n/x a; echo $?
+realpath --relative-base=d --relative-to=d/e a d d/e d/e/f; echo $?
+realpath --relative-base=d/e --relative-to=d a d d/e d/e/f; echo $?
+mkdir z; cd z; rmdir ../z; realpath .; echo $?
+mkdir z; cd z; rmdir ../z; realpath x; echo $?
+mkdir z; cd z; rmdir ../z; realpath ../a; echo $?
+mkdir z; cd z; rmdir ../z; realpath -m x; echo $?
+realpath a none l >/dev/full; echo $?; echo $?
+ln -s ../a d/m; echo b >d/x; echo c >d/e/y; realpath d/x d/m d/e/y d/e/none d/x/ d/x/y $PWD/d/e/y $PWD//d/e/y d/.. d/. d/e k/x k/e/y; echo $?; realpath -s d/x d/m d/e/y; echo $?; cd d; realpath x m e/y ../a ../d/x; echo $?; cd /; realpath etc/passwd usr/bin/env etc/group; echo $?

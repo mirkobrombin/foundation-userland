@@ -15,6 +15,9 @@ struct feed {
     failed i32
     // The byte that ends a line.
     end u8
+    // A line that was read before and stays in the text for as long as it is wanted.
+    held usize
+    heldEnd usize
 }
 
 // A line without the byte that ends it.
@@ -25,15 +28,20 @@ struct line {
     whole bool
 }
 
-fn newFeed(file i32, end u8) feed { feed { file = file text = kernel.New() at = 0 ended = false failed = 0 end = end } }
+fn newFeed(file i32, end u8) feed { feed { file = file text = kernel.New() at = 0 ended = false failed = 0 end = end held = 0 heldEnd = 0 } }
 
 methods feed {
     // Reads more bytes behind the ones that are left. False when there are no more.
     fn more(&self) bool {
         if self.ended return false
-        if self.at > 0 {
-            self.text.DropFirst(self.at)
-            self.at = 0
+        const kept = self.heldEnd - self.held
+        if self.at > kept {
+            // The line that is held goes right before the bytes that are left.
+            if kept > 0 { self.text.MoveWithin(self.held, self.heldEnd, self.at - kept) }
+            self.text.DropFirst(self.at - kept)
+            self.held = 0
+            self.heldEnd = kept
+            self.at = kept
         }
         const size = kernel.Read(self.file, &self.text, feedPart) else code {
             self.failed = code
@@ -62,6 +70,22 @@ methods feed {
                 return .Some(line { from = from to = to whole = false })
             }
             seen = self.at + held
+        }
+        .None
+    }
+
+    // All lines that are held, up to behind the last byte that ends one. Reads more when there is none.
+    // Nothing when what is left has no end.
+    fn lines(&self) Option<line> {
+        while true {
+            const count = len(self.text)
+            const end = kernel.FindLast(self.text, self.at, count, self.end)
+            if end < count {
+                const from = self.at
+                self.at = end + 1
+                return .Some(line { from = from to = end + 1 whole = true })
+            }
+            if !self.more() return .None
         }
         .None
     }

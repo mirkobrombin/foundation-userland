@@ -1,5 +1,5 @@
 format foundation.lock/v1
 root userland.numbers 0.1.0
 target linux
-package userland.kernel 0.1.0 sha256:59179f0a4ec98bfcc737b1e7bafa2ed85145a8a50e721e612982da848b01c7f8 path ../kernel
+package userland.kernel 0.1.0 sha256:70bee14ebafd19a0361af97f44a094e59a1e04221eb4583cb04cafffb20e7202 path ../kernel
 edge userland.numbers userland.kernel

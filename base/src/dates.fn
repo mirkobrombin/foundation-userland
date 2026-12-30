@@ -2,82 +2,349 @@ package userland.base
 
 import userland.kernel
 
-// Adds a time in a format of strftime. Parts of a second, zones with colons and quarters are known here,
-// since the C library lacks them.
+// One part of a format, from the percent sign to its letter.
+struct datePart {
+    // '-' for no padding, '_' for blanks, '0' for zeros, '+' for zeros with a sign before long years, or 0.
+    pad u8 = 0
+    isLarge bool = false
+    isTurned bool = false
+    hasWidth bool = false
+    width usize = 0
+    // 'E' or 'O' in front of the letter, or 0.
+    modifier u8 = 0
+    // Whether nothing but a minus stands before the letter.
+    isPlain bool = false
+    letter u8 = 0
+
+    // The same padding without a width.
+    fn bare(self) datePart { datePart { pad = self.pad } }
+
+    // Adds what stands between the width and the text, or nothing without one.
+    fn fill(self, &out kernel.Block, size usize, blank u8) void {
+        if !self.hasWidth || self.pad == 45 || size >= self.width return
+        const byte u8 = blank if self.pad == 0 else 32 if self.pad == 95 else 48
+        out.AddRun(byte, self.width - size)
+    }
+
+    // Adds a text from `start` on again with its padding and the letters that the flags ask for.
+    fn finish(self, &out kernel.Block, start usize) void {
+        if self.isLarge { out.MakeLarge(start) }
+        const size = len(out) - start
+        if !self.hasWidth || self.pad == 45 || size >= self.width return
+        const text = out.Part(start, len(out))
+        out.Truncate(start)
+        self.fill(&out, size, 32)
+        out.Add(text)
+    }
+
+    // Adds a number with at least so many digits, its sign among them.
+    fn number(self, &out kernel.Block, value i64, digits usize, isBelow bool, isYear bool) void {
+        const isBare = self.pad == 0 && !self.hasWidth && !isBelow
+        if isBare && digits == 2 && sizeOfNumber(value) < 100 {
+            const small = i32.From(sizeOfNumber(value)) else { 0 }
+            const isBlank = self.letter == 101 || self.letter == 107 || self.letter == 108
+            AddTwo(&out, small, 32 if isBlank else 48)
+            return
+        }
+        if isBare && (digits == 1 || digits == 4 && value >= 1000) {
+            out.AddNumber(sizeOfNumber(value), 0)
+            return
+        }
+        var text = kernel.New()
+        text.AddNumber(sizeOfNumber(value), 0)
+        const isLong = len(text) > digits || self.hasWidth && self.width > digits
+        const sign u8 = 45 if isBelow else 43 if isYear && self.pad == 43 && isLong else 0
+        const blank u8 = 32 if self.letter == 101 || self.letter == 107 || self.letter == 108 else 48
+        self.signed(&out, text, sign, digits, blank)
+    }
+
+    fn signed(self, &out kernel.Block, text kernel.Block, sign u8, digits usize, blank u8) void {
+        const size = len(text) + (1 if sign != 0 else 0)
+        const wanted = self.width if self.hasWidth else digits
+        const more = wanted - size if wanted > size && self.pad != 45 else 0
+        const byte u8 = blank if self.pad == 0 else 32 if self.pad == 95 else 48
+        if byte == 32 { out.AddRun(32, more) }
+        if sign != 0 { out.Push(sign) }
+        if byte != 32 { out.AddRun(48, more) }
+        out.Add(text)
+    }
+}
+
+fn sizeOfNumber(value i64) u64 {
+    const below i64 = 0 - value
+    const size = u64.From(below if value < 0 else value) else { 0x8000000000000000 }
+    size
+}
+
+// Adds a time in a format of date.
 fn AddDate(&out kernel.Block, format kernel.Block, day kernel.Day, nanos u32, language kernel.Collation) void {
     var at usize = 0
-    // What the C library does goes to it in one piece.
-    var piece = kernel.New()
-    while at < len(format) {
+    const count = len(format)
+    while at < count {
         const start = at
-        if format[at] != 37 || at + 1 == len(format) {
-            piece.Push(format[at])
-            if format[at] == 37 { piece.Push(37) }
-            at += 1
-            continue
+        at = kernel.Find(format, start, count, 37)
+        out.AddPart(format, start, at)
+        if at < count { at = addPart(&out, format, at, day, nanos, language) }
+    }
+}
+
+// Adds the part of a format that starts here, and returns where the next one starts.
+fn addPart(
+    &out kernel.Block, format kernel.Block, start usize, day kernel.Day, nanos u32, language kernel.Collation
+) usize {
+    const count = len(format)
+    var part = datePart {}
+    var at = start + 1
+    while at < count {
+        match format[at] {
+            45 | 95 | 48 | 43: { part.pad = format[at] }
+            94: { part.isLarge = true }
+            35: { part.isTurned = true }
+            _: { break }
         }
         at += 1
-        var flag u8 = 0
-        while at < len(format) && isFlag(format[at]) {
-            flag = format[at]
-            at += 1
-        }
-        var width usize = 0
-        while at < len(format) && kernel.IsDigit(format[at]) {
-            if width < 10000 { width = width * 10 + usize.From(format[at] - 48) }
-            at += 1
-        }
-        var colons usize = 0
-        while at < len(format) && format[at] == 58 {
-            colons += 1
-            at += 1
-        }
-        const letter = format[at] if at < len(format) else 0
-        if at < len(format) { at += 1 }
-        const known = letter == 78 || letter == 113 || colons > 0 && colons < 4 && letter == 122
-        if !known {
-            piece.AddPart(format, start, at)
-            continue
-        }
-        language.AddTime(&out, day, piece)
-        piece.Clear()
-        if letter == 78 { addNanos(&out, nanos, width, flag) }
-        if letter == 113 { AddTwo(&out, day.Month / 3 + 1, 0) }
-        if letter == 122 { addZone(&out, day.Ahead, colons) }
     }
-    language.AddTime(&out, day, piece)
+    while at < count && kernel.IsDigit(format[at]) {
+        part.hasWidth = true
+        if part.width < 100000000 { part.width = part.width * 10 + usize.From(format[at] - 48) }
+        at += 1
+    }
+    if at < count && (format[at] == 69 || format[at] == 79) {
+        part.modifier = format[at]
+        at += 1
+    }
+    const first = len(out)
+    if at < count {
+        part.letter = format[at]
+        part.isPlain = at == start + 2 && part.pad == 45
+        at += 1
+        if part.letter == 58 {
+            var end = at
+            while end < count && format[end] == 58 { end += 1 }
+            if end < count && format[end] == 122 {
+                const colons = end - at + 1
+                at = end + 1
+                if part.modifier == 79 && day.Ahead >= 0 {
+                    addWords(&out, part, day, language)
+                    return at
+                }
+                if colons <= 3 {
+                    addZone(&out, part, day.Ahead, colons)
+                    return at
+                }
+            }
+        } else {
+            if part.letter == 37 {
+                if at == start + 2 {
+                    out.Push(37)
+                    return at
+                }
+                // The next part starts at this one.
+                at -= 1
+            } else {
+                if addLetter(&out, part, day, nanos, language) return at
+            }
+        }
+    }
+    // Nothing that is known, so it stays as it is.
+    out.AddPart(format, start, at)
+    const isMonth = part.letter == 98 || part.letter == 66 || part.letter == 104
+    if part.isTurned && isMonth { part.isLarge = true }
+    part.finish(&out, first)
+    at
 }
 
-fn isFlag(byte u8) bool { byte == 45 || byte == 95 || byte == 48 || byte == 94 || byte == 35 || byte == 43 }
+// Whether the C library writes a number, which it does for the digits and the years that languages have.
+fn isNative(modifier u8, letter u8) bool {
+    if modifier == 69 return letter == 67 || letter == 121 || letter == 89
+    if modifier != 79 return false
+    match letter {
+        67 | 100 | 101 | 103 | 71 | 72 | 73 | 106 | 107 | 108 | 109 | 77 | 83 | 117 | 85 | 86: true
+        119 | 87 | 121 | 122 | 113: true
+        _: false
+    }
+}
+
+// Whether a letter may stand behind E or O. An unknown one is told apart later.
+fn takes(modifier u8, letter u8) bool {
+    if modifier == 69 {
+        return match letter {
+            97 | 65 | 98 | 66 | 68 | 100 | 101 | 70 | 103 | 71 | 104 | 72 | 73 | 106: false
+            107 | 108 | 109 | 77 | 78 | 83 | 85 | 86 | 119 | 87: false
+            _: true
+        }
+    }
+    match letter {
+        97 | 65 | 99 | 68 | 70 | 120 | 88 | 89: false
+        _: true
+    }
+}
+
+fn addLetter(&out kernel.Block, part datePart, day kernel.Day, nanos u32, language kernel.Collation) bool {
+    const letter = part.letter
+    if part.modifier != 0 && !takes(part.modifier, letter) return false
+    const year = i64.From(day.Year) + 1900
+    // The digits of a language have no sign, so a number below zero is written here.
+    const below i64 = day.Ahead if letter == 122 else weekOf(day).year if letter == 71 else year
+    const isSigned = part.modifier == 79 && (letter == 67 || letter == 71 || letter == 122)
+    if isNative(part.modifier, letter) && !(isSigned && below < 0) {
+        addWords(&out, part, day, language)
+        return true
+    }
+    match letter {
+        // What a language decides comes from the C library.
+        97 | 65 | 98 | 66 | 104 | 99 | 120 | 88 | 114 | 112 | 80: { addWords(&out, part, day, language) }
+        90: {
+            const start = len(out)
+            out.Add(kernel.ZoneName(day))
+            var shown = part
+            if part.isTurned {
+                out.MakeSmall(start)
+                shown.isLarge = false
+            }
+            shown.finish(&out, start)
+        }
+        110 | 116: {
+            const start = len(out)
+            out.Push(10 if letter == 110 else 9)
+            part.finish(&out, start)
+        }
+        67: { part.number(&out, year / 100, 2, year < 0, true) }
+        89: { part.number(&out, year, 4, year < 0, true) }
+        121: { part.number(&out, year % 100, 2, false, true) }
+        71: {
+            const shown = weekOf(day)
+            part.number(&out, shown.year, 4, shown.year < 0, true)
+        }
+        103: { part.number(&out, weekOf(day).year % 100, 2, false, true) }
+        86: { part.number(&out, weekOf(day).week, 2, false, false) }
+        109: { part.number(&out, i64.From(day.Month) + 1, 2, false, false) }
+        100 | 101: { part.number(&out, i64.From(day.Date), 2, false, false) }
+        72 | 107: { part.number(&out, i64.From(day.Hour), 2, false, false) }
+        73 | 108: { part.number(&out, i64.From((day.Hour + 11) % 12) + 1, 2, false, false) }
+        77: { part.number(&out, i64.From(day.Minute), 2, false, false) }
+        83: { part.number(&out, i64.From(day.Second), 2, false, false) }
+        106: { part.number(&out, i64.From(day.YearDay) + 1, 3, false, false) }
+        113: { part.number(&out, i64.From(day.Month / 3) + 1, 1, false, false) }
+        117: { part.number(&out, i64.From((day.WeekDay + 6) % 7) + 1, 1, false, false) }
+        119: { part.number(&out, i64.From(day.WeekDay), 1, false, false) }
+        85: { part.number(&out, i64.From((day.YearDay + 7 - day.WeekDay) / 7), 2, false, false) }
+        87: { part.number(&out, i64.From((day.YearDay + 7 - (day.WeekDay + 6) % 7) / 7), 2, false, false) }
+        115: {
+            const seconds = momentOf(day)
+            part.number(&out, seconds, 1, seconds < 0, false)
+        }
+        78: { addNanos(&out, part, nanos) }
+        122: { addZone(&out, part, day.Ahead, 0) }
+        68 | 82 | 84: {
+            const start = len(out)
+            const isDate = letter == 68
+            const between u8 = 47 if isDate else 58
+            AddTwo(&out, day.Month + 1 if isDate else day.Hour, 48)
+            out.Push(between)
+            AddTwo(&out, day.Date if isDate else day.Minute, 48)
+            if letter != 82 { out.Push(between) }
+            if isDate { part.bare().number(&out, year % 100, 2, false, true) }
+            if letter == 84 { AddTwo(&out, day.Second, 48) }
+            part.finish(&out, start)
+        }
+        70: {
+            // The width counts for the year alone.
+            var long = datePart { pad = part.pad hasWidth = true width = part.width - 6 if part.width > 6 else 0 }
+            if part.pad == 0 && !part.hasWidth { long = datePart { pad = 43 } }
+            long.number(&out, year, 4, year < 0, true)
+            out.Push(45)
+            AddTwo(&out, day.Month + 1, 48)
+            out.Push(45)
+            AddTwo(&out, day.Date, 48)
+        }
+        _: { return false }
+    }
+    true
+}
+
+fn addWords(&out kernel.Block, part datePart, day kernel.Day, language kernel.Collation) void {
+    const start = len(out)
+    const letter = part.letter
+    const isModified = part.modifier != 0 && letter != 112 && letter != 80 && letter != 114
+    language.AddDayPart(&out, day, part.modifier if isModified else 0, 112 if letter == 80 else letter)
+    var shown = part
+    if letter == 80 || letter == 112 && part.isTurned {
+        out.MakeSmall(start)
+        shown.isLarge = false
+    }
+    const isName = letter == 97 || letter == 65 || letter == 98 || letter == 66 || letter == 104
+    if part.isTurned && isName { shown.isLarge = true }
+    shown.finish(&out, start)
+}
+
+// The week of a day after ISO 8601, and the year that this week belongs to.
+struct isoWeek {
+    year i64
+    week i64
+}
+
+fn weekOf(day kernel.Day) isoWeek {
+    const year = i64.From(day.Year) + 1900
+    const week = i64.From((day.YearDay + 10 - (day.WeekDay + 6) % 7) / 7)
+    if week == 0 return isoWeek { year = year - 1 week = weeksOf(year - 1) }
+    if week == 53 && weeksOf(year) == 52 return isoWeek { year = year + 1 week = 1 }
+    isoWeek { year = year week = week }
+}
+
+// A year has 53 weeks when it ends on a thursday, or the year before it on a wednesday.
+fn weeksOf(year i64) i64 { 53 if lastDay(year) == 4 || lastDay(year - 1) == 3 else 52 }
+
+fn lastDay(year i64) i64 {
+    const place = (year % 400 + 400) % 400
+    (place + place / 4 - place / 100) % 7
+}
+
+// The seconds since 1970 of a day that has its distance from UTC.
+fn momentOf(day kernel.Day) i64 {
+    const before = i64.From(day.Year) + 1899
+    // Whole years before this one, counted from a year far below that starts a circle of 400.
+    const year = before + 400 * 6000000
+    const days = year * 365 + year / 4 - year / 100 + year / 400 - (719162 + 146097 * 6000000) + i64.From(day.YearDay)
+    days * 86400 + i64.From(day.Hour) * 3600 + i64.From(day.Minute) * 60 + i64.From(day.Second) - day.Ahead
+}
 
 // The first digits of the nanoseconds, nine when no number is given.
-fn addNanos(&out kernel.Block, nanos u32, width usize, flag u8) void {
+fn addNanos(&out kernel.Block, part datePart, nanos u32) void {
     var digits = kernel.New()
     digits.AddNumber(u64.From(nanos) + 1000000000, 0)
-    const most usize = 9 if width == 0 || width > 9 else width
+    const width usize = part.width if part.hasWidth && part.width > 0 else 9
+    const most usize = 9 if width > 9 else width
     var last = most + 1
-    if flag == 45 { while last > 2 && digits[last - 1] == 48 { last -= 1 } }
+    const isShort = part.pad == 95 || part.pad == 45 && !part.isPlain
+    if isShort { while last > 2 && digits[last - 1] == 48 { last -= 1 } }
     out.AddPart(digits, 1, last)
-    const wanted = width if width > most else most
-    if flag != 45 { for _ in last..wanted + 1 { out.Push(32 if flag == 95 else 48) } }
+    if part.pad != 45 { out.AddRun(32 if part.pad == 95 else 48, width + 1 - last) }
 }
 
-// A zone such as +01:00, with seconds for two colons, and only what is not zero for three.
-fn addZone(&out kernel.Block, ahead i64, colons usize) void {
-    out.Push(45 if ahead < 0 else 43)
-    const back i64 = 0 - ahead
-    const size = u64.From(back if ahead < 0 else ahead) else { 0 }
-    addPair(&out, size / 3600)
+// A zone such as +0100, +01:00 for one colon, with seconds for two, and only what is not zero for three.
+fn addZone(&out kernel.Block, part datePart, ahead i64, colons usize) void {
+    const size = sizeOfNumber(ahead)
+    const hours = size / 3600
     const minutes = size / 60 % 60
     const seconds = size % 60
-    if colons < 3 || minutes != 0 || seconds != 0 {
-        out.Push(58)
-        addPair(&out, minutes)
+    var text = kernel.New()
+    var digits usize = 5
+    if colons == 0 { text.AddNumber(hours * 100 + minutes, 0) } else {
+        text.AddNumber(hours, 0)
+        digits = 3
+        if colons < 3 || minutes != 0 || seconds != 0 {
+            text.Push(58)
+            addPair(&text, minutes)
+            digits = 6
+        }
+        if colons == 2 || colons == 3 && seconds != 0 {
+            text.Push(58)
+            addPair(&text, seconds)
+            digits = 9
+        }
     }
-    if colons == 2 || colons == 3 && seconds != 0 {
-        out.Push(58)
-        addPair(&out, seconds)
-    }
+    part.signed(&out, text, 45 if ahead < 0 else 43, digits, 48)
 }
 
 fn addPair(&out kernel.Block, value u64) void {

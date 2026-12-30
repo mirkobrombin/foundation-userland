@@ -1,0 +1,24 @@
+every: true
+mkfifo; echo $?
+mkfifo a; stat -c '%a %F' a; echo $?
+mkfifo a a; echo $?
+mkfifo a b c; ls; echo $?
+mkfifo -m 600 a; stat -c %a a; echo $?
+mkfifo -m 777 a; stat -c %a a; echo $?
+mkfifo -m u+x a; stat -c %a a; echo $?
+mkfifo -m 1666 a; echo $?
+mkfifo -m 4600 a; echo $?
+mkfifo -m +t a; echo $?
+mkfifo -m 8 a; echo $?
+mkfifo -m u=rw,go= a; stat -c %a a; echo $?
+mkfifo -m -w a; stat -c %a a; echo $?
+umask 077; mkfifo -m g=u a; stat -c %a a; echo $?
+umask 077; mkfifo a; stat -c %a a; echo $?
+mkfifo d/a; echo $?
+mkfifo ''; echo $?
+mkfifo -Z a; echo $?
+mkfifo --context=x a; echo $?; echo $?
+mkfifo --context a; echo $?
+mkfifo -x; echo $?
+mkfifo --mode=600 a; stat -c %a a; echo $?
+mkfifo -m =rwX a; stat -c %a a; echo $?

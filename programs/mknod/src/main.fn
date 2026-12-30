@@ -1,0 +1,10 @@
+package userland.program.mknod
+
+import userland.base
+import userland.core
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("mknod")
+    const code = core.Mknod(&call, words)
+    base.Finish(&call, code, 1)
+}

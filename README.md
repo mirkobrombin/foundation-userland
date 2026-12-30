@@ -1,14 +1,14 @@
 # Foundation Userland
 
-`ls`, `cp`, `grep`, `sort` and 40 other Linux commands, written in [Foundation](https://github.com/mirkobrombin/foundation-lang), a compiled language I made. They take the options of GNU Coreutils 9.7 and GNU grep 3.12 and give the same output, messages and exit codes. [docs/differences.md](docs/differences.md) lists the exceptions.
+`ls`, `cp`, `grep`, `sort` and 73 other Linux commands, written in [Foundation](https://github.com/mirkobrombin/foundation-lang), a compiled language I made. They take the options of GNU Coreutils 9.7 and GNU grep 3.12 and give the same output, messages and exit codes. [docs/differences.md](docs/differences.md) lists the exceptions.
 
 ## Commands
 
-`[` `arch` `basename` `cat` `comm` `cp` `cut` `dirname` `echo` `env` `expr` `false` `fold` `grep` `groups` `head` `hostid` `id` `link` `logname` `ls` `nice` `nl` `nohup` `nproc` `paste` `printenv` `printf` `pwd` `seq` `sleep` `sort` `sync` `tee` `test` `true` `tsort` `tty` `uname` `unexpand` `unlink` `wc` `whoami` `yes`
+`[` `arch` `b2sum` `base32` `base64` `basename` `basenc` `cat` `chgrp` `chmod` `chown` `comm` `cp` `csplit` `cut` `date` `dirname` `echo` `env` `expand` `expr` `false` `fold` `grep` `groups` `head` `hostid` `id` `join` `link` `ln` `logname` `ls` `md5sum` `mkdir` `mkfifo` `mknod` `mktemp` `mv` `nice` `nl` `nohup` `nproc` `numfmt` `paste` `pr` `printenv` `printf` `pwd` `readlink` `realpath` `rm` `rmdir` `seq` `shuf` `sleep` `sort` `split` `sum` `sync` `tac` `tail` `tee` `test` `touch` `tr` `true` `truncate` `tsort` `tty` `uname` `unexpand` `uniq` `unlink` `wc` `whoami` `yes`
 
 ## Build
 
-On Linux x86-64, with the [Foundation SDK](https://lang.foundation/getting-started/) 1.7.7:
+On Linux x86-64 or ARM64, with the [Foundation SDK](https://lang.foundation/getting-started/) 1.7.7:
 
 ```sh
 git clone https://github.com/mirkobrombin/foundation-userland

@@ -1,0 +1,44 @@
+every: seq 20 >f
+tail f | head -1; echo $?; tail -3 f; echo $?; tail -n3 f; echo $?; tail -n +18 f; echo $?; tail -n -2 f; echo $?; tail -c 5 f; echo $?
+tail -c +48 f; echo $?; tail -c -3 f; echo $?; tail -c 1b f | wc -c; echo $?; tail -n 1x f; echo $?; tail -n x f; echo $?; tail -c x f; echo $?
+tail -n '' f; echo $?; tail -n - f; echo $?; tail -n +0 f | head -1; echo $?; tail -n 0 f; echo $?; tail -n +1 f | head -1; echo $?; tail -c +0 f | wc -c; echo $?
+tail -c +1 f | wc -c; echo $?; tail -n 99999999999999999999999 f | head -1; echo $?; tail -c +99999999999999999999999 f; echo $?; tail -c 1Q f | head -1; echo $?; tail -n 1Kx f; echo $?; tail -c 1K f | wc -c; echo $?
+tail -c 5 -n 2 f; echo $?; tail -n 2 -c 5 f; echo $?; tail -n 2 -n 1 f; echo $?
+every: seq 3 >f
+tail f f; echo $?; tail -q f f; echo $?; tail -v f; echo $?; tail -v <f; echo $?; tail - f <f; echo $?; tail none f; echo $?
+tail .; echo $?
+every: seq 3 >f; mkdir d
+tail d f; echo $?; tail -v none; echo $?; tail -qv f; echo $?; tail -z f | od -c; echo $?; printf 'a\0b\0c' | tail -z -n 2 | od -c; echo $?; tail -x; echo $?
+tail --lines=2 f; echo $?; tail --bytes 2 f; echo $?; tail --lin 1 f; echo $?; tail --silent f f; echo $?; tail --quiet f; echo $?; tail -n; echo $?
+tail --lines; echo $?; tail --follow=x f; echo $?; tail -s x f; echo $?; tail -s -1 f; echo $?; tail --pid=x f; echo $?; tail --pid=1 f; echo $?
+tail --retry f; echo $?; tail --max-unchanged-stats=x f; echo $?; tail --max-unchanged-stats=1 f; echo $?
+every: seq 20 >f
+tail -2 f; echo $?; tail +18 f; echo $?; tail -2c f; echo $?; tail -2l f; echo $?; tail -2b f | wc -c; echo $?; tail -2 f f; echo $?
+tail -2q f; echo $?; tail +2c f | wc -c; echo $?; tail -c f; echo $?; tail -l f; echo $?; tail -b f; echo $?; tail -n 2 +18 f; echo $?
+tail +18l f; echo $?; tail +18x f; echo $?; tail -2x f; echo $?; tail -02 f; echo $?; tail f -2; echo $?; tail - 2>&1 </dev/null; echo $?
+tail +; echo $?; tail +5 -n 1 f; echo $?; tail -2 -- f; echo $?; tail -- -2 f; echo $?; tail -5 - <f; echo $?; tail +18 - <f; echo $?
+tail -99999999999999999999999 f | head -1; echo $?; tail +99999999999999999999999 f; echo $?; tail -- +18 f; echo $?; tail -n 1 -- +18; echo $?; tail -1 -2 f; echo $?; tail -1f none; echo $?
+every: seq 100000 >f
+(tail -n 2; cat) <f; echo $?; cat f | tail -n 2; echo $?; cat f | tail -c 5; echo $?; cat f | tail -n +99999; echo $?; cat f | tail -c +588890; echo $?; tail -n 90000 f | md5sum; echo $?
+tail -c 500000 f | md5sum; echo $?; cat f | tail -n 90000 | md5sum; echo $?; cat f | tail -c 500000 | md5sum; echo $?; tail -n +500 f | md5sum; echo $?; tail -c +500 f | md5sum; echo $?; tail -n 5 f >/dev/full; echo $?
+tail -n 0 none; echo $?; tail -n 0 .; echo $?; tail -c 0 .; echo $?; tail -c 1 .; echo $?; tail -n +2 .; echo $?; tail -n 1 <&-; echo $?
+every: seq 30 >f; seq 3 >g
+tail +28 f; echo $?; tail +28c f | wc -c; echo $?; tail +2b f; echo $?; tail +28l f; echo $?; tail +c f | wc -c; echo $?; tail +l f | wc -l; echo $?
+tail +b f | wc -c; echo $?; tail + f | wc -l; echo $?; tail - f; echo $?; tail -l f | wc -l; echo $?; tail -b f | wc -c; echo $?; tail -c f; echo $?
+tail +28 f g; echo $?; tail -2 f g; echo $?; tail -2l f g; echo $?; tail +28x f; echo $?; tail -2x f; echo $?; tail +28; echo $?
+tail +28 <f; echo $?; tail -2 <f; echo $?; tail +28 -- f; echo $?; tail -2 -- f; echo $?; tail +28 -- f g; echo $?; tail +28 -n 1 f; echo $?
+tail -2 -n 1 f; echo $?; tail -n 1 -2 f; echo $?; tail f +28; echo $?; tail f -2; echo $?; tail -q -2 f; echo $?; tail -2 -q f; echo $?
+tail -2q f; echo $?; tail +0 f | wc -l; echo $?; tail -0 f; echo $?; tail +1 f | wc -l; echo $?; tail -2z f; echo $?; tail -2cl f; echo $?
+tail -2lc f; echo $?; tail -2bc f; echo $?; tail -2k f; echo $?; tail -2m f; echo $?; tail +028 f; echo $?; tail -002 f; echo $?
+tail +99999999999999999999 f; echo $?; tail -99999999999999999999 f | wc -l; echo $?; tail +99999999999999999999x f; echo $?; tail -99999999999999999999x f; echo $?; tail -99999999999999999999 f g; echo $?; tail +999999999999999999999b f; echo $?
+tail +18446744073709551615b f; echo $?; tail +- f; echo $?; tail -+2 f; echo $?; tail +2+ f; echo $?; tail -2 - <f; echo $?; tail +28 - <f; echo $?
+tail +28 - f <f; echo $?; tail +28 none; echo $?; tail +28 -x; echo $?; tail +28 --; echo $?; tail -2 -- <f; echo $?; tail -- +28; echo $?
+tail ''; echo $?; tail -n - f; echo $?; tail -n + f; echo $?; tail -n +- f; echo $?; tail -n -+2 f; echo $?; tail -n --2 f; echo $?
+tail -n +-2 f; echo $?; tail -n ++2 f; echo $?; tail -c - f; echo $?; tail -n ' 2' f; echo $?; tail -n '- 2' f; echo $?; tail -n -x f; echo $?
+tail -n +x f; echo $?; tail -n 0 none; echo $?; tail -n 0 none f; echo $?; tail -n 0 f g; echo $?; tail -v -n 0 f; echo $?; tail -n 0 .; echo $?
+tail -c 0 none; echo $?; tail -n +0 none; echo $?; tail -n -0 none; echo $?; tail -n 0 <&-; echo $?; tail -n 0 - <&-; echo $?; tail -n 1 <&-; echo $?
+tail -c 1 <&-; echo $?; tail -n +1 <&-; echo $?; tail -c +1 <&-; echo $?; tail f - g <&-; echo $?; tail - - <&-; echo $?; tail -n 1 .; echo $?
+tail -c 1 .; echo $?; tail -c +2 .; echo $?; tail -n +2 .; echo $?; tail -n 0 -x f; echo $?; tail -n 0 -s x f; echo $?; env _POSIX2_VERSION=200112 tail +28 f; echo $?
+env _POSIX2_VERSION=200112 tail -2 f; echo $?; env _POSIX2_VERSION=200809 tail +28 f; echo $?; env _POSIX2_VERSION=199209 tail +28 f g; echo $?; env POSIXLY_CORRECT=1 tail +28 f; echo $?; env POSIXLY_CORRECT=1 tail -2 f; echo $?; env POSIXLY_CORRECT=1 tail f -2; echo $?
+tail -n '+ 28' f; echo $?; tail -n ' +28' f; echo $?; tail -n ' -2' f; echo $?; tail -cf f; echo $?; tail -5 -- - <f; echo $?; tail -n 0 --pid=1 f; echo $?
+tail -n 0 --retry f; echo $?; tail -n 0 f >/dev/full; echo $?

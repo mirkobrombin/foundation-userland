@@ -1,0 +1,10 @@
+every: printf 'hello world, this is a longer text to be encoded in several lines of output, surely\n' >f; printf 'aGVsbG8K\n' >g; printf 'a\nb\n' >h
+base32 f; echo $?; base32 -d g; echo $?; base32 h | base32 -d; echo $?; printf 'ME======' | base32 -d; echo $?; printf 'ME' | base32 -d; echo $?; printf 'me======' | base32 -d; echo $?
+printf 'MFRGG===' | base32 -d; echo $?; printf 'MFRGGZA=' | base32 -d; echo $?; printf 'MFRGGZDF' | base32 -d; echo $?; printf 'MFR' | base32 -d; echo $?; base32 -w 5 h; echo $?
+every: printf 'abc' >a; printf 'abcd' >b
+printf 'MFRGG==' | base32 -d; echo $?; printf 'MFRGG' | base32 -d; echo $?; printf 'MFRG' | base32 -d; echo $?; printf 'MFRGGZ' | base32 -d; echo $?; printf 'MFRGGZA' | base32 -d; echo $?; printf 'MFRGGZ==' | base32 -d; echo $?
+printf 'MFR=====' | base32 -d; echo $?; printf 'M=======' | base32 -d; echo $?; printf 'MFRGG=A=' | base32 -d; echo $?; printf 'MFRGG*A=' | base32 -d; echo $?; printf 'MF*GGZDF' | base32 -d; echo $?; printf 'MFRG*' | base32 -d; echo $?
+printf '========' | base32 -d; echo $?
+printf 'MFRGG==' | base32 -d; echo $?; printf 'MFRGG' | base32 -d; echo $?; printf 'MFRG' | base32 -d; echo $?; printf 'MFRGGZ' | base32 -d; echo $?; printf 'MFRGGZA' | base32 -d; echo $?; printf 'MFRGGZ==' | base32 -d; echo $?
+printf 'MFR=====' | base32 -d; echo $?; printf 'M=======' | base32 -d; echo $?; printf 'MFRGG=A=' | base32 -d; echo $?; printf 'MFRGG*A=' | base32 -d; echo $?; printf 'MF*GGZDF' | base32 -d; echo $?; printf 'MFRG*' | base32 -d; echo $?
+printf '========' | base32 -d; echo $?

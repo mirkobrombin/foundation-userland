@@ -32,13 +32,18 @@ test "whole numbers of any size" {
 }
 
 test "numbers as printf writes them" {
-    expect(writes("0.1", 102, precise(40), "0.1000000000000000000013552527156068805425"))
+    // C has numbers of 113 bits on ARM64 and of 64 bits on x86-64.
+    const long = kernel.IsArm()
+    const tenth = "0.1000000000000000000000000000000000048148" if long else "0.1000000000000000000013552527156068805425"
+    expect(writes("0.1", 102, precise(40), tenth))
     expect(writes("2.5", 102, precise(0), "2"))
     expect(writes("12345.678", 101, plain(), "1.234568e+04"))
     expect(writes("1e6", 103, plain(), "1e+06"))
-    expect(writes("1e-4940", 97, plain(), "0x0.000000663278e62p-16385"))
-    expect(writes("0.1", 97, plain(), "0xc.ccccccccccccccdp-7"))
-    expect(writes("1.999999999999", 97, precise(0), "0x1p+1"))
+    const tiny = "0x0.0000000cc64f1cc4376f7da08f39p-16382" if long else "0x0.000000663278e62p-16385"
+    expect(writes("1e-4940", 97, plain(), tiny))
+    const sixteenths = "0x1.999999999999999999999999999ap-4" if long else "0xc.ccccccccccccccdp-7"
+    expect(writes("0.1", 97, plain(), sixteenths))
+    expect(writes("1.999999999999", 97, precise(0), "0x2p+0" if long else "0x1p+1"))
     expect(writes("0", 101, plain(), "0.000000e+00"))
 }
 
@@ -62,9 +67,10 @@ test "long numbers with the fewest digits" {
 
 test "quick counting gives the nearest number" {
     const third = numbers.Whole(1, false).OverQuick(numbers.Whole(3, false))
-    expect(third.Digits == 0xaaaaaaaaaaaaaaab && third.Power == 0 - 65)
+    const last u64 = 0xaaaaaaaaaaaaaaaa if kernel.IsArm() else 0xaaaaaaaaaaaaaaab
+    expect(third.Digits == last && third.Power == 0 - 65)
     expect(third.TimesQuick(numbers.Whole(3, false)).Same(numbers.Whole(1, false)))
-    expect(third.PlusQuick(numbers.Whole(1, false)).Digits == 0xaaaaaaaaaaaaaaab)
+    expect(third.PlusQuick(numbers.Whole(1, false)).Digits == last)
     const large = numbers.Whole(0xffffffffffffffff, false).PlusQuick(numbers.Whole(1, false))
     expect(large.Digits == 0x8000000000000000 && large.Power == 1)
     const half = numbers.Whole(5, true).OverQuick(numbers.Whole(2, false))

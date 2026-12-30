@@ -475,7 +475,7 @@ methods Copier {
                     }
                 }
             }
-            self.sayCopy(&call, step.saved)
+            self.sayCopy(&call, step.saved, true)
         }
         var good = true
         if !self.Rules.OneSystem || step.top || step.facts.Device() == device {

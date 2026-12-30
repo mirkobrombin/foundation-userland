@@ -48,3 +48,4 @@ every: printf 'This is a line of text that goes on for a while, longer than the 
 fmt f f | head -4; echo $?; fmt -w 75 -w 20 n | head -2; echo $?; fmt -20 -w 30 n | head -2; echo $?; fmt --width=20 n | head -2; echo $?; fmt -w 100 -g 90 n | head -2; echo $?; fmt -g 10 n | head -3; echo $?
 every: head -c 300 /dev/zero >z; printf x >>z; printf '\377\177\1\0' >u
 (head -c 7 >/dev/null; od -j 3 -N 4 -An -tu1) <z; echo $?
+head -c 0Q a; echo $?; head -n 0Y a; echo $?; head -c 1Q a | wc -c

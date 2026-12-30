@@ -156,3 +156,49 @@ test "ls shows a folder inside this process" {
     discard kernel.Remove(kernel.Here, kernel.FromText(place + "/b"), true)
     discard kernel.Remove(kernel.Here, folder, true)
 }
+
+test "names move, get links and times inside this process" {
+    const place = f"/tmp/userland-test-${kernel.RandomNumber()}"
+    kernel.MakeFolder(kernel.Here, kernel.FromText(place), kernel.OwnerRights) else { panic("cannot make a folder") }
+    discard kernel.MakeFolder(kernel.Here, kernel.FromText(place + "/to"), kernel.OwnerRights)
+    put(place + "/a", "a\n")
+    put(place + "/b", "b\n")
+    var done = using("mv", Mv, ["-v", place + "/a", place + "/b", place + "/to"], "")
+    expect(done.Code == 0 && len(done.Err) == 0 && holds(place + "/to/a", "a\n") && holds(place + "/to/b", "b\n"))
+    // Two names with the same last part do not replace each other in one call.
+    put(place + "/a", "new\n")
+    discard kernel.MakeFolder(kernel.Here, kernel.FromText(place + "/c"), kernel.OwnerRights)
+    put(place + "/c/a", "newer\n")
+    done = using("mv", Mv, [place + "/a", place + "/c/a", place + "/to"], "")
+    expect(done.Code == 1 && len(done.Err) > 0 && holds(place + "/to/a", "new\n") && holds(place + "/c/a", "newer\n"))
+    done = using("ln", Ln, ["-sf", "b", place + "/to/a"], "")
+    expect(done.Code == 0 && holds(place + "/to/a", "b\n"))
+    done = using("touch", Touch, ["-d", "@1000000000", place + "/to/a"], "")
+    expect(done.Code == 0 && len(done.Err) == 0)
+    const facts = kernel.AboutName(kernel.Here, kernel.FromText(place + "/to/b"), false) else { panic("no file") }
+    expect(facts.Written.Seconds == 1000000000)
+    for name in ["/to/a", "/to/b", "/c/a"] { discard kernel.Remove(kernel.Here, kernel.FromText(place + name), false) }
+    for name in ["/to", "/c", ""] { kernel.Remove(kernel.Here, kernel.FromText(place + name), true) else { panic("something is left") } }
+}
+
+test "files change their size and new ones get a name" {
+    const place = f"/tmp/userland-test-${kernel.RandomNumber()}"
+    kernel.MakeFolder(kernel.Here, kernel.FromText(place), kernel.OwnerRights) else { panic("cannot make a folder") }
+    put(place + "/a", "abcdef\n")
+    var done = using("truncate", Truncate, ["-s", "3", place + "/a"], "")
+    expect(done.Code == 0 && len(done.Err) == 0 && holds(place + "/a", "abc"))
+    done = using("truncate", Truncate, ["-s", "<9", "-r", place + "/a", place + "/b"], "")
+    expect(done.Code == 0 && holds(place + "/b", "\0\0\0"))
+    done = using("truncate", Truncate, ["-s", "%0", place + "/a"], "")
+    expect(done.Code == 1 && len(done.Err) > 0 && holds(place + "/a", "abc"))
+    done = using("mktemp", Mktemp, ["-d", place + "/new.XXXX"], "")
+    expect(done.Code == 0 && len(done.Out) == len(place) + 10)
+    const made = done.Out.Part(0, len(done.Out) - 1).Copy()
+    const facts = kernel.AboutName(kernel.Here, made, false) else { panic("no folder") }
+    expect(facts.IsFolder() && facts.Rights() == kernel.OwnerRights)
+    done = using("mktemp", Mktemp, [place + "/none/XXX"], "")
+    expect(done.Code == 1 && done.Out.IsEmpty() && len(done.Err) > 0)
+    for name in ["/a", "/b"] { discard kernel.Remove(kernel.Here, kernel.FromText(place + name), false) }
+    discard kernel.Remove(kernel.Here, made, true)
+    kernel.Remove(kernel.Here, kernel.FromText(place), true) else { panic("something is left") }
+}

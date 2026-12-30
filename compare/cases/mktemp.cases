@@ -1,0 +1,80 @@
+every: mkdir d "no ne"; : >file; unset TMPDIR; f(){ mktemp "$@" >o; echo $?; tr 'A-Za-z0-9' '[x*]' <o; [ -s o ] && { stat -c '%A %s %F' "$(cat o)" 2>/dev/null; rm -rf "$(cat o)"; }; rm -f o; }
+f -u abXX
+f XXX
+f XXa
+f aXXXb
+f XXX/a
+f a/bXXX
+f -p d aXXX
+f -d -p none XXX
+f -q none/XXX
+f -t a/XXX
+f -t /aXXX
+f --tmpdir /aXXX
+f --suffix=a/b XXX
+f --suffix=.t aXXXb
+f --suffix=.t aXXX
+f XXX XXX
+f ''
+f XXX --suffix
+f -d dXXX
+export TMPDIR=/none; f
+export TMPDIR=/none; f -u
+export TMPDIR=; f -u
+export TMPDIR=/none; f -p . -u
+export TMPDIR=/none; f -p . -t -u XXX
+f -p '' -u
+f -p d/ -u aXXX
+f -u none/aXXX
+f -u "a bXXX"
+f aXXXbXX
+f aXXXbXXXX
+f --tmpdir=d -u
+f --tmpdir -u a/XXX
+f -uq /none/x/aXXX
+f -d -q -p none XXX
+f --suffix=.t aXX
+f --suffix=/t aXX
+f --suffix=.t aXXXb/
+f --suffix= aXXXb
+f --suffix= aXXX
+f --suffix=XX aX
+f --suffix=X aXX
+f -t /XX
+f -t a/XX
+f -t a/XXXb/c
+f --tmpdir /XX
+f --tmpdir= -u
+f -u f/aXXX
+f -uq f/aXXX
+f f/aXXX
+f -d f/aXXX
+f -t -p d -u XXX
+export TMPDIR=; f -t -p d -u XXX
+export TMPDIR=; f -t -u XXX
+export TMPDIR=//; f -u XXX -t
+f -p / -u aXXX
+f -d -p d -t
+f -t -u
+f $'a\nb'
+f "a'bXX"
+f "è bXX"
+f -d "none/a'XXX"
+f -u èXXX
+f -p "no ne" aXXX
+f --dry-run --directory aXXX
+f -x
+f --quiet XX
+f -q a/XXXb/c
+f -u aXXX
+f aXXXX/XXb
+f XXX/
+(umask 777; mktemp XXX; mktemp -d XXXX) | wc -c; stat -c '%A %s' ??? | grep -v 'no ne'; rm -rf ??? ????; mkdir d; : >file
+umask 0; f -d XXX; f XXX
+export TMPDIR=$PWD/d; f; f -d; f -t a_XXX; f -p "no ne" XXX; f -t -p "no ne" XXX
+f -p d// a.XXX; f -p / -u XXX; f -p // -u XXX; f -p /// -u XXX; f -p d//.. XXX
+mktemp >/dev/full; echo $?; ls
+mktemp -d XXX >/dev/full; echo $?; ls
+mktemp XXX >&-; echo $?; ls; mktemp -u XXX >&-; echo $?
+f XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX; f ""; f -t ""
+for i in $(seq 40); do mktemp -p d a.XXX; done | sort -u | wc -l; ls d | wc -l; ls d | cut -c3- | wc -c; rm d/*

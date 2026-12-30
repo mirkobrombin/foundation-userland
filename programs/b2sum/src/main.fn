@@ -1,0 +1,10 @@
+package userland.program.b2sum
+
+import userland.base
+import userland.text
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("b2sum")
+    const code = text.B2sum(&call, words)
+    base.Finish(&call, code, 1)
+}

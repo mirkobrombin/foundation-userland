@@ -1,0 +1,41 @@
+every: true
+mknod; echo $?
+mknod a; echo $?
+mknod a p; stat -c '%a %F' a; echo $?
+mknod a p 1 2; echo $?
+mknod a p 1; echo $?
+mknod a b; echo $?
+mknod a b 1; echo $?
+mknod a b 1 2 3; echo $?
+mknod a c 1 2; echo $?
+mknod a x; echo $?
+mknod a x 1 2; echo $?
+mknod a u 1 2; echo $?
+mknod -m 600 a p; stat -c %a a; echo $?
+mknod -m 1666 a p; echo $?
+mknod -m 8 a p; echo $?
+mknod a b x 2; echo $?
+mknod a b 1 x; echo $?
+mknod a b -1 2; echo $?
+mknod a b 99999999999 2; echo $?
+mknod a b 1 99999999999; echo $?
+mknod a b 0x1 010; echo $?
+mknod a pp; echo $?
+mknod a p; mknod a p; echo $?
+mknod -Z a p; echo $?
+mknod --context=x a p; echo $?
+mknod a ''; echo $?
+mknod '' p; echo $?
+mknod -m 600; echo $?
+mknod a block 1 2; echo $?
+mknod a c 4294967296 0; echo $?
+mknod a b 1 2 -m 600; echo $?
+mknod -- a b 1 -2; echo $?
+mknod d/a p; echo $?
+mknod a c 5000 1; echo $?
+mknod a c 1 1048576; echo $?
+umask 077; mknod a p; stat -c %a a; echo $?
+mknod a b 1x 2; echo $?
+mknod a b '' 2; echo $?
+mknod a b ' 1' 2; echo $?
+mknod a b +1 2; echo $?

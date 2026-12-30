@@ -1,0 +1,42 @@
+every: true
+rmdir; echo $?
+mkdir a; rmdir a; ls; echo $?
+rmdir a; echo $?
+mkdir -p a/b; rmdir a; echo $?
+mkdir -p a/b; rmdir -p a/b; ls; echo $?
+mkdir -p a/b/c; rmdir -pv a/b/c; ls; echo $?
+mkdir -p a/b/c a/d; rmdir -p a/b/c; ls; echo $?
+mkdir -p a/b/c a/d; rmdir -p --ignore-fail-on-non-empty a/b/c; echo $?; ls; echo $?
+mkdir -p a/b; rmdir --ignore-fail-on-non-empty a; echo $?; echo $?
+mkdir -p a/b; rmdir --ignore-fail-on-non-empty -v a; echo $?; echo $?
+echo x >f; rmdir f; echo $?
+echo x >f; rmdir -p f; echo $?
+echo x >f; rmdir --ignore-fail-on-non-empty f; echo $?
+mkdir a b; rmdir -v a none b; echo $?
+mkdir a; rmdir a/; echo $?
+mkdir -p a/b; rmdir -pv a/b/; ls; echo $?
+mkdir -p a/b; rmdir -pv ./a//b//; ls; echo $?
+mkdir -p a/b; rmdir -pv $PWD/a/b; echo $?
+mkdir a; ln -s a l; rmdir l; echo $?
+mkdir a; ln -s a l; rmdir l/; echo $?
+rmdir .; echo $?
+rmdir ..; echo $?
+rmdir /; echo $?
+rmdir ''; echo $?
+mkdir a; rmdir a/.; echo $?
+mkdir -p a/b; rmdir -p a/b/..; echo $?
+rmdir -x; echo $?
+rmdir --par a; echo $?
+rmdir --verb a; echo $?
+mkdir -p a/b; chmod 500 a; rmdir a/b; chmod 700 a; echo $?
+mkdir -p a/b; chmod 500 a; rmdir --ignore-fail-on-non-empty a/b; echo $?; chmod 700 a; echo $?
+mkdir -p a/b/c; chmod 500 a/b; rmdir --ignore-fail-on-non-empty a/b; echo $?; chmod 700 a/b; echo $?
+mkdir -p a/b/c; chmod 500 a; rmdir --ignore-fail-on-non-empty -p a/b/c; echo $?; chmod 700 a; echo $?
+mkdir -- -a; rmdir -- -a; echo $?
+mkdir 'a b'; rmdir -v 'a b'; echo $?
+mkdir a; cd a; rmdir ../a; ls; echo $?
+rmdir --path a; echo $?
+mkdir -p a/b; rmdir -p a/b a; echo $?
+mkdir -p "it's/x"; rmdir -pv "it's/x"; echo $?
+echo x >f; rmdir f/a; echo $?
+echo x >f; rmdir -p f/a/b; echo $?

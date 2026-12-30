@@ -1,0 +1,136 @@
+every: seq 100 >f; seq 5 >g; printf 'a\tb\nlonger line with words\n\f\nafter\fff\n' >h; touch -d '2020-01-02 03:04:05' f g h
+pr g; echo $?; pr f | od -An -c | tail -5; echo $?; pr f | wc; echo $?; pr -l 20 g; echo $?; pr -l 10 g; echo $?; pr -l 11 g; echo $?
+pr -l 1 g; echo $?; pr -l 0 g; echo $?; pr -l x g; echo $?; pr -t g; echo $?; pr -T g; echo $?; pr h | cat -A; echo $?
+pr -t h | cat -A; echo $?; pr -T h | cat -A; echo $?; pr -l 15 h | cat -A; echo $?; pr -h title g | head -5; echo $?; pr -h '' g | head -5 | cat -A; echo $?; pr -D '%Y' g | head -5 | cat -A; echo $?
+pr -D '' g | head -5 | cat -A; echo $?; pr -3 g | cat -A | head -12; echo $?; pr -3 -l 20 f | cat -A; echo $?; pr -3 -a -l 20 f | head -30 | cat -A; echo $?; pr -2 -t f | cat -A | head -3; echo $?; pr -2 -t g | cat -A; echo $?
+pr -2 -t -s g | cat -A; echo $?; pr -2 -t -s: g | cat -A; echo $?; pr -2 -t -S g | cat -A; echo $?; pr -2 -t -S' | ' g | cat -A; echo $?; pr -2 -t -w 20 g | cat -A; echo $?; pr -2 -t -W 20 g | cat -A; echo $?
+pr -2 -t -w 3 g; echo $?; pr -w 0 g; echo $?; pr -t -w 5 h | cat -A; echo $?; pr -t -W 5 h | cat -A; echo $?; pr -2 -t -W 10 h | cat -A; echo $?; pr -2 -t -w 10 -J h | cat -A; echo $?
+pr -2 -t -J h | cat -A; echo $?; pr -m -t f g | head -8 | cat -A; echo $?; pr -m -t -l 7 f g h | head -20 | cat -A; echo $?; pr -m f g | head -12 | cat -A; echo $?; pr -m -t -s f g | head -8 | cat -A; echo $?; pr -m -t -s, f g | head -8 | cat -A; echo $?
+pr -m -t -J f g | head -8 | cat -A; echo $?; pr -n -t g | cat -A; echo $?; pr -n: -t g | cat -A; echo $?; pr -n3 -t g | cat -A; echo $?; pr -n:3 -t g | cat -A; echo $?; pr -n -2 -t f | head -3 | cat -A; echo $?
+pr -n -2 -a -t f | head -3 | cat -A; echo $?; pr -n -m -t f g | head -8 | cat -A; echo $?; pr -N 5 -n -t g | cat -A; echo $?; pr -N 5 -t g; echo $?; pr -N -5 -n -t g | cat -A; echo $?; pr -o 3 -t g | cat -A; echo $?
+pr -o 3 g | head -7 | cat -A; echo $?; pr -d -t g | cat -A; echo $?; pr -d -l 20 g | cat -A; echo $?; pr -e -t h | cat -A; echo $?; pr -e4 -t h | cat -A; echo $?; pr -ew4 -t h | cat -A; echo $?
+pr -i -t -o 9 g | cat -A; echo $?; pr -i4 -t -o 9 g | cat -A; echo $?; pr -i:4 -t -o 9 g | cat -A; echo $?; pr -c -t h | cat -A; echo $?; pr -v -t h | cat -A; echo $?; printf '\001\177\200\303\250\n' | pr -c -t | cat -A; echo $?
+printf '\001\177\200\303\250\n' | pr -v -t | cat -A; echo $?; printf '\001\177\200\303\250\n' | pr -t | cat -A; echo $?; pr -F g | cat -A; echo $?; pr -f g | cat -A; echo $?; pr -F f | cat -A | grep -n '\^L'; echo $?; pr -f f | tail -3 | cat -A; echo $?
+pr +2 f | head -8 | cat -A; echo $?; pr +2:2 f | wc; echo $?; pr +3 f; echo $?; pr +0 f; echo $?; pr +x f; echo $?; pr +2:1 f; echo $?
+pr --pages=2 f | wc; echo $?; pr --pages=2:x f; echo $?; pr +1:9 g | wc; echo $?; pr --pages 9 g; echo $?; pr none; echo $?; pr none g | wc; echo $?
+pr -r none g | wc; echo $?; pr .; echo $?; pr - <g | head -3 | cut -c30-; echo $?; pr <g | head -3 | cut -c30-; echo $?; pr g g | wc; echo $?; pr g - <h | wc; echo $?
+pr -m none g; echo $?; pr -m g none; echo $?; pr -m -r none g | wc; echo $?; pr -x; echo $?; pr -0 g; echo $?; pr -99 g | head -8; echo $?
+pr --columns=3 -t g; echo $?; pr -3 -m g g; echo $?; pr -a -m g g; echo $?; pr -a g | wc; echo $?; pr -a -t g; echo $?; pr --columns=x g; echo $?
+pr -5 -t f | head -3; echo $?; pr -12 -t g; echo $?; pr -1 -2 -t g; echo $?; pr -2 -3 -t g; echo $?; pr -t -2 -l 2 f | head -5; echo $?
+every: seq 100 >f; seq 5 >g; printf 'a\tb\nlonger line with words\n\f\nafter\fff\n' >h; printf '\fa\n\f\fb\f\n\f' >k; printf 'x\by\rz\ta\001b\177\n\tq\nno end' >c; : >e; touch -d '2020-01-02 03:04:05' f g h k c e
+pr e; echo $?; pr e g | wc; echo $?; pr -m e g | wc; echo $?; pr -m e e | wc; echo $?; pr -t k | cat -A; echo $?; pr -T k | cat -A; echo $?
+pr -l 12 k | cat -A; echo $?; pr -l 12 -f k | cat -A; echo $?; pr -l 12 -F h | cat -A; echo $?; pr -l 12 -F g | cat -A; echo $?; pr -F -l 10 g | cat -A; echo $?; pr -F -l 6 g | cat -A; echo $?
+pr -F -t h | cat -A; echo $?; pr -F -t -l 3 g | cat -A; echo $?; pr -t -l 3 g | cat -A; echo $?; pr -t -f -2 -l 2 f | head -5 | cat -A; echo $?; pr -l 13 -2 h | cat -A; echo $?; pr -l 13 -2 -a h | cat -A; echo $?
+pr -l 13 -2 -t h | cat -A; echo $?; pr -l 13 -2 -a -t h | cat -A; echo $?; pr -l 13 -2 -a -t k | cat -A; echo $?; pr -l 13 -2 -t k | cat -A; echo $?; pr -m -t -l 5 h g | cat -A; echo $?; pr -m -t -l 5 k g | cat -A; echo $?
+pr -m -t -l 5 k h | cat -A; echo $?; pr -D x -w 40 g | head -3 | cat -A; echo $?; pr -D x -W 40 g | head -3 | cat -A; echo $?; pr -D x -W 10 g | head -3 | cat -A; echo $?; pr -D x -W 100 -h 'a long header that is longer than the page is wide, really, and even more of it' g | head -3 | cat -A; echo $?; pr -D xx -h 'a long header that is longer than the page is wide, really, and even more of it' g | head -3 | cat -A; echo $?
+seq 3000 >l; pr -D x -h y l | grep Page | sed -n '9,11p' | cat -A; echo $?; seq 9000 >l; pr -D x -h y l | grep Page | sed -n '99,101p' | cat -A; echo $?; pr -D x -o 4 g | head -7 | cat -A; echo $?; pr -D x -h è g | head -3 | cat -A; echo $?; pr -D 'è' g | head -3 | cat -A; echo $?; pr -n -l 12 g | cat -A; echo $?
+pr -n -d -l 14 g | cat -A; echo $?; pr -d -l 11 g | cat -A; echo $?; pr -d -l 12 -t f | head -9 | cat -A; echo $?; pr -d -2 -t g | cat -A; echo $?; pr -d -2 -a -t g | cat -A; echo $?; pr -d -m -t g h | cat -A; echo $?
+pr -n -N 98 -t g | cat -A; echo $?; pr -n2 -N 98 -t g | cat -A; echo $?; pr -n1 -t f | sed -n '9,11p'; echo $?; pr -n +2 -l 13 -t g; echo $?; pr -n +2 -l 13 g | cat -A; echo $?; pr -n -N 7 +2 -l 13 g | cat -A; echo $?
+pr -n -t -w 20 -2 f | head -3 | cat -A; echo $?; pr -n -t -w 20 -m g g | cat -A; echo $?; pr -n -t -s -2 g | cat -A; echo $?; pr -n -t -s: -2 g | cat -A; echo $?; pr -n -t -s: -a -2 g | cat -A; echo $?; pr -n -t -s: -m g h | cat -A; echo $?
+pr -s -w 20 -t -2 h | cat -A; echo $?; pr -s: -w 20 -t -2 h | cat -A; echo $?; pr -s: -t -2 h | cat -A; echo $?; pr -s: -W 20 -t -2 h | cat -A; echo $?; pr -S: -w 20 -t -2 h | cat -A; echo $?; pr -S: -t -2 h | cat -A; echo $?
+pr -S -t -2 h | cat -A; echo $?; pr -Sab -t -2 g | cat -A; echo $?; pr -S'a ' -t -2 g | cat -A; echo $?; pr -S'  ' -t -2 g | cat -A; echo $?; pr -J -S'ab' -t -2 g | cat -A; echo $?; pr -J -s: -t -2 g | cat -A; echo $?
+pr -s: -S'ab' -t -2 g | cat -A; echo $?; pr -S'ab' -s: -t -2 g | cat -A; echo $?; pr --sep-string -t -2 g | cat -A; echo $?; pr --sep-string=x -t -2 g | cat -A; echo $?; pr -s -t g | cat -A; echo $?; pr -s: -t h | cat -A; echo $?
+pr -S: -t h | cat -A; echo $?; pr -W 20 -t c | cat -A; echo $?; pr -t c | cat -A; echo $?; pr -W 20 -c -t c | cat -A; echo $?; pr -c -t c | cat -A; echo $?; pr -v -t c | cat -A; echo $?
+pr -e -t c | cat -A; echo $?; pr -2 -t c | cat -A; echo $?; pr -2 -t -l 2 c | cat -A; echo $?; pr -2 -c -t c | cat -A; echo $?; pr -2 -v -t c | cat -A; echo $?; pr -2 -e4 -t c | cat -A; echo $?
+pr -2 -i4 -t c | cat -A; echo $?; pr -2 -i -t c | cat -A; echo $?; pr -2 -ix9 -t c | cat -A; echo $?; pr -i -t h | cat -A; echo $?; printf 'a        b       c   d\n' | pr -i -t | cat -A; echo $?; printf 'a        b       c   d\n' | pr -i4 -t | cat -A; echo $?
+printf 'a        b       c   d\n' | pr -e -i4 -t | cat -A; echo $?; pr -2 -o 5 -t g | cat -A; echo $?; pr -2 -o 5 -i -t g | cat -A; echo $?; pr -2 -o 5 -w 20 -t g | cat -A; echo $?; pr -o 5 -W 10 -t h | cat -A; echo $?; pr -m -o 2 -t g h | cat -A; echo $?
+pr -a -3 -t -s g | cat -A; echo $?; pr -a -3 -t g | cat -A; echo $?; pr -a -3 -t -J g | cat -A; echo $?; pr -a -3 -t h | cat -A; echo $?; pr -3 -t h | cat -A; echo $?; pr -a -2 -t k | cat -A; echo $?
+pr -a -2 -T k | cat -A; echo $?; pr -2 -T k | cat -A; echo $?; pr -m -T k g | cat -A; echo $?
+every: seq 100 >f; seq 5 >g; printf 'a\tb\nlonger line with words\n\f\nafter\fff\n' >h; printf '\fa\n\f\fb\f\n\f' >k; printf 'x\n\n\ny\n\nz' >b; printf 'èa\nb\n\bq\n\b\b\brr\ns\n' >u; : >e; printf '\n\n\n' >n; touch -d '2020-01-02 03:04:05' f g h k b u e n
+pr -2 -t b | cat -A; echo $?; pr -2 -a -t b | cat -A; echo $?; pr -m -t b b | cat -A; echo $?; pr -m -t b g | cat -A; echo $?; pr -m -t g b | cat -A; echo $?; pr -m -t b n | cat -A; echo $?
+pr -2 -t n | cat -A; echo $?; pr -3 -a -t n | cat -A; echo $?; pr -2 -t u | cat -A; echo $?; pr -W 3 -t u | cat -A; echo $?; pr -W 1 -t u | cat -A; echo $?; pr -e -t u | cat -A; echo $?
+seq 7 | pr -3 -t; echo $?; seq 10 | pr -4 -t; echo $?; seq 11 | pr -4 -t; echo $?; seq 9 | pr -4 -t; echo $?; seq 5 | pr -4 -t; echo $?; seq 6 | pr -4 -t; echo $?
+seq 13 | pr -5 -t; echo $?; seq 7 | pr -3 -t -l 2; echo $?; seq 11 | pr -3 -t -l 3; echo $?; seq 9 | pr -4 -t -l 3; echo $?; seq 3 | pr -4 -t; echo $?; seq 9 | pr -4 -t -s:; echo $?
+pr -d -l 13 g | cat -A; echo $?; pr -d -l 13 -t g | cat -A; echo $?; pr -d -l 13 -2 g | cat -A; echo $?; pr -d -l 1 -t g | cat -A; echo $?; pr -d -l 3 -2 -t f | head -8 | cat -A; echo $?; printf '1\n2' | pr -d -t | cat -A; echo $?
+printf '1\n\f2' | pr -d -t | cat -A; echo $?; pr -n -t g g | cat -A; echo $?; pr -n1 -N -5 -t g; echo $?; pr -n3 -N -101 -t g; echo $?; pr -n:10 -t g | cat -A; echo $?; pr -n:10 -i -t g | cat -A; echo $?
+pr -n:10 -2 -t g | cat -A; echo $?; pr -n -o 3 -t g | cat -A; echo $?; pr -n -o 3 -2 -t g | cat -A; echo $?; pr -n -o 3 -i -t g | cat -A; echo $?; pr -n -o 9 -t g | cat -A; echo $?; pr -o 9 -t g | cat -A; echo $?
+pr -o 9 -2 -t g | cat -A; echo $?; pr -o 9 -W 20 -t g | cat -A; echo $?; pr -o 9 g | head -4 | cat -A; echo $?; pr -o 9 -2 g | head -4 | cat -A; echo $?; pr -n -W 10 -t h | cat -A; echo $?; pr -n -W 8 -t h | cat -A; echo $?
+pr -n -W 7 -t h | cat -A; echo $?; pr -n -w 7 -t h | cat -A; echo $?; pr -n -w 17 -2 -t g | cat -A; echo $?; pr -n -w 18 -2 -t g | cat -A; echo $?; pr -n -w 19 -2 -t g | cat -A; echo $?; pr -n -w 17 -2 -a -t g | cat -A; echo $?
+pr -n -w 10 -m -t g g | cat -A; echo $?; pr -n -w 11 -m -t g g | cat -A; echo $?; pr -99 g; echo $?; echo $?; pr -w 5 -m -t g g g; echo $?; echo $?; pr -w 4 -m -t g g g; echo $?; echo $?; pr -s: -w 20 -t -2 g | cat -A; echo $?
+pr -s -w 20 -t -2 g | cat -A; echo $?; pr -s: -W 20 -t -2 g | cat -A; echo $?; pr -s: -w 20 -m -t g h | cat -A; echo $?; pr -s: -W 20 -t h | cat -A; echo $?; pr -J -W 10 -t h | cat -A; echo $?; pr -J -W 10 -2 -t h | cat -A; echo $?
+pr -J -S: -2 -t g | cat -A; echo $?; pr -S: -J -w 10 -2 -t h | cat -A; echo $?; pr -S: -s, -w 10 -2 -t h | cat -A; echo $?; pr -s, -S: -w 10 -2 -t h | cat -A; echo $?; pr -S -w 10 -2 -t g | cat -A; echo $?; pr -S -2 -t g | cat -A; echo $?
+pr -S -J -2 -t g | cat -A; echo $?; pr -s -S -2 -t g | cat -A; echo $?; pr -s -J -2 -t g | cat -A; echo $?; pr -b -2 -t g | cat -A; echo $?; pr -2 -a -3 -t g | cat -A; echo $?; pr -2a -t g | cat -A; echo $?
+pr -2a3 -t g | cat -A; echo $?; pr --columns=2 -3 -t g | cat -A; echo $?; pr -3 --columns=2 -t g | cat -A; echo $?; pr f +2 | head -3; echo $?; pr +1 +2 f | head -3; echo $?; pr -- +2 f | head -3; echo $?
+pr +2 -- f | head -3; echo $?; pr +2 +3 f | head -3; echo $?; pr --pages=0 f; echo $?; pr --pages=2:1 f; echo $?; pr --pages=99999999999999999999999 f; echo $?; pr +99999999999999999999999 f; echo $?
+pr +2: f; echo $?; pr +2:x f; echo $?; pr +2x f; echo $?; pr +:2 f; echo $?; pr + f; echo $?; pr +-1 f; echo $?
+pr '+ 2' f | head -3; echo $?; pr --pages=2 +2 f | head -3; echo $?; pr -T -F h | cat -A; echo $?; pr -f -t h | cat -A; echo $?
+every: seq 100 >f; seq 5 >g; : >e; touch -d '2020-01-02 03:04:05' f g e; H() { cat -A | sed 's/^20.*Page/P/'; }
+printf 'a\f' | pr -t | cat -A; echo $?; printf 'a\f' | pr -l 12 | H; echo $?; printf 'a\n\f' | pr -l 12 | H; echo $?; printf 'a\nb\n\fc\n' | pr -l 12 | H; echo $?; printf 'a\nb\fc\n' | pr -l 12 | H; echo $?; printf 'a\nb\n\f\nc\n' | pr -l 12 | H; echo $?
+printf 'a\nb\n\f\fc\n' | pr -l 12 | H; echo $?; printf 'a\nb\n\fc\n' | pr -t -l 2 | cat -A; echo $?; printf 'a\nb\fc\n' | pr -t -l 2 | cat -A; echo $?; printf 'a\nb\n\f' | pr -t -l 2 | cat -A; echo $?; printf 'a\nb\n\f' | pr -l 12 | H; echo $?; printf 'a\nb\f' | pr -l 12 | H; echo $?
+printf 'a\nb\n' | pr -l 12 | H; echo $?; printf 'a\nb' | pr -l 12 | H; echo $?; printf '\f' | pr -l 12 | H; echo $?; printf '\f' | pr -t | cat -A; echo $?; printf '\f\n' | pr -t | cat -A; echo $?; printf '\f\n\n' | pr -t | cat -A; echo $?
+printf '\n' | pr -t | cat -A; echo $?; printf '\n' | pr -l 12 | H; echo $?; printf 'x' | pr -l 12 -F | H; echo $?; printf 'x\n' | pr -l 12 -F | H; echo $?; printf 'x\ny\n' | pr -l 12 -F | H; echo $?; printf 'x\ny\n\fz' | pr -l 12 -F | H; echo $?
+printf 'x\ny\fz' | pr -l 12 -F | H; echo $?; printf 'x\ny\n\f' | pr -l 12 -F | H; echo $?; printf 'x\n\f\f' | pr -l 13 -F | H; echo $?; printf '\n\f\nz' | pr -l 13 -F | H; echo $?; printf '\f\nz' | pr -l 13 -F -2 | H; echo $?; printf '\f\nz' | pr -l 13 -F -2 -a | H; echo $?
+printf '\f\nz' >z; pr -l 13 -F -m z g | H; echo $?; printf '\f\nz' >z; pr -l 13 -F -m z z | H; echo $?; printf '\f\f\nz' | pr -l 13 -F -d | H; echo $?; pr -l 13 -F -d g | H; echo $?; pr -l 15 -F -d g | H; echo $?; pr -l 15 -F -d -2 g | H; echo $?
+printf '1\n2\n3\n\f4\n5\n' | pr -2 -t | cat -A; echo $?; printf '1\n2\n3\n4\n\f5\n6\n' | pr -2 -t -l 2 | cat -A; echo $?; printf '1\n2\n3\n4\f5\n6\n' | pr -2 -t -l 2 | cat -A; echo $?; printf '1\n2\n\f3\n4\n' | pr -2 -t -l 2 | cat -A; echo $?; printf '1\n2\n3\n4\n\f5\n6\n' | pr -2 -a -t -l 2 | cat -A; echo $?; printf '1\n2\n3\n4\f5\n6\n' | pr -2 -a -t -l 2 | cat -A; echo $?
+printf '1\n2\n\f3\n4\n' | pr -2 -a -t -l 2 | cat -A; echo $?; printf '1\n2\n3\n\f3\n4\n' | pr -2 -a -t -l 2 | cat -A; echo $?; printf '1\n\f3\n4\n' | pr -2 -a -t -l 2 | cat -A; echo $?; printf '1\f3\n4\n' | pr -2 -a -t -l 2 | cat -A; echo $?; printf '1\f3\n4\n' | pr -3 -a -t -l 2 | cat -A; echo $?; printf '1\f\f3\n4\n' | pr -3 -a -t -l 2 | cat -A; echo $?
+printf '1\n2\n\f3\n' >z; pr -m -t -l 2 z g | cat -A; echo $?; printf '1\n2\f3\n' >z; pr -m -t -l 2 z g | cat -A; echo $?; printf '1\n2\n\f3\n' >z; pr -m -t -l 2 g z | cat -A; echo $?; printf '1\n\f3\n' >z; pr -m -t -l 2 g z | cat -A; echo $?; printf '1\n\f3\n' >z; pr -m -t -l 2 z z | cat -A; echo $?; printf 'a\r\nb\rc\f\r\nd\f\re\n' | pr -t | cat -A; echo $?
+printf 'a\0b\n' | pr -t | cat -A; echo $?; printf 'a\0b\n\0' | pr -t -2 | cat -A; echo $?; printf 'a\0b\n' | pr -t -v | cat -A; echo $?; printf '\b\001\b\n' | pr -t -v | cat -A; echo $?; printf '\b\001\b\n' | pr -t -c | cat -A; echo $?; printf '\b\001\b\b\bq\tz\n' | pr -t -2 | cat -A; echo $?
+printf 'ab\b\b\b\bq\tz\n' | pr -t -2 | cat -A; echo $?; printf 'ab\b\b\b\bqwertz\tz\n' | pr -t -W 4 | cat -A; echo $?; printf 'ab\b\b\b\bq\tz\n' | pr -t | cat -A; echo $?; pr -e0 g; echo $?; pr -ex g | head -1; echo $?; pr -exy g; echo $?
+pr -e1000000000000 g; echo $?; pr -e-1 g; echo $?; pr -e:0 g; echo $?; pr -i0 g; echo $?; pr -i: -t -o 9 g | cat -A; echo $?; pr -i:x g; echo $?
+pr -n0 g; echo $?; pr -nx -t g; echo $?; pr -nxy -t g; echo $?; pr -n:0 g; echo $?; pr -n999999999999 g; echo $?; pr -N x g; echo $?
+pr -N 99999999999 g; echo $?; pr -N 2147483647 -n -t g; echo $?; pr -o x g; echo $?; pr -o -1 g; echo $?; pr -W x g; echo $?; pr -W 0 g; echo $?
+pr -s:: g; echo $?; pr -s '' g | head -1; echo $?; pr --separator= -2 -t g | cat -A; echo $?; pr --separator=ab g; echo $?; pr --number-lines=5 g; echo $?; pr --number-lines=5 -t g; echo $?
+pr --expand-tabs=9 g | wc; echo $?; pr -D '+%Y' g | sed -n 3p; echo $?; pr -D "$(printf '%0300d' 1)" g | sed -n 3p; echo $?; POSIXLY_CORRECT=1 pr g | sed -n 3p; echo $?; LC_ALL=C pr g | sed -n 3p; echo $?; LC_ALL=C POSIXLY_CORRECT=1 pr g | sed -n 3p; echo $?
+TZ=Asia/Tokyo pr g | sed -n 3p; echo $?; pr -l 11111111111111111111 g; echo $?; pr -l 1k g; echo $?; pr -l ' 5' -t g | wc; echo $?; pr -l 5x g; echo $?; pr -l -5 g; echo $?
+pr -l '' g; echo $?; pr -w 1k g | wc; echo $?; pr e; echo $?; echo $?; pr e -t; echo $?; echo $?; pr -m -t e g | cat -A; echo $?; pr -m -t none e; echo $?; echo $?
+pr +2 e; echo $?; echo $?; pr +2 -t g; echo $?; echo $?; pr +9 -m f g; echo $?; echo $?; pr +2 f g | grep -c .; echo $?; pr +2 g f 2>&1 | grep -c .; echo $?
+every: seq 5 >g; printf 'a\tb  c  \nlonger line with words\n\f\nafter  \n' >h; printf 'a  \nb\t\nc  \nd\t\n' >t; : >e; touch -d '2020-01-02 03:04:05' g h t e
+pr -m -w 12 -t h | cat -A; echo $?; pr -m -w 12 -t none h | cat -A; echo $?; pr -m -w 12 -t none h g | cat -A; echo $?; pr -m -w 12 -t h none g | cat -A; echo $?; pr -m -e -t h | cat -A; echo $?; pr -m -n -w 12 -t h | cat -A; echo $?
+pr -1 -w 12 -t h | cat -A; echo $?; pr -a -w 12 -t h | cat -A; echo $?; pr -2 -t t | cat -A; echo $?; pr -m -t t t | cat -A; echo $?; pr -i -t t | cat -A; echo $?; pr -e -t t | cat -A; echo $?
+pr -W 20 -t t | cat -A; echo $?; pr -2 -a -t t | cat -A; echo $?; pr -J -2 -t t | cat -A; echo $?; pr -2 -e -t t | cat -A; echo $?; pr -2 -s: -t t | cat -A; echo $?; pr <g | sed -n 3p; echo $?
+pr - <g | sed -n 3p; echo $?; pr -h x <g | sed -n 3p; echo $?; cat g | pr | sed -n 3p | cut -c1-10; echo $?; pr -h x -m g g | sed -n 3p; echo $?; pr -r none; echo $?; echo $?; pr -r none g -t; echo $?; echo $?
+pr -r . ; echo $?; echo $?; pr -l 10 h | cat -A; echo $?; pr -l 10 -T h | cat -A; echo $?; pr -n:4 -o 7 -t g | cat -A; echo $?; pr -n:4 -o 7 -i -t g | cat -A; echo $?; pr -n:4 -o 7 -2 -t g | cat -A; echo $?
+pr -n -o 7 -2 -t g | cat -A; echo $?; pr -o 7 -S': ' -2 -t h | cat -A; echo $?; pr -S': : ' -2 -t h | cat -A; echo $?; pr -S'	' -2 -t h | cat -A; echo $?; pr -S'a	b' -2 -t h | cat -A; echo $?; pr -S'a	b' -J -2 -t h | cat -A; echo $?
+pr -s'  ' -2 -t h | cat -A; echo $?; pr -s'  ' -2 -n -t h | cat -A; echo $?; pr -n -N 7 -m -t e g | head -3 | cat -A; echo $?; pr -99 -J g; echo $?; pr -72 -s -t g; echo $?; pr -99 -s -t g; echo $?
+pr -36 -t g; echo $?; pr -37 -t g; echo $?; pr -99 -S -t g; echo $?; pr -n: -v -t h | cat -A; echo $?; pr -n -e -t h | cat -A; echo $?; pr -n -i -t h | cat -A; echo $?
+pr -n -o 3 -W 30 -t h | cat -A; echo $?; pr -n -o 3 -i -t h | cat -A; echo $?; pr -n -o 3 -e -t h | cat -A; echo $?; pr -n5 -t h | cat -A; echo $?; pr -n8 -t h | cat -A; echo $?; pr -n8 -t -2 h | cat -A; echo $?
+pr -n'	9' -t -2 h | cat -A; echo $?; pr -n:2 -t -2 h | cat -A; echo $?; pr -n:2 -m -t h g | cat -A; echo $?; pr -n:2 -m -t e h | cat -A; echo $?; pr +2 -n -m h h | sed -n 3,8p | cat -A; echo $?; pr +2 -n -2 -l 12 g | sed -n 3,8p | cat -A; echo $?
+pr +2 -n -2 -a -l 11 g | sed -n 3,8p | cat -A; echo $?; pr +2 -N 5 -n g g; echo $?; echo $?; pr -N 5 -n -t g g; echo $?; seq 4 | pr -2 -a -d -t | cat -A; echo $?; seq 4 | pr -2 -d -t | cat -A; echo $?; seq 4 | pr -2 -d -t -l 4 | cat -A; echo $?
+seq 4 | pr -2 -d -t -l 2 | cat -A; echo $?; pr -d -m -t g g | cat -A; echo $?; pr -m g h - <h -t | cat -A; echo $?; pr -m - - <h -t | cat -A; echo $?; pr - - <g -t; echo $?; pr -d -n -t g | cat -A; echo $?
+pr --header=x g | sed -n 3p; echo $?; pr --form-feed=x g; echo $?; pr --p=1 g | sed -n 3p; echo $?; pr --pa=1 g | sed -n 3p; echo $?; pr --o g; echo $?; pr --sep=x -2 -t g; echo $?
+pr -F -m e e; echo $?; pr -s, -a -3 -t g; echo $?; pr -t -s, -4 -a <g; echo $?; pr -c -2 -t h | cat -A; echo $?; printf '\303\250\001\tx\n' | pr -c -t | cat -A; echo $?; printf '\303\250\001\tx\n' | pr -c -t -W 9 | cat -A; echo $?
+printf '\303\250\001\tx\n' | pr -v -e -t | cat -A; echo $?
+every: seq 6 >g
+pr -n -w 17 -2 -t -S: g | cat -A; echo $?; pr -n -w 17 -2 -t -S: -a g | cat -A; echo $?; pr -n -w 17 -3 -t -S: -a g | cat -A; echo $?; pr -n -w 17 -3 -t -a g | cat -A; echo $?; pr -n -w 17 -3 -t -S'::' -a g | cat -A; echo $?; pr -n -w 17 -3 -t -S': ' -a g | cat -A; echo $?
+pr -n -w 17 -3 -t -S' :' -a g | cat -A; echo $?; pr -n -w 17 -3 -t -S'    ' -a g | cat -A; echo $?; pr -n: -w 17 -3 -t -a g | cat -A; echo $?; pr -n:1 -w 9 -3 -t -a g | cat -A; echo $?; pr -n:1 -w 8 -3 -t -a g | cat -A; echo $?; pr -n:1 -w 7 -3 -t -a g | cat -A; echo $?
+pr -n:1 -w 7 -3 -t -a -S: g | cat -A; echo $?; pr -n:1 -w 6 -3 -t -a -S: g | cat -A; echo $?; pr -n:1 -w 6 -3 -t -a -S'' g | cat -A; echo $?; pr -n:1 -w 5 -3 -t -a g | cat -A; echo $?; pr -n:1 -w 5 -3 -t -a -o 2 g | cat -A; echo $?; pr -n:3 -w 5 -3 -t -a -o 2 g | cat -A; echo $?
+pr -n:3 -w 5 -3 -t g | cat -A; echo $?; pr -n:3 -w 15 -3 -t g | cat -A; echo $?; pr -n:3 -w 15 -3 -t -S: g | cat -A; echo $?
+every: seq 3 >g; printf 'a\tb  c  \nlonger\tline with words\n\f\nafter  \n' >h; printf 'a  \nb\t\nc  \nd\t\n' >t; : >e
+pr -n: -e -t h | cat -A; echo $?; pr -n: -t h | cat -A; echo $?; pr -n: -i -t h | cat -A; echo $?; pr -n: -e4 -t h | cat -A; echo $?; pr -n:2 -a -2 -t h | cat -A; echo $?; pr -n: -W 30 -e -t h | cat -A; echo $?
+pr -n:2 -W 9 -t h | cat -A; echo $?; pr -n:2 -W 11 -t h | cat -A; echo $?; pr -n:2 -W 12 -t h | cat -A; echo $?; pr -n:2 -2 -s, -t h | cat -A; echo $?; pr -n:2 -2 -J -e -t h | cat -A; echo $?; pr -n:2 -2 -J -t h | cat -A; echo $?
+pr -m -n:2 -s, -t e g h | cat -A; echo $?; pr -m -n -s, -t e g h | cat -A; echo $?; pr -m -n -s, -t e e g | cat -A; echo $?; pr -m -s, -t t e g | cat -A; echo $?; pr -m -s, -o 3 -t e g | cat -A; echo $?; pr -m -s, -o 3 -n -t e g | cat -A; echo $?
+pr -m -s, -t t e e | cat -A; echo $?; pr -m -s'  ' -t t e g | cat -A; echo $?; pr -m -n -s'  ' -t t e g | cat -A; echo $?; pr -m -n -s'  ' -t e t g | cat -A; echo $?; pr -m -n -J -t e t g | cat -A; echo $?; pr -m -n -J -t t e g | cat -A; echo $?
+every: printf 'a  \nb\t\nc  \nd\t\n' >t; printf '\ta\f\tgh\nxb\tx\nw \n\b y\n \f\n \txg\t\n\ta\n\n\t7\nb\n7 7\f\tx\nbc\n' >k; printf '1\n2\n\f3\n4\n' >h; printf '1\n2\n3\n\f4\n5\n6\n7\n' >i; touch -d 2020-01-02 t k h i
+pr -3 -t -l 1 h | cat -A; echo $?; pr -2 -t -l 1 h | cat -A; echo $?; pr -4 -t -l 1 h | cat -A; echo $?; pr -3 -t -l 1 -a h | cat -A; echo $?; pr -3 -t -l 2 h | cat -A; echo $?; pr -4 -t -l 1 i | cat -A; echo $?
+pr -2 -t -l 2 i | cat -A; echo $?; pr -2 -t -l 3 i | cat -A; echo $?; pr -3 -t -l 3 i | cat -A; echo $?; pr -3 -t -l 1 i | cat -A; echo $?; pr -2 -t -d -l 2 h | cat -A; echo $?; printf '1\n\f3\n4\n' | pr -2 -t -l 1 | cat -A; echo $?
+printf '1\n\f3\n4\n' | pr -2 -a -t -l 1 | cat -A; echo $?; printf '1\n\f3\n4\n5\n6\n7\n' | pr -3 -t -l 1 | cat -A; echo $?; printf '1\f3\n4\n5\n6\n7\n' | pr -3 -t -l 1 | cat -A; echo $?; printf '1\n\f\f3\n4\n5\n6\n7\n' | pr -3 -t -l 1 | cat -A; echo $?; pr -l 3 -2 -F -w 5 k | cat -A; echo $?; pr -l 3 -2 -w 5 k | cat -A; echo $?
+pr -t -2 -w 5 k | cat -A; echo $?; pr -t -W 2 k | cat -A; echo $?; pr -a -t -2 -w 5 k | cat -A; echo $?; printf '\ta\n\tb\nc\n' | pr -t -2 -w 5 | cat -A; echo $?; printf '\ta\nx\n\tb\nc\n' | pr -t -2 -w 5 | cat -A; echo $?; printf '\ta\nx\n\tb\nc\n' | pr -t -2 -a -w 5 | cat -A; echo $?
+printf '\ta\nx\n\tb\nc\n' | pr -t -W 5 | cat -A; echo $?; printf '  a\nx\n\tb\nc\n' | pr -t -W 1 | cat -A; echo $?; pr -2 -t -s t | cat -A; echo $?; pr -2 -t -s: -J t | cat -A; echo $?; pr -2 -t -S: -J t | cat -A; echo $?; pr -2 -t -S -J t | cat -A; echo $?
+pr -2 -t -s -w 20 t | cat -A; echo $?; pr -h $'a\001b' -D x t | sed -n 3p | cat -A; echo $?; pr -h $'a\tb' -D x t | sed -n 3p | cat -A; echo $?; pr -h $'\303' -D x t | sed -n 3p | cat -A; echo $?; pr -h $'\303\303\303a' -D x t | sed -n 3p | cat -A; echo $?; pr -h $'漢字' -D x t | sed -n 3p | cat -A; echo $?
+export LC_ALL=C; pr -h $'漢字' -D x t | sed -n 3p | cat -A; echo $?; export LC_ALL=C;pr -h $'a\001b' -D x t | sed -n 3p | cat -A; echo $?
+every: printf '\t7\tword\n' >a; printf ' 7\tword\n' >b; printf '7\n 7\n\t7\n  7\n 7\t7\n' >c; seq 3 >s; H() { cat -A | sed 's/^20.*Page/P/'; }
+pr -2 -t -nx9 a | H; echo $?; pr -2 -t -nx6 a | H; echo $?; pr -2 -t -nx3 a | H; echo $?; pr -2 -t -nx7 a | H; echo $?; pr -2 -t -n9 a | H; echo $?; pr -2 -t -n a | H; echo $?
+pr -2 -t -n3 a | H; echo $?; pr -2 -t -nx9 b | H; echo $?; pr -t -nx9 -W 40 a | H; echo $?; pr -t -nx9 a | H; echo $?; pr -t -nx9 -e a | H; echo $?; pr -t -nx9 -W 40 -e a | H; echo $?
+pr -2 -a -t -nx9 -w 80 c | H; echo $?; pr -2 -a -t -n -w 80 c | H; echo $?; pr -2 -a -t -nx3 -w 80 c | H; echo $?; pr -2 -a -t -n -i4 -w 80 c | H; echo $?; pr -5 -a -t -n -s c | H; echo $?; pr -5 -a -t -n -sab c | H; echo $?
+pr -5 -a -t -n -i4 -sab c | H; echo $?; pr -5 -a -t -n3 -i4 -sab c | H; echo $?; pr -5 -a -t -nx3 -sab c | H; echo $?; pr -5 -a -t -n -e -sab c | H; echo $?; pr -5 -a -t -n -e -s, c | H; echo $?; pr -5 -a -t -e -s, c | H; echo $?
+pr -5 -a -t -n -e -J c | H; echo $?; pr -5 -a -t -s, c | H; echo $?; pr -5 -a -t -sab c | H; echo $?; pr -5 -a -t -e -sab c | H; echo $?; pr . s 2>&1 | sed '1,5d' | H; echo $?; pr -t . s; echo $?; echo $?
+pr -t s . s; echo $?; echo $?; pr -m -t . s; echo $?; echo $?; pr -m -t s .; echo $?; echo $?; pr -m -t s . s; echo $?; echo $?; pr -m -t s none s; echo $?; echo $?; pr -m -t s .  2>&1 >/dev/null; echo $?; echo $?
+pr -r -t s . s; echo $?; echo $?; pr -m s . | tail -n +4 | H; echo $?; pr -3 -t . s; echo $?; echo $?
+every: T() { printf "$1" | pr -t "${@:2}" | cat -A; }; X='a\nb\nc\n'
+printf 'a' | pr -i -o 9 -l 12 | sed 's/20.*P/P/' | cat -A; echo $?
+every: : >e; seq 3 >s
+pr -t +2 e; echo $?; pr -t +2 s; echo $?; pr +2 e; echo $?; pr +2 s; echo $?; pr -t +2 e s; echo $?; pr -t +2 s e; echo $?
+pr -m -t +2 e e; echo $?; pr +2 none; echo $?; pr +2 none s; echo $?; pr +2 .; echo $?; pr -m +2 s .; echo $?; pr -t +2 s s; echo $?
+pr -t +2 -a -W 50 e; echo $?; pr -t +2:3 e; echo $?
+every: printf 'a\n\f' >f; printf 'a\f' >h; printf 'a\n\f\f' >k; printf '\f' >l
+pr -t +2 f; echo $?; pr -t +3 f; echo $?; pr -t +2 h; echo $?; pr -t +3 h; echo $?; pr -t +2 k; echo $?; pr -t +3 k; echo $?
+pr -t +4 k; echo $?; pr -t +2 l; echo $?; pr -t +3 l; echo $?; pr -t -2 +2 f; echo $?; pr -t -2 +3 f; echo $?; pr -m -t +2 f h; echo $?
+pr -m -t +3 f h; echo $?; pr +2 f; echo $?; pr -t +2 -l 1 f; echo $?
+every: printf 'a\n\tb\n\n\td\n' >a; printf '\tc\nc\n\td\nd\n' >b; printf '\t1\n2\n\t3\n4\n\t5\n6\n' >c; printf '\ta\f\tb\fc\n' >d; printf 'abcd\nef\f\tx\n' >s; p() { pr -t "$@" | cat -A; }
+p -2 -w5 -n a; p -3 -w8 a; p -2 -w5 -d a; p -a -3 -w8 -n a; p -a -3 -w8 -d a; p -W3 -d a; p -W3 -n a; p -a -2 -w5 -s: a; p -2 -w5 -s: a
+p -2 -w5 -n b; p -3 -w8 b; p -2 -w5 -d b; p -a -3 -w8 -n b; p -a -3 -w8 -d b; p -W3 -d b; p -W3 -n b; p -a -2 -w5 -s: b; p -2 -w5 -s: b
+p -2 -w5 -n c; p -3 -w8 c; p -2 -w5 -d c; p -a -3 -w8 -n c; p -a -3 -w8 -d c; p -W3 -d c; p -W3 -n c; p -a -2 -w5 -s: c; p -2 -w5 -s: c
+p -2 -w5 -n d; p -3 -w8 d; p -2 -w5 -d d; p -a -3 -w8 -n d; p -W3 -d d; p -W3 -n d; p -m -w8 d a s; p -m -w8 a d s -d; p -m -w8 a s d -n; p -m -s: -o3 b
+printf '\001b\n\200\nc\n' >e; p -W1 -c e; p -W3 -v e; p -2 -w5 -v e; printf '\tab\tc\n1234\t6\n' >t; p -n9 -W20 t; p -n12 -e6 -W20 t; p -n1 -e6 -W40 t; p -n4 -4 -w50 t; p -n1 -2 -w20 t
+every: seq 3 >a; seq 5 >b; printf '1\n2\n3' >c; seq 6 >d; : >e
+pr -t -l3 +4:9 a; pr -t -l3 +4:9 b; pr -t -l3 +4:9 c; pr -t -l3 +4:9 d; pr -t -l3 -2 -a +4:9 b; pr -t -l3 -2 -a +4:9 d; pr -t -l3 -2 +4:9 b; pr -t -l3 -2 +4:9 d; pr -t -l3 -m +4:9 a c; pr -t -l3 -m +4:9 c c; pr -t -l3 -m +4:9 b d; pr -l13 -2 -a +4:9 -D x e d <d

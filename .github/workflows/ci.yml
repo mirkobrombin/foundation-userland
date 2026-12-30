@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, arm64]
   pull_request:
 
 permissions:
@@ -14,13 +14,14 @@ concurrency:
 
 jobs:
   linux:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
     # Ubuntu 26.04 has GNU Coreutils 9.7, with names that start with gnu, and GNU grep 3.12.
     container: ubuntu:26.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
         backend: [llvm, forge]
     steps:
       - name: Install tools
@@ -43,8 +44,10 @@ jobs:
             foundationc test "$package" --backend ${{ matrix.backend }}
           done
       - name: Build
+        if: ${{ !cancelled() }}
         run: tools/build --backend ${{ matrix.backend }}
       - name: Compare with GNU
+        if: ${{ !cancelled() }}
         run: |
           mkdir -p build/gnu
           for path in compare/cases/*.cases; do
@@ -57,11 +60,13 @@ jobs:
           done
           python3 compare/compare.py --reference build/gnu --subject build/bin --random 1000
       - name: Compare the order of languages
+        if: ${{ !cancelled() }}
         run: |
           localedef -i it_IT -f UTF-8 it_IT.UTF-8
           localedef -i en_US -f UTF-8 en_US.UTF-8
           python3 compare/compare.py --reference build/gnu --subject build/bin --only sort --random 1000 --languages it_IT.UTF-8,en_US.UTF-8
       - name: Compare the program that holds all commands
+        if: ${{ !cancelled() }}
         run: |
           mkdir -p build/links
           for path in compare/cases/*.cases; do

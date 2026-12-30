@@ -2,6 +2,7 @@
 
 import os
 import re
+import shlex
 import subprocess
 
 import group
@@ -174,6 +175,12 @@ def is_known(one, two):
     """GNU cp removes or renames a file before it notices that it was about to copy it onto itself, or
     that it cannot make a link. Mine refuses first."""
     if b"can make relative symbolic links only" in one[2] and one[:3] == two[:3]:
+        return True
+    # GNU mv moves a file first and says then that --backup and -n do not go together.
+    if b"cannot combine --backup with" in one[2] and b"cannot combine --backup with" in two[2]:
+        return True
+    # GNU mv tells something else each time when the target is a link that leads nowhere, with a slash behind it.
+    if b"cannot move" in two[2] and b"/': Not a directory" in two[2] and one[:2] == two[:2]:
         return True
     return b"cannot open" in one[2] and b"are the same file" in two[2] and one[0] == two[0]
 
@@ -1012,6 +1019,161 @@ def line_realpath(source):
     if source.random() < 0.3:
         words.append(source.choice(("d/..", "k/..", "k/../a", "d/e/../../l", "side/..", "/", "//usr", "/usr/bin/../lib", ".", "./.", "d/.", "a/.", "a/..", "d/side/1")))
     return in_tree(source, "realpath", words)
+
+
+MOVE = [
+    "-f", "-f", "-i", "-n", "-u", "-b", "-v", "-v", "-v", "-T", "-t e", "-t d", "--backup=numbered", "--backup=simple", "--backup=none",
+    "--update=none", "--update=all", "--update=none-fail", "--debug", "--no-copy", "-S .k", "-Z",
+]
+
+
+def line_mv(source):
+    """A line that makes files and moves some of them, once or more."""
+    parts = [one for one in FILES if source.random() < 0.55]
+    for _ in range(source.choice((1, 1, 2, 3))):
+        words = source.sample(MOVE, source.randrange(0, 4))
+        names = [source.choice(NAMES + ["none"]) for _ in range(source.choice((1, 2, 2, 2, 2, 2, 3, 3, 4)))]
+        if any("-b" in word or "-S" in word for word in words):
+            # Of one file under two paths GNU keeps the backup only, see docs/differences.md.
+            names = [name.replace("k/", "d/") for name in names]
+        reply = source.choice(("yes", "yes n", ":"))
+        parts.append(" ".join([reply, "|", "mv"] + words + names) + "; echo $?")
+    return "; ".join(parts) + "; chmod -R u+rwX . 2>/dev/null; true"
+
+
+LINK = ["-s", "-s", "-s", "-s", "-f", "-f", "-i", "-b", "-v", "-v", "-v", "-n", "-r", "-L", "-P", "-T", "-t e", "-t d", "-t k", "--backup=numbered", "-S .k"]
+
+
+def line_ln(source):
+    """A line that makes files and gives some of them more names, once or more."""
+    parts = [one for one in FILES if source.random() < 0.55]
+    for _ in range(source.choice((1, 1, 2, 3))):
+        words = source.sample(LINK, source.randrange(0, 5))
+        names = [source.choice(NAMES + ["none", "d/..", "."]) for _ in range(source.choice((1, 2, 2, 2, 2, 2, 3, 3, 4)))]
+        reply = source.choice(("yes", "yes n", ":"))
+        if "-s" in words:
+            # A file linked onto itself through another path stays, see docs/differences.md.
+            names = [name.replace("k/", "d/") for name in names]
+            if "-r" in words:
+                names = ["a" if name in ("l", "o", "q", "d/l") else name for name in names]
+        parts.append(" ".join([reply, "|", "ln"] + words + names) + "; echo $?")
+    return "; ".join(parts) + "; chmod -R u+rwX . 2>/dev/null; true"
+
+
+def made_date(source):
+    """A date as people write it, or something close to one."""
+    months = ("January", "feb", "Mar.", "april", "MAY", "june", "Jul", "aug", "Sept", "oct", "november", "Dec")
+    days = ("monday", "tue", "Wednes", "thurs", "fri.", "SATURDAY", "sun")
+    zones = ("UTC", "Z", "EST", "EDT", "CET", "CEST", "+0200", "-05:30", "+2", "A", "UTC+3", "PST DST")
+    units = ("year", "months", "week", "fortnight", "day", "days", "hours", "min", "minutes", "sec", "second")
+    year, month, day = source.choice((1969, 1999, 2000, 2004, 2005, 2024, 2038, 2100)), source.randrange(1, 13), source.randrange(1, 32)
+    hour, minute, second = source.randrange(0, 25), source.randrange(0, 60), source.randrange(0, 60)
+
+    def one():
+        kind = source.randrange(12)
+        if kind == 0:
+            return "%04d-%02d-%02d" % (year, month, day)
+        if kind == 1:
+            return source.choice(("%s %d", "%s %d, " + str(year), "%s %d " + str(year))) % (source.choice(months), day)
+        if kind == 2:
+            return "%d %s%s" % (day, source.choice(months), source.choice(("", " %d" % year)))
+        if kind == 3:
+            return source.choice(("%d/%d/%d" % (month, day, year), "%d/%d" % (month, day), "%d/%d/%d" % (year, month, day)))
+        if kind == 4:
+            return source.choice(("%d:%02d", "%02d:%02d:%02d", "%02d:%02d:%02d.5", "%d:%02d pm", "%dam"))[:99].replace("%02d:%02d:%02d", "%02d:%02d:" % (hour, minute) + "%02d", 1).replace("%d:%02d", "%d:%02d" % (hour, minute)).replace("%dam", "%dam" % (hour % 13)).replace("%02d", "%02d" % second)
+        if kind == 5:
+            return source.choice(days) + source.choice(("", ","))
+        if kind == 6:
+            return source.choice(("next", "last", "this", "third", "2")) + " " + source.choice(days + units)
+        if kind in (7, 8, 9):
+            return source.choice(("", "+", "-", "+ ")) + str(source.randrange(0, 40)) + source.choice((" ", " ", "")) + source.choice(units) + source.choice(("", "", " ago"))
+        if kind == 10:
+            return source.choice(zones)
+        return source.choice(("today", "yesterday", "tomorrow", "now", "%04d%02d%02d" % (year, month, day), "%02d%02d" % (hour, minute), str(year), "(x)", "T", "-", ","))
+
+    if source.random() < 0.05:
+        return "@" + source.choice(("", "-", "+")) + str(source.randrange(3000000000)) + source.choice(("", ".25", ",5", " 1"))
+    if source.random() < 0.2:
+        text = "%04d-%02d-%02d%s%02d:%02d:%02d%s" % (year, month, day, source.choice("Tt  "), hour, minute, second, source.choice(("", "Z", "+01:00", " +2", "-0330")))
+        return text + source.choice(("", " " + one()))
+    return source.choice((" ", " ", "")).join(one() for _ in range(source.randrange(1, 5)))
+
+
+def line_touch(source):
+    zone = source.choice(("UTC0", "Europe/Rome", "America/New_York", "Asia/Kolkata", "CET-1CEST", "Europe/London", "Australia/Lord_Howe"))
+    start = source.choice(("2005-05-04 03:02:01.25", "2005-10-30 00:30 UTC", "2005-10-30 01:30 UTC", "2005-03-27 01:00 UTC", "2024-02-29 12:00", "2005-12-31 23:59:59.9"))
+    parts = ["export TZ=" + zone, "touch -d @0 f", "touch -d '%s' r" % start]
+    for _ in range(4):
+        text = made_date(source)
+        if source.random() < 0.1:
+            text = 'TZ="%s" ' % source.choice(("UTC", "Asia/Tokyo", "EST5EDT", "X-1:30")) + text
+        parts.append("touch -r r -d '%s' f 2>&1; stat -c %%.9Y f" % text)
+    if source.random() < 0.3:
+        digits = "".join(source.choice("0123") for _ in range(source.choice((8, 10, 12, 12, 11))))
+        parts.append("touch -t %s%s f 2>&1 | wc -l; stat -c %%.9Y f" % (source.choice(("", "", "20", "19"))[:14] + digits, source.choice(("", ".30", ".60", ".7"))))
+    return "; ".join(parts)
+
+
+def line_truncate(source):
+    """Sizes with every sign and unit, on files of a few sizes."""
+    parts = ["head -c %d /dev/zero >f; head -c %d /dev/zero >g; mkdir d" % (source.randrange(3000), source.choice((0, 1, 512, 5000)))]
+    for _ in range(4):
+        words = []
+        for _ in range(source.choice((1, 1, 1, 2))):
+            size = source.choice(("", "", "", " ")) + source.choice(("", "", "+", "-", "<", ">", "/", "%", "< ", "/ ", "<+", "--", ">-"))
+            size += source.choice((str(source.randrange(5000)), str(source.randrange(12)), "0", "", "007", "9223372036854775807", "9223372036854775808"))
+            size += source.choice(("", "", "", "", "K", "k", "KB", "KiB", "KD", "m", "MB", "b", "x", " ", "Q", "Ki", "EB"))
+            words.append(source.choice(("-s ", "--size=")) + shlex.quote(size))
+        if source.random() < 0.3:
+            words.append(source.choice(("-r g", "-r g", "-r none", "--reference=d/../f")))
+        if source.random() < 0.15:
+            words.append("-o")
+        if source.random() < 0.2:
+            words.append("-c")
+        if source.random() < 0.1:
+            words.pop(0)
+        source.shuffle(words)
+        words += source.sample(("f", "f", "g", "new", "d", "none/x", "'a b'"), source.choice((1, 1, 2, 0)))
+        parts.append("truncate %s 2>&1; echo $?; stat -c '%%n %%s' * | grep -v '^d '" % " ".join(words))
+    return "; ".join(parts)
+
+
+def line_mktemp(source):
+    """The letters are random, so each one is shown as x."""
+    parts = ["mkdir d 'no ne'; : >file; t(){ mktemp \"$@\" 2>e >o; echo $?; cat e; tr 'A-Za-z0-9' '[x*]' <o; [ -s o ] && { stat -c '%A %s %F' \"$(cat o)\" 2>/dev/null; rm -rf \"$(cat o)\"; }; rm -f o e; }"]
+    parts.append(source.choice(("unset TMPDIR", "export TMPDIR=", "export TMPDIR=$PWD/d", "export TMPDIR=d/", "export TMPDIR=none")))
+    for _ in range(4):
+        words = source.sample(("-d", "-u", "-q", "-t", "-t", "-p d", "-p none", "-p 'no ne/'", "-p ''", "--tmpdir", "--tmpdir=d//", "--suffix=.t", "--suffix=", "--suffix=/a", "--suffix=b/a", "--suffix=XX", "--dry-run"), source.randrange(4))
+        for _ in range(source.choice((1, 1, 1, 1, 0, 2))):
+            name = source.choice(("", "", "d/", "none/", "file/", "/none/", "./", "aXXXX/")) + source.choice(("", "a.", "è ", "a'", "X.")) + "X" * source.choice((3, 3, 4, 12, 2, 1, 0))
+            words.append(shlex.quote(name + source.choice(("", "", "", ".c", "X.X", "/", "/b", "./", ".//b"))))
+        parts.append("t " + " ".join(words))
+    return "; ".join(parts)
+
+
+def line_date(source):
+    """Only times that are given: no line may set the clock, and none may depend on the time of the test."""
+    zone = source.choice(("UTC0", "Europe/Rome", "America/St_Johns", "Asia/Kathmandu", "XXX+0:00:30", "XXX-1:02:03", "Asia/Tokyo"))
+    parts = ["export TZ=" + zone]
+    for _ in range(4):
+        if source.random() < 0.7:
+            size = source.choice((100, 3000000000, 300000000000, 67768040609740800))
+            when = "@" + source.choice(("", "", "-")) + str(source.randrange(size)) + source.choice(("", "", ".5", ".012345678", ".99999999999"))
+        else:
+            when = "%04d-%02d-%02d %02d:%02d:%02d" % (source.randrange(1, 10000), source.randrange(1, 13), source.randrange(1, 30),
+                                                      source.randrange(24), source.randrange(60), source.randrange(60))
+            when += source.choice(("", "", " UTC", " +0200", " 3 days ago", " 1 month"))
+        text = ""
+        for _ in range(source.randrange(1, 9)):
+            text += source.choice(("", "", " ", "|", "a", "\u00e8", "%%"))
+            text += "%" + "".join(source.choice("-_0+^#") for _ in range(source.choice((0, 0, 0, 1, 1, 2))))
+            text += source.choice(("", "", "", str(source.randrange(1, 20)))) + source.choice(("", "", "", "", "E", "O"))
+            text += source.choice(("", "", "", "", ":", "::", ":::")) + source.choice("aAbBcCdDeFgGhHIjklmMnNpPqrRsStTuUVwWxXyYzZzNYF" + "fJ%")
+        words = source.choice((["+" + text],) * 5 + (["-R"], ["-I" + source.choice(("", "h", "m", "s", "n"))], [],
+                                                    ["--rfc-3339=" + source.choice(("d", "s", "n"))]))
+        words = source.choice(([], [], [], ["-u"])) + ["-d", when] + words
+        parts.append("date " + " ".join(shlex.quote(word) for word in words) + "; echo $?")
+    return "; ".join(parts)
 
 
 def line_mkfifo(source):

@@ -14,7 +14,24 @@ python3 compare/time.py --text GNU=gnu Foundation=build/bin
 ## Known to be slower than GNU
 
 - `cp -a` takes about 3% longer.
-- `wc -l` built with the Forge backend takes 419 ms. The table has the programs built with LLVM, the default.
+- `ln -s` takes up to 2% longer.
+
+With the Forge backend, GNU's time divided by the time of these commands:
+
+| | x86-64 | ARM64 |
+| --- | ---: | ---: |
+| `b2sum` | 0.05 | 0.05 |
+| `wc -l` | 0.11 | |
+| `split -l` | 0.21 | 0.39 |
+| `tail -n +500000` | 0.29 | 0.39 |
+| `md5sum` | 0.35 | 0.38 |
+| `head -n` | 0.40 | 0.82 |
+| `tail -n` | 0.50 | 0.58 |
+| `csplit` | 0.83 | 0.64 |
+| `sum -s` | 0.85 | 0.89 |
+| `basenc --z85` | | 0.88 |
+| `join -t, -a1` | | 0.93 |
+| `split -C` | 0.97 | 0.93 |
 
 ## Files and text
 
@@ -182,4 +199,116 @@ numbers within a row only.
 | `echo` with 100000 words | 22 | 22 | 36 |
 | `expr` with 100 digits | 0.58 | 0.38 | 1.64 |
 
-`yes` in uutils gives the same memory to the reader again and again, and here it is written each time, as in GNU.
+`yes`: uutils hands the same memory to the pipe again and again. GNU and Foundation write it each time.
+
+## x86-64 and ARM64
+
+GitHub's machines `ubuntu-24.04` and `ubuntu-24.04-arm` made these numbers, with programs built with LLVM. Each is the
+median of 7 runs. `lines` has 50 MB, and the other files are made from it.
+
+| | GNU, x86-64 | Foundation, x86-64 | GNU, ARM64 | Foundation, ARM64 |
+| --- | ---: | ---: | ---: | ---: |
+| `mkdir` of 3000 folders | 152 | 153 | 90 | 87 |
+| `mkdir -m 750` of 3000 folders | 189 | 174 | 124 | 117 |
+| `mkdir -p` of 3000 paths | 426 | 367 | 245 | 248 |
+| `rmdir` of 3000 folders | 63 | 64 | 37 | 37 |
+| `mkfifo` of 3000 pipes | 116 | 115 | 56 | 55 |
+| `rm` of 3000 files | 57 | 56 | 32 | 31 |
+| `rm -r` of 3300 files | 50 | 49 | 30 | 29 |
+| `readlink` of 3000 links | 8.78 | 8.46 | 5.20 | 5.09 |
+| `readlink -f` of 3000 links | 31 | 14 | 17 | 8.93 |
+| `realpath` of 3000 names | 31 | 14 | 17 | 8.99 |
+| `chmod` of 3000 files | 25 | 25 | 14 | 14 |
+| `chmod -R` of 3300 files | 25 | 24 | 14 | 14 |
+| `chown -R` of 3300 files | 18 | 17 | 12 | 11 |
+| `chgrp -R` of 3300 files | 18 | 18 | 12 | 11 |
+| `tail lines` | 0.66 | 0.50 | 0.64 | 0.51 |
+| `tail -n 500000 lines` | 31 | 6.27 | 25 | 7.85 |
+| `tail -n +500000 lines` | 21 | 5.15 | 17 | 6.76 |
+| `tail -n 10 <lines` | 0.69 | 0.50 | 0.71 | 0.63 |
+| `tac lines` | 60 | 25 | 55 | 23 |
+| `tac -s e lines` | 86 | 43 | 67 | 39 |
+| `tac -r -s [xyz] small` | 25 | 11 | 21 | 17 |
+| `tr a-z A-Z <lines` | 42 | 24 | 42 | 26 |
+| `tr -d e <lines` | 65 | 27 | 67 | 27 |
+| `tr -s ' ' <lines` | 145 | 17 | 96 | 19 |
+| `tr -cd [:alnum:] <lines` | 107 | 27 | 91 | 27 |
+| `uniq sorted` | 95 | 30 | 154 | 37 |
+| `uniq -c sorted` | 155 | 36 | 205 | 43 |
+| `uniq -d few` | 30 | 22 | 34 | 28 |
+| `uniq -i few` | 34 | 26 | 40 | 37 |
+| `expand table` | 208 | 83 | 237 | 83 |
+| `join keys values` | 150 | 75 | 156 | 103 |
+| `join -t, -a1 keys values` | 81 | 64 | 100 | 95 |
+| `base64 lines` | 62 | 35 | 55 | 31 |
+| `base64 -d coded64` | 162 | 47 | 178 | 49 |
+| `base32 lines` | 75 | 35 | 64 | 34 |
+| `base32 -d coded32` | 121 | 47 | 161 | 49 |
+| `basenc --base16 lines` | 91 | 36 | 73 | 39 |
+| `basenc --base64url lines` | 118 | 30 | 93 | 31 |
+| `basenc --z85 even` | 259 | 99 | 256 | 84 |
+| `shuf lines` | 123 | 82 | 132 | 88 |
+| `shuf -n 10 lines` | 59 | 25 | 111 | 30 |
+| `shuf -i 1-1000000` | 66 | 42 | 90 | 50 |
+| `shuf -r -n 1000000 few` | 87 | 47 | 162 | 78 |
+| `sum lines` | 74 | 59 | 81 | 79 |
+| `sum -s lines` | 7.57 | 4.97 | 10 | 7.72 |
+| `md5sum lines` | 68 | 68 | 74 | 73 |
+| `b2sum lines` | 58 | 54 | 70 | 59 |
+| `split -l 100000 lines part.` | 19 | 12 | 32 | 24 |
+| `split -b 1M lines part.` | 13 | 13 | 27 | 25 |
+| `split -C 1M lines part.` | 14 | 14 | 30 | 30 |
+| `split -n l/20 lines part.` | 14 | 14 | 27 | 27 |
+| `split -n r/20 lines part.` | 31 | 30 | 50 | 50 |
+| `csplit -s -f part. lines 100000 3` | 34 | 19 | 55 | 30 |
+| `csplit -s -f part. lines /^zzz/ *` | 125 | 60 | 154 | 78 |
+| `numfmt --to=si <amounts` | 174 | 134 | 515 | 490 |
+| `numfmt --from=si <units` | 199 | 147 | 474 | 181 |
+| `numfmt --to=iec --field=2 --format=%.2f <pairs` | 90 | 57 | 180 | 75 |
+| `pr lines` | 414 | 93 | 400 | 108 |
+| `pr -t -n lines` | 447 | 113 | 444 | 140 |
+| `pr -3 lines` | 252 | 115 | 292 | 129 |
+| `pr -m -t lines table` | 602 | 253 | 662 | 291 |
+| `pr -e -t table` | 586 | 264 | 518 | 306 |
+| `mv` of 3000 files into a folder | 91 | 88 | 70 | 66 |
+| `ln` of 3000 files into a folder | 68 | 67 | 50 | 51 |
+| `ln -s` of 3000 files into a folder | 70 | 72 | 55 | 55 |
+| `touch` of 3000 new files | 79 | 79 | 65 | 66 |
+| `touch` of 3000 files | 13 | 13 | 14 | 14 |
+| `date -f` of 50000 times | 36 | 30 | 43 | 39 |
+| `date -f` of 50000 times with a format | 33 | 24 | 41 | 32 |
+| `truncate` of 3000 files | 37 | 37 | 17 | 17 |
+| start `chmod` | 0.68 | 0.47 | 0.71 | 0.56 |
+| start `chown` | 0.76 | 0.54 | 0.80 | 0.65 |
+| start `chgrp` | 0.76 | 0.55 | 0.79 | 0.65 |
+| start `readlink` | 0.69 | 0.47 | 0.72 | 0.55 |
+| start `realpath` | 0.69 | 0.48 | 0.73 | 0.56 |
+| start `mkdir` | 0.81 | 0.49 | 0.85 | 0.58 |
+| start `rm` | 0.67 | 0.45 | 0.70 | 0.53 |
+| start `mkfifo` | 0.84 | 0.47 | 0.89 | 0.55 |
+| start `mknod` | 0.84 | 0.48 | 0.87 | 0.54 |
+| start `rmdir` | 0.69 | 0.47 | 0.73 | 0.55 |
+| start `b2sum` | 0.68 | 0.69 | 0.74 | 0.58 |
+| start `base32` | 0.68 | 0.57 | 0.75 | 0.66 |
+| start `base64` | 0.69 | 0.47 | 0.72 | 0.57 |
+| start `basenc` | 0.68 | 0.46 | 0.72 | 0.57 |
+| start `csplit` | 0.41 | 0.39 | 0.79 | 0.75 |
+| start `expand` | 0.67 | 0.46 | 0.73 | 0.57 |
+| start `join` | 0.69 | 0.55 | 0.71 | 0.63 |
+| start `md5sum` | 1.15 | 0.68 | 1.21 | 0.56 |
+| start `numfmt` | 0.67 | 0.54 | 0.73 | 0.68 |
+| start `pr` | 0.70 | 0.50 | 0.78 | 0.63 |
+| start `shuf` | 0.71 | 0.49 | 0.77 | 0.64 |
+| start `split` | 0.41 | 0.32 | 0.79 | 0.64 |
+| start `sum` | 0.68 | 0.45 | 0.74 | 0.57 |
+| start `tac` | 0.67 | 0.56 | 0.74 | 0.70 |
+| start `tail` | 0.68 | 0.47 | 0.75 | 0.58 |
+| start `tr` | 0.67 | 0.46 | 0.74 | 0.59 |
+| start `uniq` | 0.67 | 0.65 | 0.73 | 0.73 |
+| start `touch` | 0.49 | 0.36 | 0.63 | 0.49 |
+| start `touch -d` | 0.52 | 0.40 | 0.68 | 0.54 |
+| start `mv` | 0.74 | 0.37 | 0.91 | 0.51 |
+| start `date` | 0.70 | 0.50 | 0.70 | 0.56 |
+| start `date -d` | 0.72 | 0.53 | 0.70 | 0.58 |
+| start `truncate` | 0.79 | 0.54 | 0.68 | 0.53 |
+| start `mktemp` | 0.83 | 0.56 | 0.72 | 0.54 |

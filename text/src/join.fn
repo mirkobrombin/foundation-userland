@@ -32,19 +32,15 @@ struct joinPlan {
     checks i32
     header bool
     end u8
-    // How many fields the first line of each file has, for auto.
-    counts [2]usize
-}
-
-struct part {
-    from usize
-    to usize
 }
 
 struct joinLine {
     text kernel.Block
-    fields array.Array<part>
-    whole bool
+    fields array.Array<kernel.Span>
+    // The field that is compared. It is empty when the line does not have it.
+    key kernel.Span
+    // The first bytes of that field as a number that has their order, or 0 where a language decides the order.
+    head u64
 }
 
 struct joinSide {
@@ -57,10 +53,9 @@ struct joinSide {
     number u64
     ended bool
     told bool
-    spare joinLine
 }
 
-fn emptyLine() joinLine { joinLine { text = kernel.New() fields = array.New<part>() whole = true } }
+fn emptyLine() joinLine { joinLine { text = kernel.New() fields = array.New<kernel.Span>() key = kernel.Span { From = 0 To = 0 } head = 0 } }
 
 fn joinOptions() array.Array<base.Known> {
     var known = base.NoOptions()
@@ -85,7 +80,7 @@ fn Join(&call base.Call, words [String]) i32 {
     var read = base.ReadUsual(words, $joinOptions())
     var plan = joinPlan {
         keys = [0, 0] alone = [false, false] paired = true empty = kernel.New() hasEmpty = false anyCase = false tab = anyTab rest = kernel.New()
-        wishes = array.New<wish>() auto = false checks = 1 header = false end = 10 counts = [0, 0]
+        wishes = array.New<wish>() auto = false checks = 1 header = false end = 10
     }
     var chosen [2]bool = [false, false]
     // Where the words of the last -o end. More of its list can follow as names.
@@ -171,7 +166,7 @@ fn Join(&call base.Call, words [String]) i32 {
     if !plan.wishes.IsEmpty() { plan.auto = false }
     call.KnowLanguage()
     var run = joinRun {
-        plan = $plan sides = array.New<joinSide>() collation = kernel.OpenCollation() left = kernel.New() right = kernel.New()
+        counts = [0; 2] sides = array.New<joinSide>() collation = kernel.OpenCollation() left = kernel.New() right = kernel.New()
         unpaired = false
     }
     for name in names {
@@ -180,21 +175,16 @@ fn Join(&call base.Call, words [String]) i32 {
             return 1
         }
         run.sides.Push($joinSide {
-            from = newFeed(file, run.plan.end) name = name.Copy() lines = array.New<joinLine>() count = 0 number = 0
-            ended = false told = false spare = emptyLine()
+            from = newFeed(file, plan.end) name = name.Copy() lines = array.New<joinLine>() count = 0 number = 0
+            ended = false told = false
         })
     }
     if base.IsInput(names[0]) && base.IsInput(names[1]) {
-        // GNU adds the error that looking for the language left behind.
-        if call.IsWide() {
-            call.WarnCode("both files cannot be standard input", kernel.NoEntry)
-        } else {
-            call.WarnText("both files cannot be standard input")
-        }
+        call.WarnText("both files cannot be standard input")
         return 1
     }
     var out = base.NewWriter(call.Out)
-    const fine = run.join(&call, &out)
+    const fine = run.join(plan, &call, &out)
     if fine && (run.sides[0].told || run.sides[1].told) {
         out.Flush()
         call.WarnText("input is not in sorted order")
@@ -324,8 +314,81 @@ fn addWish(&call base.Call, one kernel.Block, side i32, &wishes array.Array<wish
     true
 }
 
+methods joinSide {
+    // Reads one more line behind those the side holds. False when there is none.
+    fn take(&self, plan joinPlan, key usize, plain bool, language kernel.Language) bool {
+        if self.ended return false
+        const one = self.from.next() else {
+            self.ended = true
+            return false
+        }
+        self.number += 1
+        const count = self.count
+        if count == len(self.lines) { self.lines.Push($emptyLine()) }
+        // The memory of the line that stood there serves this one.
+        var text = replace self.lines[count].text with kernel.New()
+        var fields = replace self.lines[count].fields with array.New<kernel.Span>()
+        text.Clear()
+        text.AddPart(self.from.text, one.from, one.to)
+        fields.Clear()
+        splitLine(plan, text, &fields, language)
+        const field = fields[key] if key < len(fields) else kernel.Span { From = 0 To = 0 }
+        self.lines[count].key = field
+        self.lines[count].head = kernel.HeadOf(text, field.From, field.To) if plain else 0
+        self.lines[count].text = $text
+        self.lines[count].fields = $fields
+        self.count = count + 1
+        true
+    }
+}
+
+fn splitLine(plan joinPlan, text kernel.Block, &fields array.Array<kernel.Span>, language kernel.Language) void {
+    const size = len(text)
+    // An empty line has no field, not even an empty one.
+    if size == 0 return
+    var at usize = 0
+    if plan.tab == 10 {
+        // The whole line is one field.
+        fields.Push(kernel.Span { From = 0 To = size })
+        return
+    }
+    if plan.tab == anyTab {
+        if kernel.SplitBlanks(text, &fields) return
+        fields.Clear()
+        while true {
+            at = passBlanks(text, at, size, language, true)
+            if at == size return
+            const from = at
+            at = passBlanks(text, at, size, language, false)
+            fields.Push(kernel.Span { From = from To = at })
+        }
+        return
+    }
+    const tab = u8.From(plan.tab) else 0
+    const more = len(plan.rest)
+    if more == 0 {
+        kernel.SplitAt(text, tab, &fields)
+        return
+    }
+    while true {
+        const from = at
+        while true {
+            at = kernel.Find(text, at, size, tab)
+            if at == size || more == 0 { break }
+            const whole = at + 1 + more <= size &&
+                kernel.Compare(text, at + 1, at + 1 + more, plan.rest, 0, more) == 0
+            if whole { break }
+            at += 1
+        }
+        fields.Push(kernel.Span { From = from To = at })
+        if at == size return
+        at += 1 + more
+    }
+}
+
 struct joinRun {
-    plan joinPlan
+    // How many fields the first line of each file has, for auto.
+    counts [2]usize
     sides array.Array<joinSide>
     collation kernel.Collation
     left kernel.Block
@@ -335,55 +398,37 @@ struct joinRun {
 
 methods joinRun {
     // Reads one more line of a side behind those it holds. False when there is none or the command has to end.
-    fn read(&self, &call base.Call, &out base.Writer, side usize) bool {
-        if self.sides[side].ended return false
-        const one = self.sides[side].from.next() else {
-            self.sides[side].ended = true
-            return false
-        }
-        self.sides[side].number += 1
-        var line = replace self.sides[side].spare with emptyLine()
-        line.text.Clear()
-        line.text.AddPart(self.sides[side].from.text, one.from, one.to)
-        self.split(&line, call.Language)
-        const count = self.sides[side].count
-        if count < len(self.sides[side].lines) {
-            var old = replace self.sides[side].lines[count] with $line
-            self.sides[side].spare = $old
-        } else {
-            self.sides[side].lines.Push($line)
-        }
-        self.sides[side].count = count + 1
-        if count == 0 || self.plan.checks == 0 || self.sides[side].told || self.plan.checks == 1 && !self.unpaired return true
-        if self.compare(side, count - 1, side, count) <= 0 return true
+    fn read(&self, plan joinPlan, &call base.Call, &out base.Writer, side usize) bool {
+        if !self.sides[side].take(plan, plan.keys[side], self.collation.Plain && !plan.anyCase, call.Language) return false
+        const count = self.sides[side].count - 1
+        if count == 0 || plan.checks == 0 || self.sides[side].told || plan.checks == 1 && !self.unpaired return true
+        const before = self.sides[side].lines[count - 1].head
+        const now = self.sides[side].lines[count].head
+        if before < now || before == now && self.compare(plan, side, count - 1, side, count) <= 0 return true
         self.sides[side].told = true
         out.Flush()
-        var text = call.Named(self.sides[side].name)
-        text.Push(58)
-        text.AddNumber(self.sides[side].number, 0)
-        text.AddText(": is not sorted: ")
+        var line = call.Named(self.sides[side].name)
+        line.Push(58)
+        line.AddNumber(self.sides[side].number, 0)
+        line.AddText(": is not sorted: ")
         // GNU writes the line up to its first zero byte.
         const size = len(self.sides[side].lines[count].text)
-        text.AddPart(self.sides[side].lines[count].text, 0, kernel.Find(self.sides[side].lines[count].text, 0, size, 0))
-        call.Warn(text)
-        self.plan.checks != 2
+        line.AddPart(self.sides[side].lines[count].text, 0, kernel.Find(self.sides[side].lines[count].text, 0, size, 0))
+        call.Warn(line)
+        plan.checks != 2
     }
 
     // Keeps only the last line of a side, or none.
     fn keep(&self, side usize, last bool) void {
         const count = self.sides[side].count
-        if last && count > 1 {
-            var kept = replace self.sides[side].lines[count - 1] with emptyLine()
-            var first = replace self.sides[side].lines[0] with $kept
-            self.sides[side].lines[count - 1] = $first
-        }
+        if last && count > 1 { self.sides[side].lines.Swap(0, count - 1) }
         self.sides[side].count = 1 if last && count > 0 else 0
     }
 
     // Goes from the line of a side to the next one. The old one stays until the order is checked.
-    fn step(&self, &call base.Call, &out base.Writer, side usize) bool {
+    fn step(&self, plan joinPlan, &call base.Call, &out base.Writer, side usize) bool {
         const had = self.sides[side].count
-        const more = self.read(&call, &out, side)
+        const more = self.read(plan, &call, &out, side)
         if self.sides[side].count > had {
             self.keep(side, true)
             return more
@@ -392,80 +437,35 @@ methods joinRun {
         true
     }
 
-    fn split(self, &line joinLine, language kernel.Language) void {
-        line.fields.Clear()
-        const size = len(line.text)
-        // An empty line has no field, not even an empty one.
-        if size == 0 return
-        var at usize = 0
-        if self.plan.tab == 10 {
-            // The whole line is one field.
-            line.fields.Push(part { from = 0 to = size })
-            return
-        }
-        if self.plan.tab == anyTab {
-            while true {
-                at = passBlanks(line.text, at, size, language, true)
-                if at == size return
-                const from = at
-                at = passBlanks(line.text, at, size, language, false)
-                line.fields.Push(part { from = from to = at })
-            }
-            return
-        }
-        const tab = u8.From(self.plan.tab) else 0
-        const more = len(self.plan.rest)
-        while true {
-            const from = at
-            while true {
-                at = kernel.Find(line.text, at, size, tab)
-                if at == size || more == 0 { break }
-                const whole = at + 1 + more <= size &&
-                    kernel.Compare(line.text, at + 1, at + 1 + more, self.plan.rest, 0, more) == 0
-                if whole { break }
-                at += 1
-            }
-            line.fields.Push(part { from = from to = at })
-            if at == size return
-            at += 1 + more
-        }
-    }
-
-    fn keyOf(self, side usize, index usize) part {
-        const key = self.plan.keys[side]
-        if key < len(self.sides[side].lines[index].fields) return self.sides[side].lines[index].fields[key]
-        part { from = 0 to = 0 }
-    }
-
     // Compares the fields that count of two lines.
-    fn compare(&self, side usize, index usize, other usize, place usize) i32 {
-        const a = self.keyOf(side, index)
-        const b = self.keyOf(other, place)
-        if a.from == a.to && b.from == b.to return 0
-        if a.from == a.to return -1
-        if b.from == b.to return 1
-        if self.plan.anyCase {
+    fn compare(&self, plan joinPlan, side usize, index usize, other usize, place usize) i32 {
+        const a = self.sides[side].lines[index].key
+        const b = self.sides[other].lines[place].key
+        if a.From == a.To && b.From == b.To return 0
+        if a.From == a.To return -1
+        if b.From == b.To return 1
+        if plan.anyCase {
             var at usize = 0
-            while a.from + at < a.to && b.from + at < b.to {
-                const one = largeByte(self.sides[side].lines[index].text[a.from + at])
-                const two = largeByte(self.sides[other].lines[place].text[b.from + at])
+            while a.From + at < a.To && b.From + at < b.To {
+                const one = largeByte(self.sides[side].lines[index].text[a.From + at])
+                const two = largeByte(self.sides[other].lines[place].text[b.From + at])
                 if one < two return -1
                 if one > two return 1
                 at += 1
             }
-            if a.to - a.from == b.to - b.from return 0
-            if a.to - a.from < b.to - b.from return -1
+            if a.To - a.From == b.To - b.From return 0
+            if a.To - a.From < b.To - b.From return -1
             return 1
         }
         if self.collation.Plain {
             return kernel.Compare(
-                self.sides[side].lines[index].text, a.from, a.to, self.sides[other].lines[place].text, b.from, b.to
+                self.sides[side].lines[index].text, a.From, a.To, self.sides[other].lines[place].text, b.From, b.To
             )
         }
         var left = replace self.left with kernel.New()
         var right = replace self.right with kernel.New()
         const found = self.collation.Compare(
-            self.sides[side].lines[index].text, a.from, a.to, self.sides[other].lines[place].text, b.from, b.to, &left, &right
+            self.sides[side].lines[index].text, a.From, a.To, self.sides[other].lines[place].text, b.From, b.To, &left, &right
         )
         self.left = $left
         self.right = $right
@@ -473,24 +473,27 @@ methods joinRun {
     }
 
     // Does the whole work. False when it had to end early, after a message.
-    fn join(&self, &call base.Call, &out base.Writer) bool {
-        for side in 0..len(self.sides) { if !self.read(&call, &out, side) && self.failed(&call, &out) return false }
+    fn join(&self, plan joinPlan, &call base.Call, &out base.Writer) bool {
+        for side in 0..len(self.sides) { if !self.read(plan, &call, &out, side) && self.failed(&call, &out) return false }
         for side in 0..len(self.sides) {
-            if self.sides[side].count > 0 { self.plan.counts[side] = len(self.sides[side].lines[0].fields) }
+            if self.sides[side].count > 0 { self.counts[side] = len(self.sides[side].lines[0].fields) }
         }
-        if self.plan.header && (self.sides[0].count > 0 || self.sides[1].count > 0) {
-            self.write(&out, self.sides[0].count > 0, 0, self.sides[1].count > 0, 0)
+        if plan.header && (self.sides[0].count > 0 || self.sides[1].count > 0) {
+            self.write(plan, &out, self.sides[0].count > 0, 0, self.sides[1].count > 0, 0)
             for side in 0..len(self.sides) {
                 self.sides[side].count = 0
-                if !self.read(&call, &out, side) && self.failed(&call, &out) return false
+                if !self.read(plan, &call, &out, side) && self.failed(&call, &out) return false
             }
         }
         while self.sides[0].count > 0 && self.sides[1].count > 0 && out.Failed == 0 {
-            const order = self.compare(0, 0, 1, 0)
-            if order != 0 {
-                const side usize = 0 if order < 0 else 1
-                if self.plan.alone[side] { self.write(&out, side == 0, 0, side == 1, 0) }
-                if !self.step(&call, &out, side) || self.failed(&call, &out) return false
+            const one = self.sides[0].lines[0].head
+            const two = self.sides[1].lines[0].head
+            const equal = one == two
+            const order = self.compare(plan, 0, 0, 1, 0) if equal else 0
+            if !equal || order != 0 {
+                const side usize = 0 if one < two || order < 0 else 1
+                if plan.alone[side] { self.write(plan, &out, side == 0, 0, side == 1, 0) }
+                if !self.step(plan, &call, &out, side) || self.sides[side].ended && self.failed(&call, &out) return false
                 self.unpaired = true
                 continue
             }
@@ -498,27 +501,27 @@ methods joinRun {
             for side in 0..len(self.sides) {
                 while true {
                     const had = self.sides[side].count
-                    const fine = self.read(&call, &out, side)
+                    const fine = self.read(plan, &call, &out, side)
                     if self.sides[side].count == had {
                         if self.failed(&call, &out) return false
                         break
                     }
                     if !fine return false
-                    if self.compare(side, 0, side, had) != 0 { break }
+                    if self.compare(plan, side, 0, side, had) != 0 { break }
                 }
             }
-            const one = self.sides[0].count - (0 if self.sides[0].ended else 1)
-            const two = self.sides[1].count - (0 if self.sides[1].ended else 1)
-            if self.plan.paired {
-                for index in 0..one { for other in 0..two { self.write(&out, true, index, true, other) } }
+            const left = self.sides[0].count - (0 if self.sides[0].ended else 1)
+            const right = self.sides[1].count - (0 if self.sides[1].ended else 1)
+            if plan.paired {
+                for index in 0..left { for other in 0..right { self.write(plan, &out, true, index, true, other) } }
             }
             for side in 0..len(self.sides) { self.keep(side, !self.sides[side].ended) }
         }
         for side in 0..len(self.sides) {
-            const looks = self.plan.checks != 0 && !self.sides[side].told
-            while self.sides[side].count > 0 && (self.plan.alone[side] || looks) && out.Failed == 0 {
-                if self.plan.alone[side] { self.write(&out, side == 0, 0, side == 1, 0) }
-                if !self.step(&call, &out, side) || self.failed(&call, &out) return false
+            const looks = plan.checks != 0 && !self.sides[side].told
+            while self.sides[side].count > 0 && (plan.alone[side] || looks) && out.Failed == 0 {
+                if plan.alone[side] { self.write(plan, &out, side == 0, 0, side == 1, 0) }
+                if !self.step(plan, &call, &out, side) || self.sides[side].ended && self.failed(&call, &out) return false
             }
         }
         true
@@ -535,63 +538,71 @@ methods joinRun {
         false
     }
 
-    fn addField(self, &out base.Writer, some bool, side usize, index usize, field usize) void {
+    fn addField(self, plan joinPlan, &out base.Writer, some bool, side usize, index usize, field usize) void {
         if some && field < len(self.sides[side].lines[index].fields) {
             const place = self.sides[side].lines[index].fields[field]
-            if place.to > place.from {
-                out.Held.AddPart(self.sides[side].lines[index].text, place.from, place.to)
+            if place.To > place.From {
+                out.Held.AddPart(self.sides[side].lines[index].text, place.From, place.To)
                 return
             }
         }
-        out.Held.Add(self.plan.empty)
+        out.Held.Add(plan.empty)
     }
 
-    fn addTab(self, &out base.Writer) void {
-        if self.plan.tab == anyTab {
+    fn addTab(self, plan joinPlan, &out base.Writer) void {
+        if plan.tab == anyTab {
             out.Held.Push(32)
             return
         }
-        const tab = u8.From(self.plan.tab) else 0
+        const tab = u8.From(plan.tab) else 0
         out.Held.Push(tab)
-        out.Held.Add(self.plan.rest)
+        out.Held.Add(plan.rest)
     }
 
     // Writes one line from a line of each file, or from only one of them.
-    fn write(self, &out base.Writer, one bool, first usize, two bool, second usize) void {
-        if !self.plan.wishes.IsEmpty() {
-            for index in 0..len(self.plan.wishes) {
-                if index > 0 { self.addTab(&out) }
-                const wanted = self.plan.wishes[index]
+    fn write(self, plan joinPlan, &out base.Writer, one bool, first usize, two bool, second usize) void {
+        if !plan.wishes.IsEmpty() {
+            for index in 0..len(plan.wishes) {
+                if index > 0 { self.addTab(plan, &out) }
+                const wanted = plan.wishes[index]
                 match wanted.side {
-                    0: { self.addKey(&out, one, first, second) }
-                    1: { self.addField(&out, one, 0, first, wanted.field) }
-                    _: { self.addField(&out, two, 1, second, wanted.field) }
+                    0: { self.addKey(plan, &out, one, first, second) }
+                    1: { self.addField(plan, &out, one, 0, first, wanted.field) }
+                    _: { self.addField(plan, &out, two, 1, second, wanted.field) }
                 }
             }
         } else {
-            self.addKey(&out, one, first, second)
-            self.addOthers(&out, one, 0, first)
-            self.addOthers(&out, two, 1, second)
+            self.addKey(plan, &out, one, first, second)
+            self.addOthers(plan, &out, one, 0, first)
+            self.addOthers(plan, &out, two, 1, second)
         }
-        out.Held.Push(self.plan.end)
+        out.Held.Push(plan.end)
         out.Pass()
     }
 
-    fn addKey(self, &out base.Writer, one bool, first usize, second usize) void {
-        if one { self.addField(&out, true, 0, first, self.plan.keys[0]) } else {
-            self.addField(&out, true, 1, second, self.plan.keys[1])
+    fn addKey(self, plan joinPlan, &out base.Writer, one bool, first usize, second usize) void {
+        if one { self.addField(plan, &out, true, 0, first, plan.keys[0]) } else {
+            self.addField(plan, &out, true, 1, second, plan.keys[1])
         }
     }
 
     // Writes the fields of a line without the one that counts.
-    fn addOthers(self, &out base.Writer, some bool, side usize, index usize) void {
+    fn addOthers(self, plan joinPlan, &out base.Writer, some bool, side usize, index usize) void {
         var count usize = 0
         if some { count = len(self.sides[side].lines[index].fields) }
-        if self.plan.auto { count = self.plan.counts[side] }
+        if plan.auto { count = self.counts[side] } else if plan.empty.IsEmpty() && plan.rest.IsEmpty() {
+            // The field that counts is the only one.
+            if count == 0 || count == 1 && plan.keys[side] == 0 return
+            const tab = u8.From(32 if plan.tab == anyTab else plan.tab) else 0
+            kernel.AddSpans(
+                &out.Held, self.sides[side].lines[index].text, self.sides[side].lines[index].fields, plan.keys[side], tab
+            )
+            return
+        }
         for field in 0..count {
-            if field == self.plan.keys[side] { continue }
-            self.addTab(&out)
-            self.addField(&out, some, side, index, field)
+            if field == plan.keys[side] { continue }
+            self.addTab(plan, &out)
+            self.addField(plan, &out, some, side, index, field)
         }
     }
 }

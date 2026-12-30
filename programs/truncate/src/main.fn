@@ -1,0 +1,10 @@
+package userland.program.truncate
+
+import userland.base
+import userland.core
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("truncate")
+    const code = core.Truncate(&call, words)
+    base.Finish(&call, code, 1)
+}

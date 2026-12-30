@@ -1,0 +1,19 @@
+every: printf 'hello world, this is a longer text to be encoded in several lines of output, surely\n' >f; printf 'aGVsbG8K\n' >g; printf 'a\nb\n' >h
+basenc h; echo $?; basenc --base64 h; echo $?; basenc --base64url f; echo $?; basenc --base32 h; echo $?; basenc --base32hex h; echo $?; basenc --base16 h; echo $?
+basenc --base2msbf h; echo $?; basenc --base2lsbf h; echo $?; basenc --z85 h; echo $?; printf 'abcdefgh' | basenc --z85; echo $?; printf 'abcdefgh' | basenc --z85 | basenc --z85 -d; echo $?; printf 'abcde' | basenc --z85 -d; echo $?
+printf 'abcd' | basenc --z85 -d; echo $?; printf '610A' | basenc --base16 -d; echo $?; printf '610a' | basenc --base16 -d; echo $?; printf '61 0A' | basenc --base16 -d; echo $?; printf '61g' | basenc --base16 -di; echo $?; printf '610' | basenc --base16 -d; echo $?
+printf '01100001' | basenc --base2msbf -d; echo $?; printf '01100001' | basenc --base2lsbf -d; echo $?; printf '0110000' | basenc --base2lsbf -d; echo $?; printf '+/-_' | basenc --base64url -d; echo $?; printf 'ab-_' | basenc --base64url -d; echo $?; basenc --base16 --base64 h; echo $?
+basenc --base58 h; echo $?; basenc --base16 -w 3 h; echo $?; basenc -d --base32hex h; echo $?; basenc; echo $?; printf '%%%%%%' | basenc --z85 -d; echo $?
+every: printf 'abc' >a; printf 'abcd' >b
+basenc --z85 a; echo $?; basenc --z85 b; echo $?; basenc --z85 a b; echo $?; basenc --z85 -w 2 b; echo $?; basenc -dw x --z85 b; echo $?; basenc -d; echo $?
+basenc a b; echo $?; printf '#####' | basenc --z85 -d; echo $?; printf '%%nSc0' | basenc --z85 -d | od -An -tx1; echo $?; printf '%%nSc1' | basenc --z85 -d; echo $?; printf 'ab\ncde' | basenc --z85 -d | od -An -tx1; echo $?; printf 'ab cde' | basenc --z85 -di | od -An -tx1; echo $?
+printf 'vpA.S~' | basenc --z85 -d; echo $?; printf 'vpA.S~' | basenc --z85 -di; echo $?; printf '012' | basenc --base2msbf -d; echo $?; printf '0110000101100' | basenc --base2msbf -d; echo $?; printf '0110000101100002' | basenc --base2msbf -d; echo $?; printf '01100001 01100001' | basenc --base2msbf -di; echo $?
+printf '6' | basenc --base16 -d; echo $?; printf '6=' | basenc --base16 -d; echo $?; printf '61==' | basenc --base16 -di; echo $?; printf '91IMOR3F41BMUSJCCGGG====' | basenc --base32hex -d; echo $?; printf '91imor3f' | basenc --base32hex -d; echo $?; printf 'YQ+/' | basenc --base64url -d; echo $?
+printf 'YQ--' | basenc --base64url -d | od -An -tx1; echo $?; printf 'YQ+-' | basenc --base64url -di; echo $?
+basenc --z85 a; echo $?; basenc --z85 b; echo $?; basenc --z85 a b; echo $?; basenc --z85 -w 2 b; echo $?; basenc -dw x --z85 b; echo $?; basenc -d; echo $?
+basenc a b; echo $?; printf '#####' | basenc --z85 -d; echo $?; printf '%%nSc0' | basenc --z85 -d | od -An -tx1; echo $?; printf '%%nSc1' | basenc --z85 -d; echo $?; printf 'ab\ncde' | basenc --z85 -d | od -An -tx1; echo $?; printf 'ab cde' | basenc --z85 -di | od -An -tx1; echo $?
+printf 'vpA.S~' | basenc --z85 -d; echo $?; printf 'vpA.S~' | basenc --z85 -di; echo $?; printf '012' | basenc --base2msbf -d; echo $?; printf '0110000101100' | basenc --base2msbf -d; echo $?; printf '0110000101100002' | basenc --base2msbf -d; echo $?; printf '01100001 01100001' | basenc --base2msbf -di; echo $?
+printf '6' | basenc --base16 -d; echo $?; printf '6=' | basenc --base16 -d; echo $?; printf '61==' | basenc --base16 -di; echo $?; printf '91IMOR3F41BMUSJCCGGG====' | basenc --base32hex -d; echo $?; printf '91imor3f' | basenc --base32hex -d; echo $?; printf 'YQ+/' | basenc --base64url -d; echo $?
+printf 'YQ--' | basenc --base64url -d | od -An -tx1; echo $?; printf 'YQ+-' | basenc --base64url -di; echo $?
+every: true
+printf 0000100001000 | basenc --z85 -d | od -An -tx1; echo $?; printf '00001000~1' | basenc --z85 -d | od -An -tx1; echo $?; printf '0000100001~~~~~' | basenc --z85 -d | od -An -tx1; echo $?

@@ -1,0 +1,336 @@
+every: echo A>a; echo B>b; mkdir d e; echo DA>d/a
+ln; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln none; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln a c; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s a c; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s d/a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln d/a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s none; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sv a c; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -v a c; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -v a d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sv a d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sfv a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -fv a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -bv a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sbv a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -b a a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -f a a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sf a a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln a a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s a a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln d x; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -d d x; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -F d x; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s d x; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s d d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s a d/a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -T a d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sT a d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sfT a d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -fT a d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sT a b c; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -t d a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -t none a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -t b a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -t d -T a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -t d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln a b c; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln a b none; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln a b d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln none a d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln none x; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s a none/x; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln a none/x; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -r a c; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sr a d/c; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sr d/a c; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sr none/z d/c; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -srv a d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sr $PWD/a d/e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s l x; ln -s a l; ln l y; ls -l y | wc -l; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s a l; ln -P l y; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s a l; ln -L l y; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s d k; ln -s a k; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s d k; ln -sn a k; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s d k; ln -snf a k; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s d k; ln -sf a k; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s d k; ln -nfsv a k; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s d k; ln -nf a k; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s none n; ln -s a n; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s none n; ln -sf a n; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s none n; ln a n; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s none n; ln -f a n; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s none n; ln n y; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s none n; ln -L n y; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+echo y | ln -i a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+echo n | ln -i a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+echo y | ln -si a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+echo n | ln -si a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -fi a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -if a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln --backup=numbered -v a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln --backup=x a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -S .o -v a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -f a h; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln a h; ln -f a h; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln a h; ln a h; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln a h; ln -b a h; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln a h; ln -sfv a h; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln a h; ln -fv a h; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln d/a a d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -f d/a a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sf d/a a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -v d/a a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sv d/a a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sbv d/a a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln --backup=numbered -sv d/a a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln a b/; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln a b/x; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s a b/x; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln a d/; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s a d/; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln a/ x; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln d/ x; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s d/ x; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s "" x; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln "" x; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln a ""; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s a ""; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -x; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln --sym a c; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln --no a c; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln --symbolic --verbose a c; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln --logical --physical a c; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -LP a c; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln . x; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s . x; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s . ; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s ..; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s / ; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s a/ d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s d/// e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+chmod 555 d; ln a d/z; chmod 755 d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+chmod 555 d; ln -s a d/z; chmod 755 d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+chmod 555 d; ln -sf a d/a; chmod 755 d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+chmod 000 d; ln -s a d; chmod 755 d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+chmod 000 d; ln -s a d/z; chmod 755 d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sv "it's" x; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sr . x; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sr d/../a e/q; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s d k; ln -sr a k/z; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sr a a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -srf a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sT d x; ln -sfT e x; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s l l; ln -sf a l; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s l l; ln a l; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sfv d e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -fv d e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -T d e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sfT d e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sbT d e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -bT a d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sbvT a d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+POSIXLY_CORRECT=1 ln -s a c -v; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s -- -v c; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -st d a b none; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s -t d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -rs a -t d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -r a c d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sfn a d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sfn a d/; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln a d b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -r; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -r a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sr; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sr a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sr d/a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -srv d/a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -T a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sT a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -t x -t y a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -t d -t d b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -bf d/a a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln --backup=numbered d/a a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln --backup=simple d/a a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -i d/a a e </dev/null; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sf a ./a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sf $PWD/a a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -f a ./a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sf none none; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s none n; ln -sf n n; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s none n; ln -f n n; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s none n; ln -f a n; ln -sfv n n; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln a h; ln -sf h a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln a h; ln -sbv a h; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln a h; ln -fbv a h; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln a h; ln -iv a h </dev/null; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln a h; yes | ln -iv a h; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s a l; ln -f a l; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s a l; ln -f l a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s a l; ln -Lf l a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s a l; ln -sf l a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s a l; ln -sfv a l; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s a l; ln -bv l a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s a l; ln -bfv a l; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -v a h k; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sbv a b; ln -sbv a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln --backup=existing -sv a b; ln --backup=numbered -sv a b; ln -b -sv a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+VERSION_CONTROL=numbered ln -bsv a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+SIMPLE_BACKUP_SUFFIX=.z ln -bsv a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+VERSION_CONTROL=bad ln -bsv a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+VERSION_CONTROL=bad ln -sv a c; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln --backup=none -sv a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln --backup=none -sfv a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -S x/y -bsv a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -S "" -bsv a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -P none x; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -v d/a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sv d/a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sv d/a e/; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sv d/a e//; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sv d/a ./e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sv d/a .; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sv d/a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -v d d/a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -v a a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -fv a a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sfv a a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -fv a ./a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -fv a d/../a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -bv a a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -b --backup=simple -v d/a a b e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+echo q>e/a; ln -fv a d/a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+echo q>e/a; ln -sfv a d/a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+echo q>e/a; ln -ifv a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+mkdir e/a; ln -sfv a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+mkdir e/a; ln -fv a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+mkdir e/a; ln -v a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+mkdir e/a; ln -s a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+mkdir e/a; ln -sbv a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+mkdir e/a; ln -iv a e </dev/null; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+mkfifo p; ln -v p q; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+chmod 000 a; ln a q; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+chmod 000 b; ln -fv a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+chmod 000 b; ln -iv a b </dev/null; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+chmod 000 b; yes | ln -iv a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sr d/a e/x; ln -sr e/x q; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s d k; ln -sr k/a q; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s d k; ln -srn a k; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s d k; ln -srnf a k; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sr "" q; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sr a/ q; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sr a/b q; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sr none/x/y q; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sr ./d/./a e/../q; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sr d d/q; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sr d/a d/q; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sr . d/q; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sr d/.. d/q; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sr ../prob/a q; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sr a none/q; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -srv d/a a b e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -srfv d/a a b e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s l l; ln -sr l q; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s m l; ln -s l m; ln -sr l q; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s none/z l; ln -sr l q; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s ../a d/l; ln -sr d/l q; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -srf a a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sr a a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -srf d/a a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -v "a b" q; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln "a b/c" q; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln "x y" "z w"; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sv "x y" "z w"; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+mkdir "x y"; ln "x y" q; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+mkdir "x y"; ln -sfT a "x y"; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -t "x y" a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -t "" a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -t d/a a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln a b ""; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln a b d/a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sfv; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -fT a b c d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -T; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -tT a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln --target-directory=d -v b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln --target-directory d -v b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sn d/a d/; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sL a q; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sP a q; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -d a q; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -F a q; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln --directory a q; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -ds d q; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln --version=1; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln --suffix; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln --suffix=.k -v a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln --interactive --force a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln --relative --symbolic a q; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln --no-dereference --symbolic a q; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -vsfi a b </dev/null; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -b a c; ls; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -bv d/a a; ln -bv b a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+chmod 500 e; ln -sfv a b e; chmod 700 e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+chmod 500 d; ln -sfv b d/a; chmod 700 d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+chmod 500 d; ln -fv b d/a; chmod 700 d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+chmod 500 d; ln -bv b d/a; chmod 700 d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln --backup=numbered -f d/a a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+yes | ln -i d/a a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+yes | ln -iv d/a a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s $(printf %05000d 1) q 2>&1 | cut -c1-60; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s a $(printf %0300d 1) 2>&1 | cut -c1-60; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln a $(printf %0300d 1) 2>&1 | cut -c1-60; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln a $(printf %0300d 1) 2>&1 | tail -c 60; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -i a a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+VERSION_CONTROL=bad ln -b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+VERSION_CONTROL=bad ln -b a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+VERSION_CONTROL=bad ln -bT a b c; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+VERSION_CONTROL=bad ln -b a b c; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+VERSION_CONTROL=bad ln -br a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+VERSION_CONTROL=bad ln -bt none a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+VERSION_CONTROL=bad ln -bt d -T a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -rt d -T a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -rT a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -rt none a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -T -t none a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -T -t d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s d k; ln -t k -v b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s d k; ln -nt k -v b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s d k; ln -nst k -v b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s d k; ln -nsv b a k; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s d k; ln -nsv b a k/; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s d k; ln -nsv b k/; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sv d/ e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sv d/a/ e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sv d/. e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sv d/.. e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sv // e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sv b d/..; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sfv b d/./; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -v b d//; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -v b ""; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sv "" d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -v "" d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sr a a/q; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sr a d/q/; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -s a x/; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln a x/; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+mkdir -p d/e/f; ln -s d/e/f g; ln -sr a g/x; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -srv a b -t d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sr $PWD/none/../a q; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sr d/a/../../b q; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sr a//// q; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sfn d d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sfn b d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+ln -sfvn b e/; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a e/a 2>/dev/null; true
+mkdir z0; cd z0; echo a >a; ln -s a l; ln a h; ln -srf l ./a; echo $?; cd ..; mkdir z1; cd z1; echo a >a; ln -s a l; ln -srf l ./a; echo $?; cd ..; mkdir z2; cd z2; echo a >a; ln -s a l; ln -srf l a; echo $?; cd ..
+mkdir z0; cd z0; echo a >a; ln -s a l; ln a h; ln -srf h a; echo $?; cd ..; mkdir z1; cd z1; echo a >a; ln -s a l; ln a h; ln -sf l a; echo $?; cd ..; mkdir z2; cd z2; echo a >a; ln -s a l; ln -sf l a; echo $?; cd ..
+mkdir z0; cd z0; echo a >a; mkdir d; ln a d/a; ln -s ../a d/l; ln -srf d/l a; echo $?; cd ..; mkdir z1; cd z1; echo a >a; mkdir d; ln a d/a; ln -srf a d/a; echo $?; cd ..; mkdir z2; cd z2; echo a >a; ln a h; ln -s a l; ln -srbf l a; echo $?; cd ..
+mkdir z0; cd z0; echo a >a; ln a h; ln -s a l; yes | ln -sri l a; echo $?; cd ..; mkdir z1; cd z1; echo a >a; ln a h; ln -s a l; ln -srf l h; echo $?; cd ..; mkdir z2; cd z2; echo a >a; ln a h; ln -s a l; ln -srvf l h h; echo $?; cd ..
+mkdir z0; cd z0; ln -s x x; ln -srf x x; echo $?; cd ..; mkdir z1; cd z1; ln -s y x; ln -srf x y; echo $?; cd ..; mkdir z2; cd z2; ln -s y x; ln -s x y; ln -srf x y; echo $?; cd ..
+mkdir z0; cd z0; echo a >a; ln -s a l; ln -Lf l a; echo $?; cd ..; mkdir z1; cd z1; echo a >a; ln a h; ln -s a l; ln -Lf l a; echo $?; cd ..

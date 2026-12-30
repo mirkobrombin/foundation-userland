@@ -1,0 +1,93 @@
+every: echo a >a; mkdir -p d/e; ln -s a l; ln -s d k; ln -s none n; ln -s l l2; ln -s loop loop; ln -s /etc/passwd p; ln -s ../a d/up; ln -s "it's" q
+readlink; echo $?
+readlink a; echo $?; echo $?
+readlink l; echo $?
+readlink l k n l2; echo $?
+readlink -n l; echo .; echo $?
+readlink -n l k; echo $?
+readlink -nq l k; echo $?
+readlink -z l k; echo $?
+readlink -zn l; echo $?
+readlink none; echo $?; echo $?
+readlink -v none; echo $?; echo $?
+readlink -v a; echo $?; echo $?
+readlink -v l a k; echo $?; echo $?
+readlink -f l; echo $?; echo $?
+readlink -f a none none/x; echo $?; echo $?
+readlink -fv none/x; echo $?; echo $?
+readlink -e none; echo $?; echo $?
+readlink -ev none; echo $?; echo $?
+readlink -e l l2 k n; echo $?; echo $?
+readlink -m none/x/../y//z; echo $?; echo $?
+readlink -f loop; echo $?; echo $?
+readlink -fv loop; echo $?; echo $?
+readlink -mv loop; echo $?; echo $?
+readlink -m loop/x; echo $?; echo $?
+readlink -e loop; echo $?; echo $?
+readlink -f '' ; echo $?; echo $?
+readlink -fv '' ; echo $?; echo $?
+readlink -m '' ; echo $?; echo $?
+readlink -mv '' ; echo $?; echo $?
+readlink '' ; echo $?; echo $?
+readlink -v '' ; echo $?; echo $?
+readlink -f .; echo $?
+readlink -f /; echo $?
+readlink -f //; echo $?
+readlink -f /etc/..; echo $?
+readlink -f d/up; echo $?
+readlink -f k/e/..; echo $?
+readlink -f a/; echo $?
+readlink -fv a/; echo $?
+readlink -fv a/.; echo $?
+readlink -mv a/x; echo $?
+readlink -m a/; echo $?
+readlink -f k/; echo $?
+readlink -f n; echo $?
+readlink -f n/; echo $?
+readlink -fv n/x; echo $?
+readlink -e n/x; echo $?
+readlink -m n/x; echo $?
+readlink -s none; echo $?
+readlink -q none; echo $?
+readlink -vq none; echo $?
+readlink -qv none; echo $?
+readlink -f -e none; echo $?
+readlink -e -f none; echo $?
+readlink -e -m none; echo $?
+readlink q; echo $?
+readlink -x; echo $?
+readlink --canonicalize l; echo $?
+readlink --canonicalize-e none; echo $?
+readlink --cano l; echo $?
+readlink --no-newline l; echo $?
+readlink --zero l; echo $?
+readlink p; echo $?
+readlink -f p; echo $?
+readlink l/; echo $?
+readlink -v k/; echo $?
+readlink k/; echo $?
+chmod 0 d; readlink -fv d/e; echo $?; chmod 700 d; echo $?
+chmod 0 d; readlink -mv d/e/x; echo $?; chmod 700 d; echo $?
+chmod 0 d; readlink -ev d/e; echo $?; chmod 700 d; echo $?
+POSIXLY_CORRECT=1 readlink none; echo $?; echo $?
+POSIXLY_CORRECT=1 readlink -f none/x; echo $?; echo $?
+readlink -f d/e/../../l; echo $?
+readlink -m d/e/../../../../../../../..; echo $?
+readlink -f none/; echo $?
+readlink -e d/; echo $?
+readlink -e a/; echo $?
+readlink -f a/..; echo $?
+readlink -f a/b; echo $?
+readlink -m a/..; echo $?
+readlink -f none/..; echo $?
+readlink -m none/..; echo $?
+every: echo a >a; mkdir -p d/e; ln -s a l; ln -s d k; ln -s none n; ln -s b1 b2; ln -s b2 b1; ln -s n nn; ln -s n/ ns; ln -s none/x nx; ln -s d/ ds; ln -s a/ as; ln -s . dot; ln -s /etc ab; ln -s ../../.. up
+readlink ns ds; echo $?
+readlink -v k/.; echo $?
+readlink -v none/x; echo $?
+readlink -v a/x; echo $?
+readlink -f a/. d/. d/e/.; echo $?
+readlink -f k/../a; echo $?
+readlink l k >/dev/full; echo $?; echo $?
+ln -s ../a d/m; ln -s e d/n; ln -s none d/o; echo b >d/x; readlink -f d/m d/n d/x d/o d/none d/m/ ./d/m $PWD/d/m d//m d/../a d/e/ d/e/../x k/m k/x l d/x; echo $?
+ln -s ../a d/m; echo b >d/x; echo c >d/e/y; readlink -e d/x d/m d/e/y d/e/none d/x/ d/x/y $PWD/d/e/y $PWD//d/e/y d/e/y/ d/.. d/. d/e; echo $?; readlink -m d/x d/m/z d/e/y d/none/z/.. d/e/; echo $?

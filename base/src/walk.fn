@@ -55,6 +55,26 @@ struct Walk {
     // Whether only the kind of what is inside folders has to be known, which a folder tells by itself.
     OnlyKinds bool = false
 
+    // Starts again at another name. More than one slash at its end counts as one.
+    fn Start(&self, name kernel.Block) void {
+        var size = len(name)
+        while size > 1 && name[size - 1] == 47 && name[size - 2] == 47 { size -= 1 }
+        self.Path.Clear()
+        self.Path.AddPart(name, 0, size)
+        self.Name.Clear()
+        self.Name.AddPart(name, 0, size)
+        self.Folder = self.start
+        self.Code = 0
+        self.leaveAll()
+        self.first = true
+        self.goIn = false
+    }
+
+    fn leaveAll(&self) void {
+        for level in self.levels { if level.folder >= 0 { discard kernel.Close(level.folder) } }
+        self.levels.Clear()
+    }
+
     // How many folders are above.
     fn Depth(self) usize { len(self.levels) }
 
@@ -81,14 +101,16 @@ struct Walk {
         self.levels[last].at = at + 1
         const entry = self.levels[last].listing.Entries[at]
         self.Folder = self.levels[last].folder
-        const name = self.levels[last].listing.Name(entry)
+        // The memory of the last name serves this one.
+        var name = replace self.Name with kernel.New()
+        self.levels[last].listing.NameInto(entry, &name)
         self.Path.Truncate(self.levels[last].size)
         if len(self.Path) > 0 && self.Path[len(self.Path) - 1] != 47 { self.Path.Push(47) }
         self.Path.Add(name)
         self.Name = $name
         if self.OnlyKinds && entry.Kind != 0 {
             self.Facts = kernel.NoFacts()
-            self.Facts.Mode = u16.From(entry.Kind) * 0x1000
+            self.Facts.Mode = kernel.ModeOfEntry(entry.Kind)
             if !self.Facts.IsFolder() return OtherFile
             self.goIn = true
             return FolderBefore
@@ -179,21 +201,17 @@ struct Walk {
         if failed != 0 {
             self.Code = failed
             // Nothing above can be reached any more.
-            for level in self.levels { if level.folder >= 0 { discard kernel.Close(level.folder) } }
-            self.levels.Clear()
+            self.leaveAll()
             return FolderShut
         }
         FolderAfter
     }
 }
 
-// Starts a walk at a name. More than one slash at its end counts as one.
-fn NewWalk(folder i32, name kernel.Block, follow i32) Walk {
-    var path = name.Copy()
-    while len(path) > 1 && path[len(path) - 1] == 47 && path[len(path) - 2] == 47 { path.Truncate(len(path) - 1) }
-    const place = path.Copy()
+// A walk that is at no name yet.
+fn NewWalk(folder i32, follow i32) Walk {
     Walk {
-        follow = follow Path = $path Folder = folder Name = $place Facts = kernel.NoFacts() Code = 0
-        levels = array.New<walkLevel>() start = folder first = true goIn = false
+        follow = follow Path = kernel.New() Folder = folder Name = kernel.New() Facts = kernel.NoFacts() Code = 0
+        levels = array.New<walkLevel>() start = folder first = false goIn = false
     }
 }

@@ -1,0 +1,20 @@
+every: printf 'a1b22c\nxay\n' >f
+tac -r -s '.' f; echo $?; tac -r -s '.\|\n' f; echo $?; tac -r -s '[^a]' f; echo $?; tac -r -s '^' f; echo $?; tac -r -s '$' f; echo $?; tac -r -s '^x' f; echo $?
+tac -r -s 'c$' f; echo $?; tac -r -s 'x*' f; echo $?; tac -r -s 'a\|b' f; echo $?; tac -r -s 'a|b' f; echo $?; tac -r -s '\(a\)1' f; echo $?; tac -r -s '2\{1,\}' f; echo $?
+tac -r -s '2{2}' f; echo $?; tac -r -s '\n' f; echo $?; tac -r -s $'\n' f; echo $?; tac -r -s 'c.x' f; echo $?; tac -r -s '\w' f; echo $?; tac -r -s '\bx' f; echo $?
+tac -b -r -s '^x' f; echo $?; tac -r -s '*' f; echo $?; tac -r -s 'a*' f; echo $?; tac -r -s '[[:digit:]]' f; echo $?; tac -r -s '[' f; echo $?; tac -r -s '\(' f; echo $?
+tac -r -s '\1' f; echo $?; tac -r -s '[[:foo:]]' f; echo $?; tac -r -s '1\?b' f; echo $?; tac -r -s '1?b' f; echo $?; tac -r -s '2\+' f; echo $?; tac -r -s '\(2\)\1' f; echo $?
+tac -r -s 'A' f; echo $?; tac -r -s "\\\`a" f; echo $?; tac -r -s "y\n\\'" f; echo $?; tac -s '' f; echo $?; tac -b -s '' f; echo $?; tac -r -s '' f; echo $?
+tac -s ab -s a f; echo $?; tac -b -s $'\n' f; echo $?; tac -s b22 f; echo $?; tac --before --regex --separator=2 f; echo $?; printf 'abababa' | tac -s aba; echo $?; printf 'abababa' | tac -b -s aba; echo $?
+printf 'aaa' | tac -r -s aa; echo $?; printf 'aaaa' | tac -r -s 'aa*'; echo $?; printf 'xaaaa' | tac -r -s 'xa*'; echo $?; tac none f; echo $?; tac - f <&-; echo $?
+tac f f >/dev/full; echo $?; tac </dev/null; echo $?; printf 'a\0b\n\0c' | tac -s ''; echo $?; printf 'a\0b\nc' | tac; echo $?; printf 'a\0b\nc' | tac -r -s a; echo $?; tac -- -x; echo $?
+tac -z; echo $?
+every: true
+seq 3 | tac; echo $?
+every: seq 3 >f
+tac f f; echo $?; tac f none; echo $?; printf 'a\nb' | tac; echo $?
+every: seq 3 >f; printf 'a\nb' >g
+tac g f; echo $?; tac -b f; echo $?; printf 'a:b:c' | tac -s :; echo $?; printf 'a:b:c:' | tac -s :; echo $?; printf 'a:b:c' | tac -b -s :; echo $?; printf 'a1b22c' | tac -r -s '[0-9]+'; echo $?
+printf 'a1b22c' | tac -r -s '[0-9]'; echo $?; printf 'a1b22c' | tac -b -r -s '[0-9][0-9]*'; echo $?; printf 'a\0b\0' | tac -s '' | od -c; echo $?; tac -r -s '' f; echo $?; tac -r -s '[' f; echo $?; tac - <f; echo $?
+tac - - <f; echo $?; tac <&-; echo $?; seq 100000 | tac | md5sum; echo $?; tac f >/dev/full; echo $?; printf 'a::b:::c' | tac -s ::; echo $?; printf 'xaXbx' | tac -r -s x; echo $?
+tac -s; echo $?; tac -x; echo $?; printf '\n\n\n' | tac | od -c; echo $?; printf 'abab' | tac -s ab | od -c; echo $?; printf '' | tac; echo $?

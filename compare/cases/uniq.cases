@@ -1,0 +1,64 @@
+every: printf 'a\na\nb\nB\nc c\nd c\n' >f
+uniq f; echo $?; uniq -c f; echo $?; uniq -d f; echo $?; uniq -u f; echo $?; uniq -i f; echo $?; uniq -D f; echo $?
+uniq -D -i f; echo $?; uniq -i --all-repeated=prepend f; echo $?; uniq -i --all-repeated=separate f; echo $?; uniq --all-repeated=x f; echo $?; uniq --group f; echo $?; uniq --group=both f; echo $?
+uniq --group=append f; echo $?; uniq --group=prepend f; echo $?; uniq --group=x f; echo $?; uniq --group -c f; echo $?; uniq -D -c f; echo $?; uniq -dc f; echo $?
+uniq -du f; echo $?; uniq -Du f; echo $?; uniq -Dd f; echo $?; uniq -f1 f; echo $?; uniq -s1 f; echo $?; uniq -w1 f; echo $?
+uniq -w 0 f; echo $?; uniq -s 99 f; echo $?; uniq -f x f; echo $?; uniq -s x f; echo $?; uniq -w x f; echo $?; uniq -f -1 f; echo $?
+uniq -f 1k f; echo $?; uniq -f 99999999999999999999999 f; echo $?; uniq f g; cat g; echo $?; uniq f g h; echo $?; uniq none; echo $?; uniq .; echo $?
+uniq f none/x; echo $?; uniq - - <f; echo $?; uniq -z f; echo $?; printf 'a\na' | uniq; echo $?; printf 'a\nb' | uniq; echo $?; printf '' | uniq -c; echo $?
+uniq <&-; echo $?; uniq f >/dev/full; echo $?; uniq -1 f; echo $?; uniq +1 f; echo $?; uniq -1 +1 f; echo $?; uniq -1c f; echo $?
+uniq -c1 f; echo $?; uniq -12 f; echo $?; uniq -c -1 f; echo $?; uniq -- +1; echo $?; uniq --group -d f; echo $?; uniq --group -u f; echo $?
+uniq --group -D f; echo $?; uniq --group f -w1; echo $?; printf ' a  x\nb  x\n\tc  x\n' | uniq -f1; echo $?; printf ' a  x\nb  x\n\tc  x\n' | uniq -f1 -s1; echo $?; printf 'x a\nx  a\n' | uniq -f 1; echo $?; printf 'éa\néb\n' | uniq -w1; echo $?
+printf 'éa\néb\n' | uniq -w2; echo $?; printf 'éa\nÉa\n' | uniq -i; echo $?; printf 'a\0b\n' | uniq -c; echo $?; printf 'a\n\n\nb\n\n' | uniq -c; echo $?; printf 'a b\na\302\240b\n' | uniq -f1; echo $?; printf 'a\nb\n' | uniq -D; echo $?
+uniq --group=s f; echo $?; uniq --all-repeated=p f; echo $?; uniq -f1 -1 f; echo $?; uniq -1 -f1 f; echo $?; uniq -s 1 +1 f; echo $?; uniq f +1; echo $?
+uniq -w ' 1' f; echo $?; uniq -w +1 f; echo $?; uniq -w '' f; echo $?; uniq -z -c f; echo $?; uniq --group -z f; echo $?; printf 'a b\na\nc' | uniq -f 1 -c; echo $?
+uniq -d -D f; echo $?; uniq -D -d f; echo $?; printf 'b\nB\nb\n' | uniq -iu; echo $?; uniq --group --group=both f; echo $?; uniq f f; cat f; echo $?
+every: printf 'éa\néb\nèa\nEa\nea\n' >f; printf 'a é x\na e x\n' >g
+uniq -w1 f; echo $?; uniq -s1 f; echo $?; uniq -s2 f; echo $?; uniq -i f; echo $?; printf 'É\né\nß\nSS\n' | uniq -i; echo $?; printf 'É\né\n' | uniq -ic; echo $?
+uniq -w3 g; echo $?; uniq -s2 -w1 g; echo $?; uniq -f1 -w2 g; echo $?; uniq -f2 g; echo $?; printf '\xffa\n\xffb\n' | uniq -w1; echo $?; printf '\xc3a\n\xc3b\n' | uniq -w1; echo $?
+printf 'a\xc2\xa0b\nc\xc2\xa0b\n' | uniq -f1; echo $?; printf 'a\xe3\x80\x80b\nc\xe3\x80\x80b\n' | uniq -f1; echo $?; printf 'a\vb\nc\vb\n' | uniq -f1; echo $?; printf 'a\fb\nc\fb\n' | uniq -f1; echo $?; printf 'a\rb\nc\rb\n' | uniq -f1; echo $?; printf 'a\0b\nc\0b\n' | uniq -f1; echo $?
+printf 'aé\naè\n' | uniq -w2; echo $?; printf 'a\naa\n' | uniq -w1; echo $?; printf 'a\n\n' | uniq -w0; echo $?; printf 'a b\na  b\n' | uniq -f1; echo $?; printf 'I\ni\n' | uniq -i; echo $?; printf 'İ\ni\n' | uniq -i; echo $?
+printf 'K\nK\nk\n' | uniq -i; echo $?; printf 'Σ\nσ\nς\n' | uniq -i; echo $?
+every: printf 'a\na\nb\nB\nc c\nd c\n' >f
+uniq f; echo $?; uniq -c f; echo $?; uniq -d f; echo $?; uniq -u f; echo $?; uniq -i f; echo $?; uniq -D f; echo $?
+uniq --all-repeated=prepend f; echo $?; uniq --all-repeated=separate f; echo $?; uniq --all-repeated=none f; echo $?; uniq --all-repeated=x f; echo $?; uniq --group f; echo $?; uniq --group=both f; echo $?
+uniq --group=append f; echo $?; uniq --group=prepend f; echo $?; uniq --group=x f; echo $?; uniq --group -c f; echo $?; uniq -D -c f; echo $?; uniq -dc f; echo $?
+uniq -du f; echo $?; uniq -Du f; echo $?; uniq -Dd f; echo $?; uniq -f1 f; echo $?; uniq -f 1 f; echo $?; uniq -s1 f; echo $?
+uniq -w1 f; echo $?; uniq -w 0 f; echo $?; uniq -s 99 f; echo $?; uniq -f x f; echo $?; uniq -s x f; echo $?; uniq -w x f; echo $?
+uniq -f -1 f; echo $?; uniq -f 1k f; echo $?; uniq -f 99999999999999999999999 f; echo $?; uniq f g; echo $?; uniq f g h; echo $?; uniq none; echo $?
+uniq .; echo $?; uniq f none/x; echo $?; uniq - <f; echo $?; uniq - - <f; echo $?; uniq -z f | od -c; echo $?; printf 'a\na' | uniq; echo $?
+printf 'a\nb' | uniq; echo $?; printf '' | uniq -c; echo $?; uniq <&-; echo $?; uniq f >/dev/full; echo $?; uniq -x; echo $?; uniq --count f; echo $?
+uniq --repeated f; echo $?; uniq --unique f; echo $?; uniq --skip-fields=1 f; echo $?; uniq --skip-chars=1 f; echo $?; uniq --check-chars=1 f; echo $?; uniq --ignore-case f; echo $?
+uniq --zero-terminated f; echo $?
+uniq -1 f; echo $?; uniq +1 f; echo $?; uniq -1 +1 f; echo $?; uniq -1c f; echo $?; uniq -c1 f; echo $?; uniq -12 f; echo $?
+uniq -c -1 f; echo $?; uniq -- +1; echo $?; uniq --group -d f; echo $?; uniq --group -u f; echo $?; uniq --group -D f; echo $?; uniq --group f -w1; echo $?
+printf ' a  x\nb  x\n\tc  x\n' | uniq -f1; echo $?; printf ' a  x\nb  x\n\tc  x\n' | uniq -f1 -s1; echo $?; printf 'x a\nx  a\n' | uniq -f 1; echo $?; printf 'éa\néb\n' | uniq -w1; echo $?; printf 'éa\néb\n' | uniq -w2; echo $?; printf 'éa\nÉa\n' | uniq -i; echo $?
+printf 'a\0b\n' | uniq -c | od -c; echo $?; printf 'a\n\n\nb\n\n' | uniq -c; echo $?; printf 'a b\na\302\240b\n' | uniq -f1; echo $?; printf 'a\nb\n' | uniq -D; echo $?; printf 'a\nb\nb\nc\nc\n' | uniq -D --all-repeated=separate; echo $?; printf 'a\nb\nb\nc\nc\n' | uniq --all-repeated=prepend; echo $?
+uniq --group=s f | head -3; echo $?; uniq --all-repeated=p f | head -3; echo $?
+every: printf 'a\na\nb\nB\nc c\nd c\n' >f; printf 'a\nb\n' >e
+uniq --group -c -d e; echo $?
+every: true
+printf 'ab\nac\n' | uniq -w1 | wc -l; echo $?; printf 'ab\nac\n' | uniq -w2 | wc -l; echo $?; printf 'ab\nac\n' | uniq -w3 | wc -l; echo $?; printf 'ab\nac\n' | uniq -w4 | wc -l; echo $?; printf 'aé\naè\n' | uniq -w1 | wc -l; echo $?; printf 'aé\naè\n' | uniq -w2 | wc -l; echo $?
+printf 'aé\naè\n' | uniq -w3 | wc -l; echo $?; printf 'aé\naè\n' | uniq -w4 | wc -l; echo $?; printf 'éa\néb\n' | uniq -w1 | wc -l; echo $?; printf 'éa\néb\n' | uniq -w2 | wc -l; echo $?; printf 'éa\néb\n' | uniq -w3 | wc -l; echo $?; printf 'éa\néb\n' | uniq -w4 | wc -l; echo $?
+printf 'éa\nèa\n' | uniq -w1 | wc -l; echo $?; printf 'éa\nèa\n' | uniq -w2 | wc -l; echo $?; printf 'éa\nèa\n' | uniq -w3 | wc -l; echo $?; printf 'éa\nèa\n' | uniq -w4 | wc -l; echo $?; printf 'aéx\naèx\n' | uniq -w1 | wc -l; echo $?; printf 'aéx\naèx\n' | uniq -w2 | wc -l; echo $?
+printf 'aéx\naèx\n' | uniq -w3 | wc -l; echo $?; printf 'aéx\naèx\n' | uniq -w4 | wc -l; echo $?; printf 'aé\naéx\n' | uniq -w1 | wc -l; echo $?; printf 'aé\naéx\n' | uniq -w2 | wc -l; echo $?; printf 'aé\naéx\n' | uniq -w3 | wc -l; echo $?; printf 'aé\naéx\n' | uniq -w4 | wc -l; echo $?
+printf 'éé\néè\n' | uniq -w1 | wc -l; echo $?; printf 'éé\néè\n' | uniq -w2 | wc -l; echo $?; printf 'éé\néè\n' | uniq -w3 | wc -l; echo $?; printf 'éé\néè\n' | uniq -w4 | wc -l; echo $?; printf 'ééé\nééè\n' | uniq -w1 | wc -l; echo $?; printf 'ééé\nééè\n' | uniq -w2 | wc -l; echo $?
+printf 'ééé\nééè\n' | uniq -w3 | wc -l; echo $?; printf 'ééé\nééè\n' | uniq -w4 | wc -l; echo $?; printf 'aaé\naaè\n' | uniq -w1 | wc -l; echo $?; printf 'aaé\naaè\n' | uniq -w2 | wc -l; echo $?; printf 'aaé\naaè\n' | uniq -w3 | wc -l; echo $?; printf 'aaé\naaè\n' | uniq -w4 | wc -l; echo $?
+printf '€a\n€b\n' | uniq -w1 | wc -l; echo $?; printf '€a\n€b\n' | uniq -w2 | wc -l; echo $?; printf '€a\n€b\n' | uniq -w3 | wc -l; echo $?; printf '€a\n€b\n' | uniq -w4 | wc -l; echo $?; printf 'a€\na₭\n' | uniq -w1 | wc -l; echo $?; printf 'a€\na₭\n' | uniq -w2 | wc -l; echo $?
+printf 'a€\na₭\n' | uniq -w3 | wc -l; echo $?; printf 'a€\na₭\n' | uniq -w4 | wc -l; echo $?; printf '€€\n€₭\n' | uniq -w1 | wc -l; echo $?; printf '€€\n€₭\n' | uniq -w2 | wc -l; echo $?; printf '€€\n€₭\n' | uniq -w3 | wc -l; echo $?; printf '€€\n€₭\n' | uniq -w4 | wc -l; echo $?
+printf 'aé\nab\n' | uniq -w1 | wc -l; echo $?; printf 'aé\nab\n' | uniq -w2 | wc -l; echo $?; printf 'aé\nab\n' | uniq -w3 | wc -l; echo $?; printf 'aé\nab\n' | uniq -w4 | wc -l; echo $?; printf 'xéa\nxéb\n' | uniq -w1 | wc -l; echo $?; printf 'xéa\nxéb\n' | uniq -w2 | wc -l; echo $?
+printf 'xéa\nxéb\n' | uniq -w3 | wc -l; echo $?; printf 'xéa\nxéb\n' | uniq -w4 | wc -l; echo $?; printf 'é\nè\n' | uniq -w1 | wc -l; echo $?; printf 'é\nè\n' | uniq -w2 | wc -l; echo $?; printf 'é\nè\n' | uniq -w3 | wc -l; echo $?; printf 'é\nè\n' | uniq -w4 | wc -l; echo $?
+printf 'éab\néac\n' | uniq -w1 | wc -l; echo $?; printf 'éab\néac\n' | uniq -w2 | wc -l; echo $?; printf 'éab\néac\n' | uniq -w3 | wc -l; echo $?; printf 'éab\néac\n' | uniq -w4 | wc -l; echo $?; printf 'ab\nac\n' | uniq -s1 | wc -l; echo $?; printf 'ab\nac\n' | uniq -s2 | wc -l; echo $?
+printf 'ab\nac\n' | uniq -s3 | wc -l; echo $?; printf 'aé\naè\n' | uniq -s1 | wc -l; echo $?; printf 'aé\naè\n' | uniq -s2 | wc -l; echo $?; printf 'aé\naè\n' | uniq -s3 | wc -l; echo $?; printf 'éa\néb\n' | uniq -s1 | wc -l; echo $?; printf 'éa\néb\n' | uniq -s2 | wc -l; echo $?
+printf 'éa\néb\n' | uniq -s3 | wc -l; echo $?; printf 'éa\nèa\n' | uniq -s1 | wc -l; echo $?; printf 'éa\nèa\n' | uniq -s2 | wc -l; echo $?; printf 'éa\nèa\n' | uniq -s3 | wc -l; echo $?; printf 'aéx\naèx\n' | uniq -s1 | wc -l; echo $?; printf 'aéx\naèx\n' | uniq -s2 | wc -l; echo $?
+printf 'aéx\naèx\n' | uniq -s3 | wc -l; echo $?; printf 'aé\naéx\n' | uniq -s1 | wc -l; echo $?; printf 'aé\naéx\n' | uniq -s2 | wc -l; echo $?; printf 'aé\naéx\n' | uniq -s3 | wc -l; echo $?; printf 'éé\néè\n' | uniq -s1 | wc -l; echo $?; printf 'éé\néè\n' | uniq -s2 | wc -l; echo $?
+printf 'éé\néè\n' | uniq -s3 | wc -l; echo $?; printf 'ééé\nééè\n' | uniq -s1 | wc -l; echo $?; printf 'ééé\nééè\n' | uniq -s2 | wc -l; echo $?; printf 'ééé\nééè\n' | uniq -s3 | wc -l; echo $?; printf 'aaé\naaè\n' | uniq -s1 | wc -l; echo $?; printf 'aaé\naaè\n' | uniq -s2 | wc -l; echo $?
+printf 'aaé\naaè\n' | uniq -s3 | wc -l; echo $?; printf '€a\n€b\n' | uniq -s1 | wc -l; echo $?; printf '€a\n€b\n' | uniq -s2 | wc -l; echo $?; printf '€a\n€b\n' | uniq -s3 | wc -l; echo $?; printf 'a€\na₭\n' | uniq -s1 | wc -l; echo $?; printf 'a€\na₭\n' | uniq -s2 | wc -l; echo $?
+printf 'a€\na₭\n' | uniq -s3 | wc -l; echo $?; printf '€€\n€₭\n' | uniq -s1 | wc -l; echo $?; printf '€€\n€₭\n' | uniq -s2 | wc -l; echo $?; printf '€€\n€₭\n' | uniq -s3 | wc -l; echo $?; printf 'aé\nab\n' | uniq -s1 | wc -l; echo $?; printf 'aé\nab\n' | uniq -s2 | wc -l; echo $?
+printf 'aé\nab\n' | uniq -s3 | wc -l; echo $?; printf 'xéa\nxéb\n' | uniq -s1 | wc -l; echo $?; printf 'xéa\nxéb\n' | uniq -s2 | wc -l; echo $?; printf 'xéa\nxéb\n' | uniq -s3 | wc -l; echo $?; printf 'é\nè\n' | uniq -s1 | wc -l; echo $?; printf 'é\nè\n' | uniq -s2 | wc -l; echo $?
+printf 'é\nè\n' | uniq -s3 | wc -l; echo $?; printf 'éab\néac\n' | uniq -s1 | wc -l; echo $?; printf 'éab\néac\n' | uniq -s2 | wc -l; echo $?; printf 'éab\néac\n' | uniq -s3 | wc -l; echo $?
+every: printf 'a\na\na\nb\nc\nc\n' >f; printf 'x\xe2\x80\x83a\nx\nx\xc2\xa0a\nx\xe3\x80\x80a\nx\x0ba\nx\x0ca\nx\ra\nx\xe2\x80\xafa\nx\xc2\x85a\n' >g
+uniq -u -D f; echo $?; uniq -u --all-repeated=prepend f; echo $?; uniq -u --all-repeated=separate f; echo $?; uniq -d -D f; echo $?; uniq -d -u -D f; echo $?; uniq -u -c f; echo $?
+uniq -d -u f; echo $?; uniq -f1 g; echo $?; uniq -c -f1 g; echo $?; env LC_ALL=C uniq -f1 g; echo $?; uniq -c -f1 -s1 g; echo $?; printf 'a b\na \xe2\x80\x83b\na\xe2\x80\x83 b\n' | uniq -c -f1; echo $?
+printf '\xe2\x80\x83a b\n a b\n' | uniq -c -f1; echo $?; printf '\xe2\x80\x83a b\n a b\n' | uniq -c -f2; echo $?
+for i in $(seq 9000); do echo "line $((i / 7)) of the text"; done >g; uniq g | cksum; uniq -c g | cksum; uniq -d g | cksum; uniq -D g | cksum; uniq --group g | cksum; uniq -f1 -c g | cksum; uniq -w6 -c g | cksum; uniq -i -u g | cksum; seq 30000 | sed 's/.*/a/' | uniq -c; (yes | head -n 70000; echo n) | uniq -c

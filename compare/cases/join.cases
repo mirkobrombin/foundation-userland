@@ -1,0 +1,40 @@
+every: printf 'a é x\nb e y\n' >f; printf 'é 1\ne 2\n' >g
+join -t é f f; echo $?; join -i -1 2 f g; echo $?; join -1 2 f g; echo $?; join --nocheck-order -1 2 f g; echo $?; printf 'É 1\n' | join -i - g; echo $?; printf 'a\xc2\xa0b\n' >n; join n n; echo $?
+printf 'a\vb c\n' >n; join n n; echo $?; printf 'a\0b c\n' >n; join n n; echo $?; printf 'a\rb c\n' >n; join n n; echo $?; join -t 'é' -o 1.2 f f; echo $?; join -t $'\n' f f; echo $?; join -z -t '\0' f f; echo $?
+join -t '\\' f f; echo $?; join -t '\' f f; echo $?; join -t '\00' f f; echo $?; join -z -t $'\n' f f; echo $?; join -e '' -a1 -o 1.1,1.9 f g; echo $?; join -o auto -e é -a1 -a2 f g; echo $?
+printf 'a 1\na\nb 1 2 3\n' >n; join -o auto n n; echo $?; join -o auto -a1 n g; echo $?; join -a1 -o auto -e X n g; echo $?; join --header n g; echo $?; join --header -o auto -a1 -a2 -e X n g; echo $?; join --header -1 2 -2 1 n g; echo $?
+join --header -t : n g; echo $?; join --header --check-order n f; echo $?; printf 'h 1\nb 1\na 2\n' >u; join --header u n; echo $?; join --header --check-order u n; echo $?; join -v1 u n; echo $?; join -a1 u n; echo $?
+join u /dev/null; echo $?; join -a1 u /dev/null; echo $?; join --check-order u /dev/null; echo $?; join /dev/null u; echo $?; printf 'b 1\nb 2\na 3\na 4\n' >u; join u n; echo $?; join n u; echo $?
+join -a1 -a2 n u; echo $?; printf 'a 1\na 2' >n; join n n; echo $?
+every: printf 'a 1\na\nb 1 2 3\n' >n; printf 'a é x\nb e y\n' >f; printf 'é 1\ne 2\n' >g; printf 'h 1\nb 1\na 2\n' >u; printf 'b 1\nb 2\na 3\na 4\n' >v; printf 'h a b\na 1 2\nc 3 4\n' >h; printf 'a,,1\nb,x,\nc\n' >c
+join -o auto -a1 n g; echo $?; join -a1 -o auto -e X n g; echo $?; join --header n g; echo $?; join --header -o auto -a1 -a2 -e X n g; echo $?; join --header -1 2 -2 1 n g; echo $?; join --header -t : n g; echo $?
+join --header --check-order n f; echo $?; join --header u n; echo $?; join --header --check-order u n; echo $?; join -v1 u n; echo $?; join -a1 u n; echo $?; join u /dev/null; echo $?
+join -a1 u /dev/null; echo $?; join --check-order u /dev/null; echo $?; join /dev/null u; echo $?; join v n; echo $?; join n v; echo $?; join -a1 -a2 n v; echo $?
+join --header h h; echo $?; join --header h u; echo $?; join --header -o auto h n; echo $?; join --header -v1 h n; echo $?; join -t, c c; echo $?; join -t, -e X c c; echo $?
+join -t, -e X -o auto c c; echo $?; join -t, -a1 -e X c n; echo $?; join -t, -1 2 -2 2 c c; echo $?; join -t, -o 0,1.2,1.3 -e_ c c; echo $?; join -t, -1 3 c c; echo $?; join -j1 2 n n; echo $?
+join -j 1 2 n n; echo $?; join -o 1.1 1.2 2.1 n n; echo $?; join -o 1.1 n 1.2 n; echo $?; join -o 1.1 1.2 n; echo $?; join -o 1.1 x n n; echo $?; join -a1 x n n; echo $?
+join -1 n n; echo $?; join -o 0 0 n n; echo $?; join n n 1.1 -o 0; echo $?; join -o 1.1, n n; echo $?; join -o ' 1.1' n n; echo $?; join -o '1.1  1.2' n n; echo $?
+join -v1 -v2 n h; echo $?; join -v1 -o 1.1,2.1 -e E n h; echo $?; join -a1 -a2 -o 0 n h; echo $?; join -i -a1 -a2 n h; echo $?; join -z n n; echo $?; join -t '' n n; echo $?
+join -z -t '' n n; echo $?; join -z -t $'\n' n n; echo $?; join -t é f f; echo $?; join -t é -a1 f g; echo $?; join -t é -o 1.1,1.2 f f; echo $?; join -t é -t é f f; echo $?
+join -t é -t è f f; echo $?; join -t é -t a f f; echo $?; join n n -t ' ' -t ' '; echo $?; join --check-order n u; echo $?; join --check-order -a2 n u; echo $?; join n u; echo $?
+join --nocheck-order -a1 -a2 n u; echo $?; join -o auto -1 2 n n; echo $?; join -1 2 -2 2 n n; echo $?; join -1 2 -2 2 -a1 n g; echo $?; join -e X -e X n n; echo $?; join - n </dev/null; echo $?
+join -o 1.1 n n >/dev/full; echo $?; join -a1 n /dev/null >/dev/full; echo $?; join -a '' n n; echo $?; join -a ' 1' n n; echo $?; join -a +1 n n; echo $?; join -1 ' 2' n n; echo $?
+join -o ' ' n n; echo $?; join -x n; echo $?; join n .; echo $?; join -a1 . n; echo $?; join n none -; echo $?;
+join -a1 h /dev/null -o 1.3,1.2,0; echo $?
+every: printf 'a 1 x\nb 2 y\nb 3 z\nd 4 w\n' >f; printf 'a A\nb B\nb BB\nc C\n' >g; printf 'b 1\na 2\n' >u; printf 'k1 k2 v\n' >h
+join f g; echo $?; join -a1 f g; echo $?; join -a2 f g; echo $?; join -a1 -a2 f g; echo $?; join -v1 f g; echo $?; join -v2 f g; echo $?
+join -v1 -v2 f g; echo $?; join -a3 f g; echo $?; join -a x f g; echo $?; join -v x f g; echo $?; join -e E -a1 -a2 -o 0,1.2,2.2 f g; echo $?; join -o 1.1,2.2 f g; echo $?
+join -o '1.1 2.2' f g; echo $?; join -o 1.1 2.2 f g; echo $?; join -o auto -a1 -a2 -e E f g; echo $?; join -o auto f g; echo $?; join -o 3.1 f g; echo $?; join -o 1.0 f g; echo $?
+join -o 1 f g; echo $?; join -o 0.1 f g; echo $?; join -o x f g; echo $?; join -o 1.x f g; echo $?; join -o '' f g; echo $?; join -1 2 -2 1 h f; echo $?
+join -1 0 f g; echo $?; join -1 x f g; echo $?; join -2 x f g; echo $?; join -j 1 f g; echo $?; join -j1 f g; echo $?; join -j2 f g; echo $?
+join -j x f g; echo $?; join -1 1 -1 2 f g; echo $?; join -1 1 -j 2 f g; echo $?; join -t ' ' f g; echo $?; join -t x f g; echo $?; join -t '' f g; echo $?
+join -t '\0' f g; echo $?; join -t ab f g; echo $?; join -t: -t, f g; echo $?; join -t '\t' f g; echo $?; join -i f g; echo $?; join u g; echo $?
+join g u; echo $?; join --check-order u g; echo $?; join --nocheck-order u g; echo $?; join --check-order g u; echo $?; join u u; echo $?; join --header f g; echo $?
+join --header -a1 -a2 f g; echo $?; join --header /dev/null g; echo $?; join --header -a2 /dev/null g; echo $?; join -z f g; echo $?; join f; echo $?; join; echo $?
+join f g h; echo $?; join f none; echo $?; join none f; echo $?; join - g <f; echo $?; join f - <g; echo $?;
+join . f; echo $?; join f .; echo $?; join f g >/dev/full; echo $?; join -x; echo $?; printf '  a   1  \n' | join - g; echo $?; printf 'a\t1\t\n' | join -t $'\t' - g; echo $?
+echo $?; join -e X -o 1.5,0,2.9 f g; echo $?; join -a1 -e X f g; echo $?; join -1 9 f g; echo $?; join -1 9 -2 9 f g; echo $?; join -o 1.99999999999999999999999 f g; echo $?
+join -1 99999999999999999999999 f g; echo $?; join - g <&-; echo $?; printf 'a b' | join - g; echo $?; printf '\n\na 1\n' | join - g; echo $?; printf 'A 1\nb 2\n' | join -i - g; echo $?; join -a 1 -a 1 f g; echo $?
+join -a1 -v2 f g; echo $?; join -v1 -a2 f g; echo $?; join -11 -21 f g; echo $?; join -1 -1 f g; echo $?; join -o 1.1,,2.1 f g; echo $?; join -o 1.1, f g; echo $?
+join -o auto -o 1.1 f g; echo $?; join -o 1.1 -o 2.1 f g; echo $?; join -o 1.1 -o auto f g; echo $?; join -o 1.1 f g -a1; echo $?; join -e a -e b f g; echo $?; join -t . -o 0 f g; echo $?
+for i in $(seq 1000 4000); do echo "$i,some words that are long,$i"; done >f; for i in $(seq 1000 3 6000); do echo "$i,b,,c"; done >g; join -t, f g | cksum; join -t, -a1 f g | cksum; join -t, -a1 -a2 f g | cksum; join -t, -v2 f g | cksum; join -t, -o 1.3,2.2,0 f g | cksum; join -a1 f g | cksum; join -t, -1 3 f g | cksum

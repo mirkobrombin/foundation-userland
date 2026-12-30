@@ -1,0 +1,10 @@
+package userland.program.tail
+
+import userland.base
+import userland.text
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("tail")
+    const code = text.Tail(&call, words)
+    base.Finish(&call, code, 1)
+}

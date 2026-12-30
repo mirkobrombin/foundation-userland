@@ -1,0 +1,49 @@
+every: echo a >a; mkdir -p d/e; echo x >d/x; echo y >d/e/y; ln -s a l; ln -s d k; ln -s none n; ln -s ../a d/l; ln -s none d/bad; I=$(id -u); G=$(id -g); U=$(id -un); H=$(id -gn)
+chgrp; echo $?
+chgrp $G; echo $?
+chgrp --reference=a; echo $?
+chgrp -v $G a; echo $?
+chgrp -v $H a; echo $?
+chgrp -v '' a; echo $?
+chgrp -v : a; echo $?
+chgrp -v :$G a; echo $?
+chgrp -v nogrp a; echo $?
+chgrp -v 12 a; echo $?
+chgrp 12 a; echo $?
+chgrp -c 12 a; echo $?
+chgrp -f 12 a; echo $?; echo $?
+chgrp -fv 12 a; echo $?; echo $?
+chgrp -v 1x a; echo $?
+chgrp -v 4294967295 a; echo $?
+chgrp -v 4294967296 a; echo $?
+chgrp -v +$G a; echo $?
+chgrp -v ' 1' a; echo $?
+chgrp $G none; echo $?
+chgrp -v $G none; echo $?
+chgrp -v $G l; echo $?
+chgrp -hv $G l n; echo $?
+chgrp -v $G n; echo $?
+chgrp -Rv $G d; echo $?
+chgrp -RLv $G d; echo $?
+chgrp -RHv $G k; echo $?
+chgrp -RPv $G k; echo $?
+chgrp -Rv 12 d; echo $?
+chgrp -R 12 d; echo $?
+chgrp -Rc 12 d; echo $?
+chgrp -v --reference=a d; echo $?
+chgrp --reference=none d; echo $?
+chgrp -v --reference=a $G d; echo $?
+chgrp -v --from=$G $G a; echo $?
+chgrp -v --from=:$G $G a; echo $?
+chgrp -v --from=12 $G a; echo $?
+chgrp -v --from=:12 $G a; echo $?
+chgrp -v root a; echo $?
+chgrp -v 0 a d; echo $?
+chgrp -x; echo $?
+chgrp -v $U:$H a; echo $?
+chgrp --dereference -Rv $G d; echo $?
+chgrp --dereference -RPv $G d; echo $?
+chgrp -Rh -Lv $G d; echo $?
+chgrp -v $G a -h; echo $?
+chgrp -v +12 a; echo $?
+chgrp -v 012 a; echo $?

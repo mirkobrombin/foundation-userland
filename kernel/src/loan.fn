@@ -1,0 +1,55 @@
+package userland.kernel
+
+import std.array
+import std.memory
+
+// Texts that stand one after the other in a single piece of memory, with a zero behind each. The blocks use that
+// memory and do not own it, so they are only good for as long as the loan. A copy of a block owns its bytes.
+struct Loan {
+    Texts array.Array<Block>
+    items *u8
+    size usize
+
+    fn drop(&self) void {
+        // SAFETY: lifetime: the memory was last given this size and is released once.
+        unsafe { memory.Release(pointerCast<*void>(self.items), self.size) }
+    }
+}
+
+// A loan without a text.
+fn NoLoan() Loan {
+    // SAFETY: initialization: null memory has no size and is never read.
+    unsafe { return Loan { Texts = array.New<Block>() items = null<*u8>() size = 0 } }
+}
+
+// Puts the bytes of texts into a loan.
+fn Lend(words [String]) Loan {
+    var loan = NoLoan()
+    if len(words) == 0 return loan
+    // SAFETY: abi: C sees a text as its first byte, its size and a mark, which are the fields of TextParts.
+    // lifetime: the bytes belong to the texts, which are lent for this whole call.
+    // bounds: the memory has room for all texts and their zeros, since the sizes are the same both times.
+    unsafe {
+        var parts = TextParts { Data = null<*const u8>() Size = 0 Mark = 0 }
+        var size = len(words)
+        for word in words {
+            discard partsOf(addressOf(parts), word, 24)
+            size += parts.Size
+        }
+        const made = memory.Resize(null<*void>(), 0, size)
+        if isNull(made) { panic("out of memory") }
+        loan.items = pointerCast<*u8>(made)
+        loan.size = size
+        loan.Texts.Reserve(len(words))
+        var next = loan.items
+        for word in words {
+            discard partsOf(addressOf(parts), word, 24)
+            const count = parts.Size
+            if count >= 8 && count <= 32 { copyShort(next, parts.Data, count) } else { copyMemory(next, parts.Data, count) }
+            *(next + count) = 0
+            loan.Texts.Push($Block { items = next count = count room = 0 })
+            next = next + (count + 1)
+        }
+    }
+    loan
+}

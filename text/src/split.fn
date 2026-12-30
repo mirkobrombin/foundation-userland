@@ -617,6 +617,38 @@ methods splitRun {
         if self.wrong == 0 { discard self.close(&call, &one) }
     }
 
+    // Cuts a file while more than one piece is left. The system copies each piece without passing it to this
+    // program, which reads only the end of a piece to find its last line.
+    fn linePieces(&self, &call base.Call) bool {
+        const start = kernel.Seek(self.file, 0, kernel.FromNow) else { return true }
+        const size = u64.From(self.input.Size)
+        var at = start
+        while at < size && size - at > self.plan.size {
+            const end = self.lastLine(at, at + self.plan.size)
+            var one = newPiece()
+            if !self.open(&call, &one) || !self.copy(&call, &one, at, end - at) || !self.close(&call, &one) return false
+            at = end
+        }
+        discard kernel.SeekTo(self.file, at, kernel.FromStart)
+        true
+    }
+
+    // Where the last line that ends between two places does so, or the second place when none does.
+    fn lastLine(self, from u64, to u64) u64 {
+        var text = kernel.New()
+        var end = to
+        while end > from {
+            const size u64 = end - from if end - from < 16384 else 16384
+            text.Clear()
+            const most = usizeOf(size)
+            const count = kernel.ReadAt(self.file, &text, most, end - size) else 0
+            const found = kernel.FindLast(text, 0, count, self.plan.end)
+            if found < count return end - size + u64.From(found) + 1
+            end -= size
+        }
+        to
+    }
+
     fn hasMore(self) bool {
         const place = kernel.Seek(self.file, 0, kernel.FromNow) else { return true }
         const facts = kernel.About(self.file) else { return true }
@@ -631,6 +663,8 @@ methods splitRun {
         var text = kernel.New()
         var at usize = 0
         var ended = false
+        const isLarge = self.input.IsFile() && self.plan.size >= 65536 && !self.plan.hasFilter
+        if isLarge && !self.linePieces(&call) return
         while true {
             while !ended && len(text) - at < size {
                 if at > 0 {
@@ -675,6 +709,7 @@ methods splitRun {
         var from = newFeed(self.file, self.plan.end)
         var turn usize = 0
         const only = usizeOf(self.plan.only)
+        const room usize = 65536 if count <= 64 else 8192
         while true {
             const one = from.next() else { break }
             const end = one.to + 1 if one.whole else one.to
@@ -686,7 +721,7 @@ methods splitRun {
                 }
             } else {
                 self.pieces[turn].held.AddPart(from.text, one.from, end)
-                if self.plan.direct || len(self.pieces[turn].held) >= 65536 { if !self.pass(&call, turn, few) return }
+                if self.plan.direct || len(self.pieces[turn].held) >= room { if !self.pass(&call, turn, few) return }
             }
             turn += 1
             if turn == count { turn = 0 }
@@ -714,7 +749,7 @@ methods splitRun {
         var fine = true
         if !one.held.IsEmpty() {
             const isNew = !one.made
-            const held = replace one.held with kernel.New()
+            var held = replace one.held with kernel.New()
             if !few && !isNew {
                 const file = kernel.Open(call.Folder, one.name, kernel.WriteOnly | kernel.Append, 0) else code {
                     self.fails(&call, one.name, code)
@@ -723,6 +758,9 @@ methods splitRun {
                 one.file = file
             }
             fine = self.put(&call, &one, held, 0, len(held))
+            // The next lines find the same room.
+            held.Clear()
+            one.held = $held
             if !few { discard kernel.Close(one.file) }
         }
         self.pieces[index] = $one

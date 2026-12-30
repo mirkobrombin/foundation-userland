@@ -89,6 +89,7 @@ fn quickDecimal(value Real, fixed bool, wanted i64) Option<decimal> {
     if value.Power > 0 || value.Power < -127 || wanted > 19 return .None
     // The bits behind the point, the whole number before it and the rest.
     const behind = places(count(0 - value.Power))
+    if value.Under != 0 && behind > 64 + 15 return .None
     const whole = value.Digits >> behind if behind < 64 else 0
     const rest = value.Digits - (whole << behind) if behind < 64 else value.Digits
     const size = digitsOf(whole)
@@ -96,7 +97,7 @@ fn quickDecimal(value Real, fixed bool, wanted i64) Option<decimal> {
     if !fixed {
         after = wanted - wide(size)
         if size == 0 {
-            const lead = upperBits(bits.MulWide(rest, 10000000000000000000), behind)
+            const lead = tenth(rest, value.Under, behind, 10000000000000000000).digits
             if lead == 0 return .None
             after = wanted + 19 - wide(digitsOf(lead))
         }
@@ -105,7 +106,7 @@ fn quickDecimal(value Real, fixed bool, wanted i64) Option<decimal> {
             var kept = whole / by
             const cut = whole % by
             const middle = by / 2
-            if cut > middle || cut == middle && (rest != 0 || (kept & 1) == 1) { kept += 1 }
+            if cut > middle || cut == middle && (rest != 0 || value.Under != 0 || (kept & 1) == 1) { kept += 1 }
             var text = kernel.New()
             text.AddNumber(kept, 1)
             // One digit more came when all were nines.
@@ -115,17 +116,14 @@ fn quickDecimal(value Real, fixed bool, wanted i64) Option<decimal> {
     }
     if after > 19 return .None
     const ten = tenOf(count(after))
-    const product = bits.MulWide(rest, ten)
-    var last = upperBits(product, behind)
+    const part = tenth(rest, value.Under, behind, ten)
+    var last = part.digits
     var above = whole
-    if behind > 0 {
-        const half = upperBits(product, behind - 1) & 1
-        const odd = (above if after == 0 else last) & 1
-        if half == 1 && (odd == 1 || hasBelow(product, behind - 1)) { last += 1 }
-        if last == ten {
-            last = 0
-            above += 1
-        }
+    const odd = (above if after == 0 else last) & 1
+    if part.isHalf && (odd == 1 || part.isMore) { last += 1 }
+    if last == ten {
+        last = 0
+        above += 1
     }
     var text = kernel.New()
     var place = wide(digitsOf(above))
@@ -137,6 +135,42 @@ fn quickDecimal(value Real, fixed bool, wanted i64) Option<decimal> {
         if last > 0 { text.AddNumber(last, 1) }
     }
     .Some($decimal { digits = $text place = place })
+}
+
+// What stands before the point when a part of one was multiplied, and whether half of one or more is left, and
+// whether that is more than half or none.
+struct tenthOf {
+    digits u64
+    isHalf bool
+    isMore bool
+}
+
+// Multiplies a part of one: `rest` with `behind` bits, and the 64 bits after them.
+fn tenth(rest u64, under u64, behind u64, ten u64) tenthOf {
+    if under == 0 {
+        const product = bits.MulWide(rest, ten)
+        const digits = upperBits(product, behind)
+        if behind == 0 return tenthOf { digits = digits isHalf = false isMore = false }
+        const half = (upperBits(product, behind - 1) & 1) == 1
+        return tenthOf { digits = digits isHalf = half isMore = hasBelow(product, behind - 1) }
+    }
+    // The part as 128 bits right behind the point.
+    var high = under
+    var low u64 = 0
+    if behind > 64 {
+        high = rest >> (behind - 64)
+        low = leftOf(rest, 128 - behind) | under >> (behind - 64)
+    } else {
+        if behind > 0 {
+            high = leftOf(rest, 64 - behind) | (under >> behind if behind < 64 else 0)
+            low = leftOf(under, 64 - behind)
+        }
+    }
+    const first = bits.MulWide(low, ten)
+    const second = bits.MulWide(high, ten)
+    const middle = kernel.Sum64(second.Low, first.High)
+    const more u64 = 1 if middle < first.High else 0
+    tenthOf { digits = second.High + more isHalf = middle >= topBit isMore = leftOf(middle, 1) != 0 || first.Low != 0 }
 }
 
 fn roundedDecimal(value Real, fixed bool, wanted i64) decimal {
@@ -160,9 +194,29 @@ fn hasBelow(value bits.Wide, at u64) bool {
     value.Low != 0 || leftOf(value.High, 128 - at) != 0
 }
 
+// All digits of a number with 113 bits.
+fn longDecimal(value Real) decimal {
+    var text = kernel.New()
+    var digits = value.natural()
+    var power = value.naturalPower()
+    var free usize = 0
+    while !digits.Bit(free) { free += 1 }
+    if power < 0 {
+        const by = free if wide(free) < 0 - power else count(0 - power)
+        digits = digits.Lowered(by)
+        power += wide(by)
+    }
+    if power >= 0 { digits.Raised(count(power)).AddDigits(&text) } else {
+        digits.Times(Power(5, count(0 - power))).AddDigits(&text)
+    }
+    const place = wide(len(text))
+    decimal { digits = $text place = place + power if power < 0 else place }
+}
+
 fn decimalOf(value Real) decimal {
     var text = kernel.New()
     if value.Digits == 0 return decimal { digits = $text place = 1 }
+    if value.Under != 0 return longDecimal(value)
     var digits = value.Digits
     var power = value.Power
     while (digits & 1) == 0 && power < 0 {
@@ -209,8 +263,7 @@ fn Place(&out kernel.Block, start usize, digits usize, shape Shape, zeros bool) 
 }
 
 fn AddMany(&out kernel.Block, byte u8, times usize) void {
-    out.Reserve(times)
-    for index in 0..times { out.Push(byte) }
+    out.AddRun(byte, times)
 }
 
 fn addDecimalKind(&out kernel.Block, value Real, letter u8, shape Shape) void {
@@ -274,39 +327,60 @@ fn addPower(&out kernel.Block, power i64, least usize) void {
     out.AddNumber(size, 1)
 }
 
+// The first digit has four bits, or one when the number is Long, and stands before the point.
 fn addHexadecimal(&out kernel.Block, value Real, shape Shape) void {
-    var head = value.Digits >> 60
-    var tail = value.Digits & 0xfffffffffffffff
-    var power = value.Power + 60 if value.Digits != 0 else 0
-    var size usize = 15
+    const long = kernel.IsArm()
+    const head u64 = 1 if long else 4
+    const most usize = 28 if long else 15
+    var power = value.Power + 64 - signed(head) if value.Digits != 0 else 0
+    var top = value.Digits
+    var under = value.Under
+    if long && power < -16382 {
+        // Very small numbers start with a zero.
+        const by = usizeOfPower(-16382 - power)
+        under = leftOf(top, 64 - by) | under >> by if by < 64 else (top >> (by - 64) if by < 128 else 0)
+        top = top >> by if by < 64 else 0
+        power = -16382
+    }
+    var digits [29]u8 = [0; 29]
+    digits[0] = lowByte(top >> (64 - head))
+    for index in 1..most + 1 {
+        // The place of the last bit of this digit, counted from the highest one.
+        const end = head + places(index) * 4
+        digits[index] = lowByte(
+            top >> (64 - end) & 15 if end <= 64 else
+            ((leftOf(top, end - 64) | under >> (128 - end)) & 15 if end < 68 else under >> (128 - end) & 15)
+        )
+    }
+    var size = most
     if shape.HasPrecision {
-        if shape.Precision < 15 {
-            const drop = places((15 - shape.Precision) * 4)
-            const one u64 = 1
-            var all = head << (60 - drop) | tail >> drop if drop < 60 else head
-            const rest = tail & ((one << drop) - 1)
-            const middle = one << (drop - 1)
-            if rest > middle || rest == middle && (all & 1) == 1 { all += 1 }
-            const full u64 = 60
-            const kept = full - drop
-            head = all >> kept if kept > 0 else all
-            tail = (all & ((one << kept) - 1)) << drop if kept > 0 else 0
-            if head == 16 {
-                head = 1
+        size = shape.Precision
+        if size < most {
+            var more = digits[size + 1] > 8
+            if digits[size + 1] == 8 {
+                more = (digits[size] & 1) == 1
+                for index in size + 2..most + 1 { if digits[index] != 0 { more = true } }
+            }
+            var at = size
+            while more {
+                digits[at] = digits[at] + 1
+                more = at > 0 && digits[at] == 16
+                if more {
+                    digits[at] = 0
+                    at -= 1
+                }
+            }
+            if digits[0] == 16 {
+                digits[0] = 1
                 power += 4
             }
         }
-        size = shape.Precision
     } else {
-        while size > 0 && (tail >> places((15 - size) * 4) & 15) == 0 { size -= 1 }
+        while size > 0 && digits[size] == 0 { size -= 1 }
     }
-    addHexadecimalDigit(&out, head)
+    addHexadecimalDigit(&out, u64.From(digits[0]))
     if size > 0 || shape.Whole { out.Add(shape.Signs.Point) }
-    for index in 0..size {
-        if index >= 15 { out.Push(48) } else {
-            addHexadecimalDigit(&out, tail >> (places((14 - index) * 4)) & 15)
-        }
-    }
+    for index in 1..size + 1 { if index > most { out.Push(48) } else { addHexadecimalDigit(&out, u64.From(digits[index])) } }
     out.Push(112)
     addPower(&out, power, 1)
 }

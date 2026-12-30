@@ -1,0 +1,364 @@
+package userland.core
+
+import userland.base
+import userland.kernel
+
+const lnHelp String = " [OPTION]... SOURCE [NAME]\n   or: {} [OPTION]... SOURCE... FOLDER\n   or: {} [OPTION]... -t FOLDER SOURCE...\nGives SOURCE one more name. Without NAME that is its last part, in this folder.\n\n  -s, --symbolic           make symbolic links in place of names\n  -r, --relative           with -s, write SOURCE as seen from the folder of the link\n  -L, --logical            follow links that are named as SOURCE\n  -P, --physical           give the links themselves one more name; this is usual\n  -d, -F, --directory      try to give folders one more name too\n\nWhat stands in the way:\n  -f, --force              replace files that are there\n  -i, --interactive        ask before a file is replaced\n  -b, --backup[=WAY]       rename a file before it is replaced: none, simple, numbered or existing\n  -S, --suffix=SUFFIX      the end of the name of a simple backup, in place of ~\n\n  -n, --no-dereference     NAME is a file when it is a link to a folder\n  -t, --target-directory=FOLDER  make the names in FOLDER\n  -T, --no-target-directory      NAME is a file, never a folder\n  -v, --verbose            tell what is made\n      --help               show this help\n      --version            show the version\n"
+
+// What a name that is made gets when something has it already.
+struct linker {
+    symbolic bool = false
+    relative bool = false
+    logical bool = false
+    folders bool = false
+    force bool = false
+    ask bool = false
+    verbose bool = false
+    backup i32 = backupNone
+    suffix kernel.Block
+    // Some names are made in the same folder, and those that were made are not replaced.
+    several bool = false
+    made movedNames
+    finder Resolver
+}
+
+methods linker {
+    // Gives `from` the name `name` in an open folder. `path` is that name as messages show it, and `tried` the error
+    // of a first try, or 0. False after a message.
+    fn link(
+        &self, &call base.Call, from kernel.Block, folder i32, name kernel.Block, path kernel.Block, tried i32
+    ) bool {
+        var target = kernel.New()
+        if self.relative { target = self.seenFrom(from, path) }
+        var why = tried
+        if tried == 0 {
+            why = self.make(&call, target, folder, name) if self.relative else self.make(&call, from, folder, name)
+        }
+        if (why != 0 || self.verbose) && !self.relative { target = from.Copy() }
+        var saved = kernel.New()
+        if why != 0 {
+            var facts = kernel.NoFacts()
+            var isThere = true
+            match kernel.AboutName(call.Folder, from, self.symbolic || self.logical) {
+                Ok(found): { facts = found }
+                Err(code): {
+                    if !self.symbolic {
+                        tell(&call, "failed to access ", from, code)
+                        return false
+                    }
+                    isThere = false
+                }
+            }
+            if !self.symbolic && facts.IsFolder() && !self.folders {
+                var line = call.Named(from)
+                line.AddText(": hard link not allowed for directory")
+                call.Warn(line)
+                return false
+            }
+            const replaces = self.force || self.ask || self.backup != backupNone
+            if replaces {
+                const there = kernel.AboutName(folder, name, false) else code {
+                    if code == kernel.NoEntry {
+                        self.tellFailed(&call, from, path, why)
+                    } else { tell(&call, "failed to access ", path, code) }
+                    return false
+                }
+                if there.IsFolder() {
+                    var line = call.Named(path)
+                    line.AddText(": cannot overwrite directory")
+                    call.Warn(line)
+                    return false
+                }
+                if self.counts() && self.made.has(from) {
+                    tellBoth(&call, "will not overwrite just-created ", path, " with ", from, "", 0)
+                    return false
+                }
+                // A link to its own name may take the place of a file that is kept.
+                const isKept = self.symbolic && self.backup != backupNone
+                const same = !isKept && isThere && facts.SameFile(there)
+                if same && (self.force || self.backup != backupNone) &&
+                    (facts.Links == 1 || self.isOneName(call, self.whereTo(from, target, path), path)) {
+                    tellBoth(&call, "", target.Copy() if self.relative else from.Copy(), " and ", path, " are the same file", 0)
+                    return false
+                }
+                if self.ask {
+                    var line = kernel.FromText("replace ")
+                    line.Add(call.Quoted(path))
+                    if !call.Ask(line) return false
+                }
+                if self.backup != backupNone {
+                    saved = backupName(folder, name, self.backup, self.suffix)
+                    match kernel.Rename(folder, name, folder, saved) {
+                        Ok: {}
+                        Err(code): {
+                            if code != kernel.NoEntry {
+                                tell(&call, "cannot backup ", path, code)
+                                return false
+                            }
+                            saved = kernel.New()
+                        }
+                    }
+                }
+                // A name that leads to this very file already is what was asked for.
+                why = 0
+                if self.symbolic || !same || self.backup != backupNone { why = self.replaces(&call, target, folder, name) }
+            }
+        }
+        if why != 0 {
+            self.tellFailed(&call, from, path, why)
+            return false
+        }
+        if self.counts() { self.made.names.Push($from.Copy()) }
+        if self.verbose { self.say(&call, path, target, saved) }
+        true
+    }
+
+    // Whether a name that this command made may not be replaced by it.
+    fn counts(self) bool { self.several && self.force && !self.symbolic && self.backup != backupNumbered }
+
+    fn say(self, &call base.Call, path kernel.Block, target kernel.Block, saved kernel.Block) void {
+        var line = kernel.New()
+        if !saved.IsEmpty() {
+            line.Add(call.Quoted(folderPath(path, saved)))
+            line.AddText(" ~ ")
+        }
+        line.Add(call.Quoted(path))
+        line.AddText(" -> " if self.symbolic else " => ")
+        line.Add(call.Quoted(target))
+        call.Line(line)
+    }
+
+    // Makes the name or the link. Returns the number of an error, or 0.
+    fn make(self, &call base.Call, target kernel.Block, folder i32, name kernel.Block) i32 {
+        const result = kernel.MakeLink(folder, name, target) if self.symbolic else
+        kernel.AddName(call.Folder, target, folder, name, self.logical)
+        match result {
+            Ok: 0
+            Err(code): code
+        }
+    }
+
+    // Makes the link under a name of its own first, so that the old file is there until the new one is.
+    fn replaces(self, &call base.Call, target kernel.Block, folder i32, name kernel.Block) i32 {
+        var turn i32 = 0
+        while turn < 100 {
+            var other = name.Part(0, folderEnd(name))
+            other.AddText(".ln-")
+            other.AddNumber(kernel.RandomNumber(), 0)
+            const code = self.make(&call, target, folder, other)
+            if code == 0 {
+                match kernel.Rename(folder, other, folder, name) {
+                    Ok: {
+                        // Nothing happens when both are the same file, and then the other name is left.
+                        if !self.symbolic { discard kernel.Remove(folder, other, false) }
+                        return 0
+                    }
+                    Err(why): {
+                        discard kernel.Remove(folder, other, false)
+                        return why
+                    }
+                }
+            }
+            if code != kernel.Exists return code
+            turn += 1
+        }
+        kernel.Exists
+    }
+
+    fn tellFailed(self, &call base.Call, from kernel.Block, path kernel.Block, why i32) void {
+        if self.symbolic {
+            if why == kernel.NameTooLong || from.IsEmpty() {
+                tellBoth(&call, "failed to create symbolic link ", path, " -> ", from, "", why)
+                return
+            }
+            tell(&call, "failed to create symbolic link ", path, why)
+            return
+        }
+        if why == kernel.Exists || why == kernel.NoSpace {
+            tell(&call, "failed to create hard link ", path, why)
+            return
+        }
+        tellBoth(&call, "failed to create hard link ", path, " => ", from, "", why)
+    }
+
+    // Whether both names are the same name in the same folder.
+    // The file that the new name leads to. The text of a relative link starts from the folder of that name.
+    fn whereTo(self, from kernel.Block, target kernel.Block, path kernel.Block) kernel.Block {
+        if !self.relative || len(target) > 0 && target[0] == 47 return from.Copy()
+        var place = folderOf(path)
+        place.Push(47)
+        place.Add(target)
+        place
+    }
+
+    fn isOneName(self, call base.Call, from kernel.Block, path kernel.Block) bool {
+        if !baseOf(from).Same(baseOf(path)) return false
+        const one = kernel.AboutName(call.Folder, folderOf(from), true) else { return false }
+        const other = kernel.AboutName(call.Folder, folderOf(path), true) else { return false }
+        one.SameFile(other)
+    }
+
+    // The source as it is seen from the folder that gets the link, or as it is when that cannot be found out.
+    fn seenFrom(&self, from kernel.Block, path kernel.Block) kernel.Block {
+        if self.finder.Find(folderOf(path)) != 0 return from.Copy()
+        const folder = self.finder.Full.Copy()
+        if self.finder.Find(from) != 0 return from.Copy()
+        SeenFrom(self.finder.Full, folder)
+    }
+}
+
+// A name next to the one that a path leads to.
+fn folderPath(path kernel.Block, name kernel.Block) kernel.Block {
+    var out = path.Part(0, folderEnd(path))
+    out.Add(baseOf(name))
+    out
+}
+
+// Gives files more names, or makes links.
+fn Ln(&call base.Call, words [String]) i32 {
+    var known = base.NoOptions()
+    known.Push($base.Long(keyBackup, "backup", base.May))
+    known.Push($base.Letter(98, "", base.No))
+    known.Push($base.Letter(100, "directory", base.No))
+    known.Push($base.Letter(70, "", base.No))
+    known.Push($base.Letter(102, "force", base.No))
+    known.Push($base.Letter(105, "interactive", base.No))
+    known.Push($base.Letter(76, "logical", base.No))
+    known.Push($base.Letter(110, "no-dereference", base.No))
+    known.Push($base.Letter(84, "no-target-directory", base.No))
+    known.Push($base.Letter(80, "physical", base.No))
+    known.Push($base.Letter(114, "relative", base.No))
+    known.Push($base.Letter(83, "suffix", base.Must))
+    known.Push($base.Letter(115, "symbolic", base.No))
+    known.Push($base.Letter(116, "target-directory", base.Must))
+    known.Push($base.Letter(118, "verbose", base.No))
+    const opening = base.Opened(&call, words, $known, lnHelp, 1)
+    if opening.Over return opening.Code
+    var plan = CopyPlan { rules = $NewCopyRules() backup = $kernel.New() target = $kernel.New() }
+    var job = linker { suffix = kernel.New() made = $noMoved() finder = $NewResolver(call.Folder, partsNone, true) }
+    var closed = false
+    for given in opening.Words.Options {
+        match given.Key {
+            100 | 70: { job.folders = true }
+            102: {
+                job.force = true
+                job.ask = false
+            }
+            105: {
+                job.force = false
+                job.ask = true
+            }
+            76: { job.logical = true }
+            80: { job.logical = false }
+            110: { closed = true }
+            114: { job.relative = true }
+            115: { job.symbolic = true }
+            118: { job.verbose = true }
+            // The others mean the same as for cp.
+            _: {
+                const code = readCopyOption(&call, given, &plan)
+                if code >= 0 return code
+                if given.Key == 116 {
+                    const facts = kernel.AboutName(call.Folder, plan.target, true) else why {
+                        tell(&call, "failed to access ", plan.target, why)
+                        return 1
+                    }
+                    if !facts.IsFolder() {
+                        var line = kernel.FromText("target ")
+                        line.Add(call.Quoted(plan.target))
+                        line.AddText(" is not a directory")
+                        call.Warn(line)
+                        return 1
+                    }
+                }
+            }
+        }
+    }
+    linkNames(&call, &job, &plan, closed, opening.Words.Names)
+}
+
+fn linkNames(&call base.Call, &job linker, &plan CopyPlan, closed bool, names [kernel.Block]) i32 {
+    var many = len(names)
+    if many == 0 return misuse(&call, "missing file operand")
+    if job.relative && !job.symbolic {
+        call.WarnText("cannot do --relative without --symbolic")
+        return 1
+    }
+    if plan.asFile {
+        if plan.hasTarget {
+            call.WarnText("cannot combine --target-directory and --no-target-directory")
+            return 1
+        }
+        if many != 2 {
+            var line = kernel.FromText("extra operand " if many > 2 else "missing destination file operand after ")
+            line.Add(call.Quoted(names[2 if many > 2 else 0]))
+            call.Misused(line)
+            return 1
+        }
+    }
+    // The last of some names is a folder. A single name goes to this folder.
+    if !plan.hasTarget && many > 1 {
+        many -= 1
+        plan.target = names[many].Copy()
+    }
+    const isPair = !plan.hasTarget && len(names) == 2
+    const here = call.Folder
+    var folder = here
+    if plan.hasTarget || many > 1 {
+        const place = openPlace(call, plan.target, closed) else why {
+            return tellTarget(&call, "target ", plan.target, why)
+        }
+        folder = place
+    }
+    if plan.hasBackup {
+        if !readBackupPlan(&call, &plan) return 1
+        job.backup = plan.rules.Backup
+        job.suffix = plan.rules.Suffix.Copy()
+    }
+    if isPair {
+        var target = names[0].Copy()
+        if job.relative { target = job.seenFrom(names[0], plan.target) }
+        const why = 0 if plan.asFile else job.make(&call, target, here, plan.target)
+        var isFolder = false
+        if why == kernel.Exists {
+            match openPlace(call, plan.target, closed) {
+                Ok(place): {
+                    folder = place
+                    isFolder = true
+                }
+                Err(_): {}
+            }
+        }
+        if !isFolder {
+            if why == 0 && !plan.asFile {
+                if job.verbose { job.say(&call, plan.target, target, kernel.New()) }
+                return call.EndLines(0)
+            }
+            const good = job.link(&call, names[0], here, plan.target, plan.target, why)
+            return call.EndLines(0 if good else 1)
+        }
+    }
+    job.several = many > 1
+    var path = kernel.New()
+    if plan.hasTarget || len(names) > 1 { path.AddPart(plan.target, 0, withoutSlashes(plan.target)) } else { path.Push(46) }
+    join(&path, kernel.New())
+    const start = len(path)
+    var code i32 = 0
+    var name = kernel.New()
+    for index in 0..many {
+        path.Truncate(start)
+        name.Clear()
+        addLast(&name, names[index])
+        if len(name) == 1 && name[0] == 47 { name.Clear() }
+        path.Add(name)
+        if !job.link(&call, names[index], folder, name, path, 0) { code = 1 }
+        if call.LineError != 0 { break }
+    }
+    call.EndLines(code)
+}
+
+// Opens the folder that names go to. With `closed` a link to a folder is none.
+fn openPlace(call base.Call, name kernel.Block, closed bool) Result<i32, i32> {
+    const flags = kernel.OnlyFolder | kernel.OnlyPlace
+    kernel.Open(call.Folder, name, flags | kernel.NoFollow if closed else flags, 0)
+}

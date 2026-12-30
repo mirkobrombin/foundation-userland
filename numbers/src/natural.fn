@@ -57,6 +57,13 @@ struct Natural {
         .None
     }
 
+    // 64 of the bits, from a place that divides by 32.
+    fn word(self, from usize) u64 {
+        const at = from / 32
+        const low = self.parts[at] if at < len(self.parts) else 0
+        low | self.parts[at + 1] << 32 if at + 1 < len(self.parts) else low
+    }
+
     // Below zero when this one is smaller, 0 when both are equal.
     fn Compare(self, other Natural) i32 {
         const mine = len(self.parts)

@@ -1,0 +1,10 @@
+package userland.program.mv
+
+import userland.base
+import userland.core
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("mv")
+    const code = core.Mv(&call, words)
+    base.Finish(&call, code, 1)
+}

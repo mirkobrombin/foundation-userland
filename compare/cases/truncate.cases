@@ -1,0 +1,134 @@
+every: head -c 20 /dev/zero >f; echo 1 >g; mkdir d; mkfifo p; ln -s f l; ln -s none/a s
+truncate f; echo $?
+truncate -s 5; echo $?
+truncate -s 5 n; stat -c %s n
+truncate -s +5 f; stat -c %s f
+truncate -s -5 f; stat -c %s f
+truncate -s -50 f; stat -c %s f
+truncate -s '<5' f; stat -c %s f
+truncate -s '>50' f; stat -c %s f
+truncate -s '/7' f; stat -c %s f
+truncate -s '%7' f; stat -c %s f
+truncate -s '%0' f; stat -c %s f
+truncate -s '/0' f; stat -c %s f
+truncate -s '+' f; echo $?
+truncate -s '+-5' f; stat -c %s f
+truncate -s ' 5' f; stat -c %s f
+truncate -s ' +5' f; stat -c %s f
+truncate -s '+ 5' f; stat -c %s f
+truncate -s '< 5' f; stat -c %s f
+truncate -s 5x f; echo $?
+truncate -s '' f; echo $?
+truncate -s 1K f; stat -c %s f
+truncate -s 1kB f; stat -c %s f
+truncate -s 1KiB f; stat -c %s f
+truncate -s 9223372036854775807 f; echo $?
+truncate -s 9223372036854775808 f; echo $?
+truncate -s 1Z f; echo $?
+truncate -s 8E f; echo $?
+truncate -s +9223372036854775807 f; echo $?
+truncate -s '%9223372036854775807' f; echo $?
+truncate -o -s 2 f; stat -c %s f
+truncate -o f; echo $?
+truncate -o -s 9223372036854775807 f; echo $?
+truncate -r f g; stat -c %s g
+truncate -r f -s 5 g; echo $?
+truncate -r f -s +5 g; stat -c %s g
+truncate -r none -s +5 g; echo $?
+truncate -c -s 5 none; ls
+truncate -c -s 5 none/a; echo $?
+truncate -s 5 none/a; echo $?
+truncate -s 5 d; echo $?
+truncate -s 5 p; echo $?
+truncate -c -s 5 d n f; stat -c %s f
+truncate -s 5 -s 6 f; stat -c %s f
+truncate -r f -o g; echo $?
+truncate -r f -o -s +1 g; stat -c %s g
+truncate -s 0x10 f; stat -c %s f
+truncate -s 010 f; stat -c %s f
+truncate -s 5 l; stat -c %s f
+truncate -s 5 r; echo $?
+truncate -s 5 ''; echo $?
+truncate -s +5 -c n; echo $?
+truncate -s -0 f; stat -c %s f
+truncate --size=5 --no-create --reference=f f; echo $?
+truncate -s K f; stat -c %s f
+truncate -s 5 -- -f; ls
+truncate -s '/5' -r f g; stat -c %s g
+truncate -s '>5' -r g f; stat -c %s f
+truncate -s '<+5' f; stat -c %s f
+truncate -s '<-5' f; stat -c %s f
+truncate -s '</5' f; stat -c %s f
+truncate -s '+<5' f; stat -c %s f
+truncate -s '<<5' f; stat -c %s f
+truncate -s '5 ' f; stat -c %s f
+truncate -s '/ +5' f; stat -c %s f
+truncate -s '--5' f; echo $?
+truncate -s -9223372036854775808 f; stat -c %s f
+truncate -s -9223372036854775809 f; stat -c %s f
+truncate -s +K f; stat -c %s f
+truncate -s -K f; stat -c %s f
+truncate -s '<K' f; stat -c %s f
+truncate -s '<' f; stat -c %s f
+truncate -s '%' f; stat -c %s f
+truncate -s 1k f; stat -c %s f
+truncate -s 1b f; stat -c %s f
+truncate -s 1w f; stat -c %s f
+truncate -s 1c f; stat -c %s f
+truncate -s 1B f; stat -c %s f
+truncate -s 1M f; stat -c %s f
+truncate -s 1m f; stat -c %s f
+truncate -s 1g f; stat -c %s f
+truncate -s 1t f; stat -c %s f
+truncate -s 1p f; stat -c %s f
+truncate -s 1D f; stat -c %s f
+truncate -s 1KD f; stat -c %s f
+truncate -s 1Ki f; stat -c %s f
+truncate -s 1KB f; stat -c %s f
+truncate -s 1e f; stat -c %s f
+truncate -s 1Q f; stat -c %s f
+truncate -s 0Q f; stat -c %s f
+truncate -s "5'" f; echo $?
+truncate -s $'5\n' f; echo $?
+truncate -s '<-1K' f; stat -c %s f
+truncate -s '+-' f; echo $?
+truncate -s -1x f; echo $?
+truncate -s 1K5 f; echo $?
+truncate -s $'\t5' f; stat -c %s f
+truncate -s 5 -r f g; echo $?
+truncate -s x -r f g; echo $?
+truncate -s +5 -r none; echo $?
+truncate -s 5 -o "a b" f; ls
+truncate -s 5 "no ne/x"; echo $?
+truncate -r "no ne" f; echo $?
+truncate -s '%5' none f; stat -c %s none f
+truncate -s '%0'; echo $?
+truncate -s '%0' -r f; echo $?
+truncate -s 5 -r f; echo $?
+truncate -s 5 f -c g; ls
+truncate -s -5 none; stat -c %s none
+truncate -o -s '%1' f; stat -c %s f
+truncate -o -s '<1' f; stat -c %s f
+truncate -r l g; stat -c %s g
+truncate -s 5 s; echo $?
+truncate -s +5 -s 6 f; stat -c %s f
+truncate -s '<5' -s 6 f; stat -c %s f
+truncate -s '<5' -s +6 f; stat -c %s f
+truncate -s '<5' -s '>9' f; stat -c %s f
+truncate -s '/5' -s 9 f; stat -c %s f
+truncate -s '%5' -s x f; stat -c %s f
+truncate -s '%9223372036854775806' f; echo $?
+truncate -s '%9223372036854775806' g; stat -c %s g
+truncate -s 5 -r f -o g; echo $?
+truncate -o -r f; echo $?
+truncate -o; echo $?
+truncate -s 9999999999999999999999x f; echo $?
+truncate -s +5 -r none f g; echo $?
+truncate -s %4EB f; stat -c %s f
+truncate -s %4E f; stat -c %s f
+truncate -o -s %4PB f; stat -c %s f
+truncate -r f -s +3 -c none; ls
+truncate -r /dev/null f; stat -c %s f
+truncate -s 5 /dev/full; echo $?
+truncate --help >h; echo $?; wc -c <h | grep -c .; rm h
+truncate -s 5 f f2 "a b" none/x d; ls

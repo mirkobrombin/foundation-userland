@@ -55,8 +55,27 @@ methods chance {
         u64.From(self.held[self.at - 1])
     }
 
+    // A number from 0 to `last` from the system. The range of 32 bits is parted into last + 1 groups, and the few numbers
+    // that would make some groups larger than others lead to another try.
+    fn quick(&self, last u64) u64 {
+        const count = last + 1
+        while true {
+            if self.at + 4 > len(self.held) {
+                self.held.Clear()
+                kernel.AddRandom(&self.held, 4096)
+                self.at = 0
+            }
+            const wide = u64.From(kernel.HalfAt(self.held, self.at)) * count
+            self.at += 4
+            const low = wide & 0xffffffff
+            if low >= count || low >= 0x100000000 % count return wide >> 32
+        }
+        0
+    }
+
     // A number from 0 to `last`.
     fn upTo(&self, &call base.Call, last u64) u64 {
+        if self.file < 0 && last < 0xffffffff return self.quick(last)
         while !self.failed {
             while self.most < last {
                 self.rest = self.rest << 8 | self.byte(&call)
@@ -208,14 +227,20 @@ fn Shuf(&call base.Call, words [String]) i32 {
     var out = base.NewWriter(call.Out)
     if again {
         var turn u64 = 0
-        while out.Failed == 0 && (most == noLimit || turn < most) {
-            const place = luck.upTo(&call, count - 1)
-            if luck.failed {
-                out.Flush()
-                return 1
+        var places = array.New<u64>()
+        while out.Failed == 0 && !luck.failed && (most == noLimit || turn < most) {
+            places.Clear()
+            while len(places) < 1024 && (most == noLimit || turn < most) {
+                const place = luck.upTo(&call, count - 1)
+                if luck.failed { break }
+                places.Push(place)
+                turn += 1
             }
-            lines.write(&out, place)
-            turn += 1
+            lines.writeAll(&out, places)
+        }
+        if luck.failed {
+            out.Flush()
+            return 1
         }
     } else {
         if !lines.shuffle(&call, &out, count, most, &luck) return 1
@@ -289,6 +314,19 @@ methods shufLines {
         out.Pass()
     }
 
+    fn writeAll(self, &out base.Writer, places array.Array<u64>) void {
+        var at usize = 0
+        while at < len(places) && out.Failed == 0 {
+            if self.isRange {
+                self.write(&out, places[at])
+                at += 1
+            } else {
+                at = kernel.AddChosen(&out.Held, self.text, self.ends, places, at, 65536)
+                out.Pass()
+            }
+        }
+    }
+
     fn readAll(&self, file i32) i32 {
         while true {
             const size = kernel.Read(file, &self.text, 262144) else code { return code }
@@ -356,10 +394,8 @@ methods shufLines {
             all[place] = all[turn]
             all[turn] = one
         }
-        for turn in 0..usizeOf(wanted) {
-            self.write(&out, all[turn])
-            if out.Failed != 0 { break }
-        }
+        all.Truncate(usizeOf(wanted))
+        self.writeAll(&out, all)
         true
     }
 }

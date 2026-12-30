@@ -1,0 +1,157 @@
+package userland.kernel
+
+// Adds bytes of another block, eight at a time, up to the first one that is below 14, such as a tab or a new line.
+// With `runs` it also stops at a space that a second blank follows, or the end of the range. Returns where it stopped.
+fn AddPlain(&to Block, from Block, start usize, end usize, runs bool) usize {
+    requireRange(from.count, start, end)
+    const size = end - start
+    to.Reserve(size + 8)
+    var at = start
+    // SAFETY: bounds: nine bytes are left in the range at each turn, and there is room for all of it and eight
+    // bytes more behind the count.
+    unsafe {
+        const target = to.items + to.count
+        while end - at >= 9 {
+            const value = *pointerCast<*const u64>(from.items + at)
+            *pointerCast<*u64>(target + (at - start)) = value
+            var odd = controls(value)
+            if runs {
+                const next = *pointerCast<*const u64>(from.items + at + 1)
+                odd = odd | zeros(value ^ 0x2020202020202020) & (zeros(next ^ 0x2020202020202020) | controls(next))
+            }
+            if odd != 0 {
+                // The number below the lowest one has all bits set in each byte before it.
+                const first = odd & (~odd + 1)
+                at += usize.From(across(first - 1 & ones))
+                to.count += at - start
+                return at
+            }
+            at += 8
+        }
+        while at < end {
+            const byte = *(from.items + at)
+            if byte < 14 || runs && byte == 32 && (at + 1 == end || isLow(*(from.items + at + 1))) { break }
+            *(target + (at - start)) = byte
+            at += 1
+        }
+    }
+    to.count += at - start
+    at
+}
+
+// Marks with a one each byte that is below 14.
+fn controls(value u64) u64 { ~((value | high) - 0x0e0e0e0e0e0e0e0e | value) >> 7 & ones }
+
+fn isLow(byte u8) bool { byte < 14 || byte == 32 }
+
+// Adds bytes of another block with spaces in place of tabs. A tab ends at the next multiple of `each` columns. The
+// column starts again behind a new line and goes one back with a backspace. Returns where it stopped, before the end
+// only when this block holds a million bytes.
+fn AddSpread(&to Block, from Block, start usize, end usize, each usize, &column usize) usize {
+    requireRange(from.count, start, end)
+    if each == 0 { panic("empty part") }
+    const mask = each - 1
+    const even = (each & mask) == 0
+    var place usize = 0 + column
+    var at = start
+    var count = to.count
+    // SAFETY: bounds: eight bytes are read only when they are left in the range, a byte only before its end, and
+    // nothing is written past the room that the last Reserve made.
+    unsafe {
+        while at < end && count < 1048576 {
+            // Bytes without a tab and what ends them need no more than what is left, and eight bytes over it.
+            if to.room - count < end - at + 16 {
+                to.count = count
+                to.Reserve(end - at + 4096)
+            }
+            const first = at
+            const target = to.items + count
+            var odd u64 = 0
+            while end - at >= 8 {
+                const value = *pointerCast<*const u64>(from.items + at)
+                *pointerCast<*u64>(target + (at - first)) = value
+                odd = ~((value | high) - 0x0e0e0e0e0e0e0e0e | value) >> 7 & ones
+                if odd != 0 { break }
+                at += 8
+            }
+            if odd != 0 {
+                // The number below the lowest one has all bits set in each byte before it.
+                const before = (odd & (~odd + 1)) - 1 & ones
+                const pairs = (before & 0x00ff00ff00ff00ff) + (before >> 8 & 0x00ff00ff00ff00ff)
+                const fours = pairs + (pairs >> 32)
+                at += usize.From(fours + (fours >> 16) & 15)
+            } else {
+                while at < end && *(from.items + at) >= 14 {
+                    *(target + (at - first)) = *(from.items + at)
+                    at += 1
+                }
+            }
+            place += at - first
+            count += at - first
+            if at == end { break }
+            const byte = *(from.items + at)
+            at += 1
+            if byte == 9 {
+                const next = (place | mask) + 1 if even else place - place % each + each
+                const size = next - place
+                place = next
+                if size <= 8 {
+                    *pointerCast<*u64>(to.items + count) = 0x2020202020202020
+                } else {
+                    to.count = count
+                    to.Reserve(size)
+                    setMemory(to.items + count, 32, size)
+                }
+                count += size
+                continue
+            }
+            *(to.items + count) = byte
+            count += 1
+            if byte == 10 { place = 0 } else if byte != 8 { place += 1 } else if place > 0 { place -= 1 }
+        }
+    }
+    to.count = count
+    column = place
+    at
+}
+
+// Adds the parts of another block that a byte ends, the last one first, or with `before` those that it starts. `shown`
+// is where the part that was added last starts, and the next byte is looked for before `limit`. Stops when this block
+// holds 65536 bytes, or before the first part of all. Returns whether there was a byte.
+fn AddTurned(&to Block, from Block, &shown usize, &limit usize, mark u8, before bool) bool {
+    requireRange(from.count, limit, from.count)
+    requireRange(from.count, 0, shown)
+    var end usize = 0 + shown
+    var high usize = 0 + limit
+    var found = true
+    // SAFETY: bounds: the mark lies before `high`, a part ends where the last one started, and there is room for it
+    // and for the eight bytes that are written behind its end.
+    unsafe {
+        while to.count < 65536 {
+            const place = lastByte(from.items, i32.From(mark), high) if high > 0 else null<*void>()
+            if isNull(place) {
+                found = false
+                break
+            }
+            high = pointerAddress(place) - pointerAddress(from.items)
+            const start = high if before else high + 1
+            if start > end { panic("range outside the block") }
+            const size = end - start
+            if to.room - to.count < size + 8 { to.Reserve(size + 8) }
+            const target = to.items + to.count
+            const source = from.items + start
+            if size > 128 || start + size + 8 > from.count { copyMemory(target, source, size) } else {
+                var at usize = 0
+                while at < size {
+                    *pointerCast<*u64>(target + at) = *pointerCast<*const u64>(source + at)
+                    at += 8
+                }
+            }
+            to.count += size
+            end = start
+        }
+    }
+    shown = end
+    limit = high
+    found
+}

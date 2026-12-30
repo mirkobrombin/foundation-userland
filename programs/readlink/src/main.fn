@@ -1,0 +1,10 @@
+package userland.program.readlink
+
+import userland.base
+import userland.core
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("readlink")
+    const code = core.Readlink(&call, words)
+    base.Finish(&call, code, 1)
+}

@@ -3,24 +3,46 @@ package userland.kernel
 methods Block {
     // Gives each byte the value that stands at its place in a table.
     fn Replace(&self, table [256]u8) void {
-        for index in 0..self.count {
+        const items = self.items
+        const count = self.count
+        for index in 0..count {
             // SAFETY: bounds: index is below count.
-            unsafe { *(self.items + index) = table[usize.From(*(self.items + index))] }
+            unsafe { *(items + index) = table[usize.From(*(items + index))] }
         }
     }
 
-    // Leaves out the bytes that a table marks.
+    // Leaves out the bytes that a table marks. Every byte is written, and the place moves on only behind one that stays.
     fn Drop(&self, gone [256]bool) void {
-        var kept usize = 0
-        for index in 0..self.count {
-            // SAFETY: bounds: kept is never above index, and index is below count.
-            unsafe {
-                const byte = *(self.items + index)
-                *(self.items + kept) = byte
-                kept += 0 if gone[usize.From(byte)] else 1
+        const one usize = 1
+        var steps = [one; 256]
+        const all usize = 256
+        for byte in 0..all { if gone[byte] { steps[byte] = 0 } }
+        const items = self.items
+        const count = self.count
+        var at usize = 0
+        // SAFETY: bounds: the target is never above the place that is read, and that is below the count.
+        unsafe {
+            var target = items
+            while count - at >= 4 {
+                const word = *pointerCast<*const u32>(items + at)
+                *target = lowByte(word)
+                target = target + steps[usize.From(word & 255)]
+                *target = lowByte(word >> 8)
+                target = target + steps[usize.From(word >> 8 & 255)]
+                *target = lowByte(word >> 16)
+                target = target + steps[usize.From(word >> 16 & 255)]
+                *target = lowByte(word >> 24)
+                target = target + steps[usize.From(word >> 24)]
+                at += 4
             }
+            while at < count {
+                const byte = *(items + at)
+                *target = byte
+                target = target + steps[usize.From(byte)]
+                at += 1
+            }
+            self.count = pointerAddress(target) - pointerAddress(items)
         }
-        self.count = kept
     }
 
     // Leaves one of several equal bytes in a row, for the bytes that a table marks. `last` is the marked byte that
@@ -28,12 +50,47 @@ methods Block {
     fn Join(&self, joined [256]bool, last usize) usize {
         var before = last
         var kept usize = 0
-        for index in 0..self.count {
-            // SAFETY: bounds: kept is never above index, and index is below count.
-            unsafe {
-                const byte = *(self.items + index)
+        const all usize = 256
+        var marked usize = 0
+        var only u64 = 0
+        for byte in 0..all {
+            if joined[byte] {
+                marked += 1
+                only = u64.From(byte) * ones
+            }
+        }
+        const items = self.items
+        const count = self.count
+        var at usize = 0
+        // SAFETY: bounds: kept is never above the place that is read, and that is below the count. Nine bytes are left
+        // where eight pairs are looked at.
+        unsafe {
+            while count - at >= 9 {
+                const word = *pointerCast<*const u64>(items + at)
+                const next = *pointerCast<*const u64>(items + (at + 1))
+                // Zero where a byte and the one after it are equal, and are the marked one when there is only one.
+                const pairs = word ^ next | (word ^ only if marked == 1 else 0)
+                if zeros(pairs) == 0 && usize.From(word & 255) != before {
+                    *pointerCast<*u64>(items + kept) = word
+                    kept += 8
+                    at += 8
+                    const place = usize.From(word >> 56)
+                    before = place if joined[place] else 256
+                    continue
+                }
+                for index in at..at + 8 {
+                    const byte = *(items + index)
+                    const place = usize.From(byte)
+                    *(items + kept) = byte
+                    kept += 0 if place == before else 1
+                    before = place if joined[place] else 256
+                }
+                at += 8
+            }
+            for index in at..count {
+                const byte = *(items + index)
                 const place = usize.From(byte)
-                *(self.items + kept) = byte
+                *(items + kept) = byte
                 kept += 0 if place == before else 1
                 before = place if joined[place] else 256
             }

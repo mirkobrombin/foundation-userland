@@ -1,0 +1,109 @@
+every: true
+mkdir; echo $?
+mkdir a; stat -c %a a; echo $?
+mkdir a a; echo $?
+mkdir -p a a/b/c; stat -c '%a %n' a a/b a/b/c; echo $?
+mkdir a/b/c; echo $?
+mkdir -v a b; echo $?
+mkdir -pv a/b//c/; echo $?
+mkdir -pv a; mkdir -pv a/x/../y; echo $?
+mkdir -m 700 a; stat -c %a a; echo $?
+mkdir -m 1777 a; stat -c %a a; echo $?
+mkdir -m 7777 a; stat -c %a a; echo $?
+mkdir -m u=rwx,go= a; stat -c %a a; echo $?
+mkdir -m g+s a; stat -c %a a; echo $?
+mkdir -m -w a; stat -c %a a; echo $?
+mkdir -m +w a; stat -c %a a; echo $?
+mkdir -m = a; stat -c %a a; echo $?
+mkdir -m 8 a; echo $?
+mkdir -m '' a; stat -c %a a; echo $?
+mkdir -m u+q a; echo $?
+mkdir -m a,b a; echo $?
+mkdir -m 0 a; stat -c %a a; echo $?
+mkdir -p -m 700 a/b/c; stat -c '%a %n' a a/b a/b/c; echo $?
+umask 077; mkdir a; stat -c %a a; echo $?
+umask 077; mkdir -p a/b; stat -c '%a %n' a a/b; echo $?
+umask 777; mkdir -p a/b; stat -c '%a %n' a a/b; echo $?
+umask 577; mkdir -p a/b/c; umask 0; find . -printf '%m %p\n'; echo $?
+umask 0; mkdir -m +x a; stat -c %a a; echo $?
+umask 27; mkdir -m +x a; stat -c %a a; echo $?
+umask 27; mkdir -m a+x a; stat -c %a a; echo $?
+umask 27; mkdir -m =w a; stat -c %a a; echo $?
+umask 27; mkdir -m u=g,o=u a; stat -c %a a; echo $?
+mkdir -m 00755 a; stat -c %a a; echo $?
+mkdir -m 01755 a; stat -c %a a; echo $?
+mkdir -m 17777 a; echo $?
+mkdir -m 777777777777777 a; echo $?
+mkdir -m u+X a; stat -c %a a; echo $?
+mkdir -m go-X a; stat -c %a a; echo $?
+mkdir -m ug+rw,o-x+w,a=rX a; stat -c %a a; echo $?
+echo x >f; mkdir f; echo $?
+echo x >f; mkdir -p f; echo $?
+echo x >f; mkdir -p f/a; echo $?
+mkdir ''; echo $?
+mkdir -p ''; echo $?
+mkdir -p /; echo $?
+mkdir /; echo $?
+mkdir -p . ./ ..; echo $?
+mkdir .; echo $?
+mkdir -p ./a/./b/.; find .; echo $?
+mkdir $'a\nb' $'\303\250'; echo $?
+mkdir -v 'a b' "it's"; echo $?
+mkdir -Z a; ls; echo $?
+mkdir --context=x a; ls; echo $?
+mkdir --context a; echo $?
+mkdir -x; echo $?
+mkdir --par a/b; echo $?
+mkdir --mode=700 a; stat -c %a a; echo $?
+mkdir --mode; echo $?
+mkdir -m; echo $?
+mkdir -- -a; echo $?
+mkdir a -p; echo $?
+ln -s none l; mkdir l; echo $?
+ln -s none l; mkdir -p l; echo $?
+ln -s none l; mkdir -p l/a; echo $?
+mkdir d; ln -s d l; mkdir -p l; mkdir -p l/a; find .; echo $?
+mkdir -m 500 a; mkdir a/b; echo $?
+mkdir -m 500 a; mkdir -p a/b/c; echo $?
+mkdir -p a//b///c; find .; echo $?
+mkdir a b c/d e; ls; echo $?
+mkdir -vp a/b a/c a/b/d; echo $?
+mkdir a/; echo $?
+mkdir a//; echo $?
+mkdir -v a/; echo $?
+mkdir -vm 700 a; echo $?
+mkdir -pvm 700 a/b; stat -c '%a %n' a a/b; echo $?
+mkdir -m 2755 a; mkdir a/b; stat -c %a a/b; echo $?
+mkdir -m 2755 a; mkdir -p a/b/c; stat -c %a a/b a/b/c; echo $?
+mkdir -m 2755 a; mkdir -m 755 a/b; stat -c %a a/b; echo $?
+mkdir -m 2755 a; mkdir -m 0755 a/b; mkdir -m 00755 a/c; mkdir -m u=rwx,go=rx a/d; stat -c %a a/b a/c a/d; echo $?
+mkdir $'a\nb' $'\303\250'; echo $?
+mkdir -v 'a b' "it's"; echo $?
+mkdir -Z a; ls; echo $?
+mkdir --context=x a; ls; echo $?
+mkdir --context a; echo $?
+mkdir -x; echo $?
+mkdir --par a/b; echo $?
+mkdir --mode=700 a; stat -c %a a; echo $?
+mkdir --mode; echo $?
+mkdir -m; echo $?
+mkdir -- -a; echo $?
+mkdir a -p; echo $?
+ln -s none l; mkdir l; echo $?
+ln -s none l; mkdir -p l; echo $?
+ln -s none l; mkdir -p l/a; echo $?
+mkdir d; ln -s d l; mkdir -p l; mkdir -p l/a; find .; echo $?
+mkdir -m 500 a; mkdir a/b; echo $?
+mkdir -m 500 a; mkdir -p a/b/c; echo $?
+mkdir -p a//b///c; find .; echo $?
+mkdir a b c/d e; ls; echo $?
+mkdir -vp a/b a/c a/b/d; echo $?
+mkdir a/; echo $?
+mkdir a//; echo $?
+mkdir -v a/; echo $?
+mkdir -vm 700 a; echo $?
+mkdir -pvm 700 a/b; stat -c '%a %n' a a/b; echo $?
+mkdir -m 2755 a; mkdir a/b; stat -c %a a/b; echo $?
+mkdir -m 2755 a; mkdir -p a/b/c; stat -c %a a/b a/b/c; echo $?
+mkdir -m 2755 a; mkdir -m 755 a/b; stat -c %a a/b; echo $?
+mkdir -m 2755 a; mkdir -m 0755 a/b; mkdir -m 00755 a/c; mkdir -m u=rwx,go=rx a/d; stat -c %a a/b a/c a/d; echo $?

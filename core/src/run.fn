@@ -169,7 +169,7 @@ fn Nohup(&call base.Call, words [String]) i32 {
     const showsErrors = kernel.IsTerminal(2)
     if noInput {
         // The file is open to write only, so that a program that reads gets an error.
-        const empty = kernel.Open(kernel.Here, kernel.FromText("/dev/null"), kernel.WriteOnly, 0) else code {
+        const empty = kernel.Open(kernel.Here, kernel.FromText(kernel.NullFile), kernel.WriteOnly, 0) else code {
             call.WarnCode("failed to render standard input unusable", code)
             return call.Leave(failed)
         }

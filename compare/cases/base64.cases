@@ -1,0 +1,20 @@
+every: printf 'hello world, this is a longer text to be encoded in several lines of output, surely\n' >f; printf 'aGVsbG8K\n' >g; printf 'a\nb\n' >h
+base64 f; echo $?; base64 -w 20 f; echo $?; base64 -w0 f; echo $?; base64 -w1 h; echo $?; base64 -w x f; echo $?; base64 -w -1 f; echo $?
+base64 -w '' f; echo $?; base64 -w 99999999999999999999999 h; echo $?; base64 -d g; echo $?; printf 'aGVsbG8K' | base64 -d; echo $?; printf 'aGVs\nbG8K' | base64 -d; echo $?; printf 'aGVsbG8' | base64 -d; echo $?
+printf 'aGVsbG' | base64 -d; echo $?; printf 'aGVsb' | base64 -d; echo $?; printf 'aGVs bG8K' | base64 -d; echo $?; printf 'aGVs bG8K' | base64 -di; echo $?; printf 'aGVs*bG8K' | base64 -d; echo $?; printf 'aGVs*bG8K' | base64 -di; echo $?
+printf 'YQ==' | base64 -d; echo $?; printf 'YQ==YQ==' | base64 -d; echo $?; printf 'YQ=' | base64 -d; echo $?; printf 'YQ' | base64 -d; echo $?; printf 'Y' | base64 -d; echo $?; printf 'YR==' | base64 -d; echo $?
+printf 'YQ==\nYQ' | base64 -d; echo $?; printf '=YQ=' | base64 -d; echo $?; printf 'YQ==x' | base64 -d; echo $?; printf '' | base64 -d; echo $?; printf '' | base64; echo $?; printf '\n\n' | base64 -d; echo $?
+base64 f g; echo $?; base64 none; echo $?; base64 .; echo $?; base64 -d .; echo $?; base64 <&-; echo $?; base64 f >/dev/full; echo $?
+base64 -x; echo $?; base64 - <h; echo $?; printf 'ab-_' | base64 -d; echo $?; base64 --decode --ignore-garbage --wrap=3 h; echo $?; printf 'YWI=\n' | base64 -d; echo $?; printf 'YW=I' | base64 -d; echo $?
+printf 'YWJj\0ZGVm' | base64 -d; echo $?; printf 'YWJj\r\nZGVm' | base64 -d; echo $?
+every: printf 'abc' >a; printf 'abcd' >b
+printf 'aGV*' | base64 -d; echo $?; printf 'aGVsaGV*' | base64 -d; echo $?; printf 'aG*s' | base64 -d; echo $?; printf 'aG*=' | base64 -d; echo $?; printf 'aG=*' | base64 -d; echo $?; printf 'aGV=x' | base64 -d; echo $?
+printf 'aGV=\nx' | base64 -d; echo $?; printf 'a\nG\nV\n=' | base64 -d; echo $?; printf '====' | base64 -d; echo $?; printf '==' | base64 -d; echo $?; printf 'YQ==*' | base64 -di; echo $?; printf 'Y*Q=*=' | base64 -di; echo $?
+printf 'YQ =' | base64 -di; echo $?; printf 'YQ=\n=' | base64 -d; echo $?; printf 'YQ=\n=\n' | base64 -d; echo $?; printf 'YQ==\n\n\nYg' | base64 -d; echo $?; base64 -w5 -w0 a; echo $?; base64 -w 1K a; echo $?
+base64 -w 1k a; echo $?; base64 -w 0x5 a; echo $?; base64 -w ' 5' a; echo $?; base64 -w +5 a; echo $?; base64 -w -0 a; echo $?; base64 --wrap a; echo $?
+base64 -D a; echo $?; base64 -id a; echo $?; base64 --dec a; echo $?; base64 a >/dev/full; echo $?; printf 'aGVs' | base64 -d >/dev/full; echo $?
+printf 'aGV*' | base64 -d; echo $?; printf 'aGVsaGV*' | base64 -d; echo $?; printf 'aG*s' | base64 -d; echo $?; printf 'aG*=' | base64 -d; echo $?; printf 'aG=*' | base64 -d; echo $?; printf 'aGV=x' | base64 -d; echo $?
+printf 'aGV=\nx' | base64 -d; echo $?; printf 'a\nG\nV\n=' | base64 -d; echo $?; printf '====' | base64 -d; echo $?; printf '==' | base64 -d; echo $?; printf 'YQ==*' | base64 -di; echo $?; printf 'Y*Q=*=' | base64 -di; echo $?
+printf 'YQ =' | base64 -di; echo $?; printf 'YQ=\n=' | base64 -d; echo $?; printf 'YQ=\n=\n' | base64 -d; echo $?; printf 'YQ==\n\n\nYg' | base64 -d; echo $?; base64 -w5 -w0 a; echo $?; base64 -w 1K a; echo $?
+base64 -w 1k a; echo $?; base64 -w 0x5 a; echo $?; base64 -w ' 5' a; echo $?; base64 -w +5 a; echo $?; base64 -w -0 a; echo $?; base64 --wrap a; echo $?
+base64 -D a; echo $?; base64 -id a; echo $?; base64 --dec a; echo $?; base64 a >/dev/full; echo $?; printf 'aGVs' | base64 -d >/dev/full; echo $?

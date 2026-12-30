@@ -1,0 +1,10 @@
+package userland.program.mktemp
+
+import userland.base
+import userland.core
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("mktemp")
+    const code = core.Mktemp(&call, words)
+    base.Finish(&call, code, 1)
+}

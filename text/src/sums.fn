@@ -295,9 +295,12 @@ struct hasher {
     way digest
     state [8]u64
     text kernel.Block
+    keys [64]u32
 }
 
-fn newHasher(way digest) hasher { hasher { way = way state = [0; 8] text = kernel.New() } }
+fn newHasher(way digest) hasher {
+    hasher { way = way state = [0; 8] text = kernel.New() keys = md5Keys() }
+}
 
 methods hasher {
     fn start(&self) void {
@@ -339,7 +342,7 @@ methods hasher {
             const whole = (held - 1) / part * part
             if whole == 0 { continue }
             if self.way.blake { blakeParts(&state, text, 0, whole, size, false, 0) } else {
-                md5Parts(&state, text, 0, whole)
+                md5Parts(&state, self.keys, text, 0, whole)
             }
             size += u64.From(whole)
             text.DropFirst(whole)
@@ -354,7 +357,7 @@ methods hasher {
         while len(text) % 64 != 56 { text.Push(0) }
         const bits = all * 8
         for step in 0..8 { text.Push(byteAt(bits, step * 8)) }
-        md5Parts(&state, text, 0, len(text))
+        md5Parts(&state, self.keys, text, 0, len(text))
         0
     }
 
@@ -527,14 +530,12 @@ methods digestCheck {
             wide = 64
             if at < size && given[at] == 45 {
                 at += 1
-                var bits usize = 0
-                const from = at
-                while at < size && kernel.IsDigit(given[at]) && bits < 100000 {
-                    bits = bits * 10 + usize.From(given[at] - 48)
-                    at += 1
-                }
-                if at == from || bits == 0 || bits > 512 || bits % 8 != 0 return
+                const bits = lengthAt(given, &at)
+                if bits == 0 || bits > 512 || bits % 8 != 0 return
                 wide = bits / 8
+            } else {
+                // GNU accepts any byte between the name of the sum and that of the file.
+                if at < size && given[at] != 40 { at += 1 }
             }
         }
         if at < size && given[at] == 32 { at += 1 }
@@ -552,7 +553,7 @@ methods digestCheck {
             for index in place..size { if valueOfHex(given[index]) == 255 return }
             readHex(&sum, given, place, size)
         } else {
-            const all = kernel.NewMeanings(letters64)
+            const all = kernel.NewMeanings(letters64, 4, 3, false, false)
             if size - place != (wide + 2) / 3 * 4 return
             sum = kernel.New()
             var group = kernel.New()
@@ -615,4 +616,28 @@ fn addName(&to kernel.Block, from kernel.Block, start usize, end usize, marked b
         at += 1
     }
     true
+}
+
+// Reads a number as C writes it: after blanks and a plus, in base 10, 16 behind 0x or 8 behind 0. 0 is none.
+fn lengthAt(text kernel.Block, &at usize) usize {
+    const size = len(text)
+    while at < size && (text[at] == 32 || text[at] >= 9 && text[at] <= 13) { at += 1 }
+    if at < size && text[at] == 43 { at += 1 }
+    var radix usize = 10
+    if at < size && text[at] == 48 {
+        radix = 8
+        at += 1
+        if at < size && (text[at] | 32) == 120 {
+            radix = 16
+            at += 1
+        }
+    }
+    var value usize = 0
+    while at < size {
+        const digit = usize.From(valueOfHex(text[at]))
+        if digit >= radix return value
+        if value < 100000 { value = value * radix + digit }
+        at += 1
+    }
+    value
 }

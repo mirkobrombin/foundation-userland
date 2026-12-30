@@ -1,0 +1,255 @@
+every: true
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- =755 $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- +755 $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- =0755 $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- =00755 $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- -022 $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- u+7 $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- u=7 $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- =4000 $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- +1000 $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- -2000 $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- o+t $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- u+t $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- g+t $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- a+t $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- +t $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- o=t $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- =t $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- u+s $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- g+s $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- o+s $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- +s $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- a+s $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- ug+s $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- u=s $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- g=u,o=g $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- u=o $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- go=u+x $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- u=rw+x-w $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- a+X $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- u+X $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- -x+X $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- u-x+X,g+X $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- =X $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- = $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- u= $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- a= $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- ugo= $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- u=g+w $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- g=o-r $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- u+rwxst $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- u+gu $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- u+ug $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- u=uo $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- a+rr $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- +rwxXst $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- , $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- u+w, $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- ,u+w $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- u $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- +, $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- u++x $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- u+-x $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- u--x $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- x+w $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- u+w+ $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- u=,g+w $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- -w $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- -x $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- -r $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- -rwx $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- -t $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- -s $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- u-s $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- g-s $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- =s $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- ug=s $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- g=s,u+x $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- 0 $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- 00 $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- 000 $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- 0000 $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- 00000 $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- 02755 $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- 2755 $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- 4000 $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- 7777 $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- 10000 $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- 000755 $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- 8 $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- 7a $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- 0x7 $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- -1 $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- +8 $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- =8 $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- u=rwx,go=rx $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- a+x,u-w $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- o= $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- o+u $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- ' u+w' $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- 'u+w ' $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- u=rwX $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- go-w+t $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- u-r+s $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- +X-w $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+mkdir a b c d; echo >e; echo >f; echo >g; chmod 6640 a; chmod 1751 b; chmod 0 c; chmod 2777 d; chmod 7531 e; chmod 604 f; chmod 6000 g; umask 027; for i in a b c d e f g; do chmod -c -- a=rwx,u+s,g-s,o=t $i 2>&1; done; stat -c %a a b c d e f g | tr '\n' ' '; chmod 700 a b c d; echo $?
+every: echo a >a; echo b >b; mkdir -p d/e; echo x >d/x; echo y >d/e/y; ln -s a l; ln -s d k; ln -s none n; ln -s ../a d/l; chmod 644 a b d/x d/e/y; chmod 755 d d/e
+chmod; echo $?
+chmod 644; echo $?
+chmod 600 a; stat -c %a a; echo $?
+chmod -v 600 a b; echo $?
+chmod -v 644 a; echo $?
+chmod -c 644 a; echo $?
+chmod -c 600 a b; echo $?
+chmod 600 none; echo $?
+chmod -f 600 none; echo $?; echo $?
+chmod -v 600 none; echo $?
+chmod -c 600 none a; echo $?
+chmod -fv 600 none a; echo $?; echo $?
+chmod 600 l; stat -c '%a %n' a l; echo $?
+chmod -v 600 l; echo $?
+chmod 600 n; echo $?
+chmod -v 600 n; echo $?
+chmod -f 600 n; echo $?; echo $?
+chmod -h 600 l; stat -c '%a %n' a l; echo $?
+chmod -hv 600 l; echo $?; echo $?
+chmod -hc 600 l a; echo $?; echo $?
+chmod -hv 600 n; echo $?; echo $?
+chmod --dereference -v 600 l; echo $?
+chmod -R 700 d; find . -printf '%m %p\n' | sort; echo $?
+chmod -Rv 700 d; echo $?
+chmod -Rv u+x,g-r d; echo $?
+chmod -Rc go= d; echo $?
+chmod -Rv 700 k; echo $?
+chmod -RHv 700 k; echo $?
+chmod -RLv 700 k; echo $?
+chmod -RPv 700 k; echo $?
+chmod -RLv 700 d; echo $?
+chmod -RHv 700 d; echo $?
+chmod -Hv 700 k; echo $?
+chmod -Pv 700 k; echo $?
+chmod -Lv 700 k; echo $?
+chmod -Rhv 700 d; echo $?
+chmod -R -h -H 700 k; echo $?
+chmod -R -h -L 700 k; echo $?
+chmod -R --dereference 700 k; echo $?
+chmod -R -P --dereference 700 k; echo $?
+chmod -R --dereference -H -v 700 k; echo $?
+chmod -R --dereference -L -v 700 k; echo $?
+chmod --reference=a -v b; echo $?
+chmod 600 a; chmod --reference=a -v b d; echo $?
+chmod --reference=none b; echo $?
+chmod --reference=a; echo $?
+chmod --reference=a 600 b; echo $?
+chmod --reference=l -v d; echo $?
+chmod --reference=a -v u+x b; echo $?
+chmod --reference a --reference b -v d; echo $?
+chmod -w a; stat -c %a a; echo $?
+umask 0; chmod -w a; stat -c %a a; echo $?
+umask 077; chmod -w b; echo $?; stat -c %a b; chmod 664 b; chmod -w b; echo $?; chmod 666 b; umask 022; chmod -w b; echo $?; echo $?
+umask 022; chmod 666 a b; chmod -w a b; echo $?; chmod -v -w a; echo $?
+umask 022; chmod 666 a; chmod -- -w a; echo $?; stat -c %a a; echo $?
+umask 022; chmod 777 a; chmod -rwx a; echo $?; stat -c %a a; echo $?
+umask 022; chmod 777 a; chmod -r -w a; echo $?; stat -c %a a; echo $?
+chmod -r,u+w a; echo $?; stat -c %a a; echo $?
+chmod -v -x d; echo $?
+chmod -v -755 a; echo $?
+chmod -v -u a; echo $?
+chmod -v -X a; echo $?
+chmod -v -s a; echo $?
+chmod -v -t d; echo $?
+chmod -v -g=u a; echo $?
+chmod -v a -w; echo $?
+chmod a -v 600; echo $?
+chmod -v 600 a -w; echo $?
+chmod -v -Rw d; echo $?
+chmod -v -wR d; echo $?
+chmod -v -wv d; echo $?
+chmod -rf 600 a; echo $?
+chmod u+w,-x a; stat -c %a a; echo $?
+chmod -x,u+w a; stat -c %a a; echo $?
+chmod 8 a; echo $?
+chmod '' a; echo $?
+chmod u=q a; echo $?
+chmod -y a; echo $?
+chmod --ref a b; echo $?
+chmod --re a b; echo $?
+chmod --recu 700 d; stat -c %a d/x; echo $?
+chmod --no-pre 700 d; echo $?
+chmod --preserve-root -R 700 d; echo $?; echo $?
+chmod -v 755 ''; echo $?
+chmod -v 755 a/; echo $?
+chmod -v 755 a/x; echo $?
+chmod 0 d; chmod -Rv 700 d; echo $?
+chmod 0 d/e; chmod -Rv 755 d; echo $?
+chmod -Rv a-x d; echo $?
+chmod -Rv a-r d; echo $?
+chmod -Rv 0 d; chmod 700 d; ls -l d | cut -c1-10; echo $?
+chmod -R 0 d; echo $?; stat -c %a d; echo $?
+chmod -R go-w none d; echo $?; echo $?
+chmod -v 1755 a d; echo $?
+chmod -v 4755 a; chmod -v 6755 d; echo $?
+chmod -v g+s d; chmod -v 755 d; chmod -v 00755 d; echo $?
+chmod --quiet 600 none; echo $?; echo $?
+chmod --silent 600 none; echo $?; echo $?
+chmod --changes --verbose 600 a; chmod -v -c 600 a; echo $?
+chmod -c -v 600 a; chmod -c -v 600 a; echo $?
+mv a 'a b'; chmod -v 600 'a b' "it's"; echo $?
+ln -s k d/loop; ln -s ../d d/up; chmod -RLv 700 d; echo $?
+ln -s x d/x2; chmod -RLv 700 d; echo $?
+ln -s none d/bad; chmod -RLv 700 d; echo $?; echo $?
+ln -s none d/bad; chmod -RHv 700 d; echo $?; echo $?
+ln -s none d/bad; chmod -RL 700 d; echo $?; echo $?
+chmod -Rv 700 a l n; echo $?
+chmod -RHv 700 l n; echo $?
+chmod -RL 700 n; echo $?
+chmod -Rv 700 d d; echo $?
+chmod -Rv 700 d/; echo $?
+chmod -Rv 700 ./d//; echo $?
+cd d; chmod -Rv 700 .; echo $?
+chmod -v 755 l k n; echo $?
+chmod -cR u+w d l; echo $?
+chmod -v = a; chmod -v u=rw a; echo $?
+chmod -v +x a b; echo $?
+chmod -Pv 700 k; stat -c '%a %n' d k; echo $?
+ln -s ../d d/up; chmod -RL 700 d; echo $?; echo $?
+ln -s ../d d/up; chmod -RLf 700 d; echo $?; echo $?
+chmod -RHv 700 k/; echo $?
+chmod -Rv 700 d//; echo $?
+chmod -v 700 k/; echo $?
+chmod -hv 700 k/; echo $?
+chmod -Rv --reference=a d; echo $?
+chmod -Rf 0 d; echo $?; echo $?
+chmod -Rfv 0 d; echo $?; echo $?
+every: echo a >a; mkdir -p d/e; echo x >d/x; echo y >d/e/y; ln -s a l; ln -s d k; ln -s none n; ln -s ../a d/l; ln -s none d/bad; ln -s ../k d/k; chmod 644 a d/x d/e/y; chmod 755 d d/e
+chmod -RHv --dereference 700 d; echo $?
+chmod -Rv --dereference 700 d k; echo $?
+chmod -Rc --dereference 700 d; echo $?
+chmod -Rf --dereference 700 d; echo $?; echo $?
+chmod -RLv --dereference 700 d; echo $?
+chmod -Pv go-x k; echo $?
+chmod -Pv 600 l n; echo $?
+chmod -Pv u+x n; echo $?
+chmod -Phv u+x k; echo $?
+chmod -Phv u+x a k; echo $?
+chmod -hv 700 d l a; echo $?
+chmod -h -v --dereference 700 l; echo $?
+chmod -v --dereference -h 700 l; echo $?
+chmod -RPv 700 l d; echo $?
+chmod -RPvh 700 l d; echo $?
+chmod -RLvh 700 d; echo $?
+chmod -RL -h 700 d l; echo $?
+chmod -Rh 700 l d; echo $?
+chmod -Rhv 700 l k; echo $?
+umask 022; chmod 666 a; chmod -fv -w a; echo $?; echo $?
+umask 022; chmod 777 d/x d/e; chmod -Rv -w d; echo $?; echo $?
+umask 022; chmod 777 d/x d/e; chmod -Rf -w d; echo $?; echo $?
+umask 027; chmod -v +x a; chmod -v =r a; chmod -v +w a; echo $?
+chmod -Rv X d; echo $?
+chmod -Rv u=X,go=u-w d; echo $?
+chmod -v 700 none n a; echo $?
+chmod -v 700 a/ d/x/; echo $?
+chmod -R 700 n/; echo $?
+chmod -v 700 a >/dev/full; echo $?; echo $?
+echo >a; echo >b; mkdir d; ln -s a l; ln -s none n; ln -s d k; chmod 6755 d; chmod 640 a none l b n k d/ a/ ''; echo $?; stat -c '%a %n' a b d; chmod -f 600 a none b; echo $?; stat -c '%a %n' a b; chmod u+x a k; stat -c '%a %n' a d

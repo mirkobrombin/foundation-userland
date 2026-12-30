@@ -271,7 +271,7 @@ fn addExactly(&out kernel.Block, one apart, longest bool) void {
         var good = size >= last
         if !good {
             if one.bits == 64 {
-                const back = FromDecimal(FromDigits(near.digits, 0, near.digits.Len()), near.place - wide(near.digits.Len()), false)
+                const back = FromDecimal(FromDigits(near.digits, 0, near.digits.Len()), near.place - wide(near.digits.Len()), false, false)
                 good = back.Value.Digits == one.digits && back.Value.Power == one.power
             } else {
                 // A number reads back when it lies between the middles to its two neighbours.

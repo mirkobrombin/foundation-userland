@@ -1,0 +1,10 @@
+package userland.program.chown
+
+import userland.base
+import userland.core
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("chown")
+    const code = core.Chown(&call, words)
+    base.Finish(&call, code, 1)
+}

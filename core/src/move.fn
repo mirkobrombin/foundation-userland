@@ -1,0 +1,275 @@
+package userland.core
+
+import std.array
+import std.map
+import userland.base
+import userland.kernel
+
+methods Copier {
+    // Moves a file or a folder to a name. False says that something went wrong, and that a message told so.
+    // `to` is the new name as messages show it. `tried` is the error of a rename that was tried before, or 0, and
+    // `before` knows the names that were moved already.
+    fn Move(
+        &self, &call base.Call, from kernel.Block, there Place, to kernel.Block, tried i32, &before movedNames
+    ) bool {
+        const folder = call.Folder
+        // Most of the time nothing has the new name, and then one step is enough.
+        var code = tried
+        if tried == 0 && !self.Rules.Exchange {
+            match kernel.RenameAs(folder, from, there.Folder, there.Name, kernel.OnlyNew) {
+                Ok: {
+                    if self.Rules.Verbose { sayMoved(&call, from, to, kernel.New()) }
+                    return true
+                }
+                Err(why): { code = why }
+            }
+        }
+        self.from = from.Copy()
+        self.to = to.Copy()
+        // Something is there and stays, so nothing about the source matters.
+        if code == kernel.Exists && self.Rules.Update == UpdateNone return self.skip(&call)
+        if code == kernel.Exists && self.Rules.Update == UpdateRefuse {
+            tell(&call, "not replacing ", to, 0)
+            return false
+        }
+        const here = Place { Folder = folder Name = from.Copy() }
+        const facts = kernel.AboutName(folder, from, false) else why {
+            tell(&call, "cannot stat ", from, why)
+            return false
+        }
+        var step = Step {
+            top = true facts = facts fresh = false there = kernel.NoFacts() saved = kernel.New() opened = -1
+        }
+        match kernel.AboutName(there.Folder, there.Name, false) {
+            Ok(found): { step.there = found }
+            Err(why): {
+                if why != kernel.NoEntry {
+                    tell(&call, "cannot stat ", to, why)
+                    return false
+                }
+                step.fresh = true
+            }
+        }
+        if !step.fresh { match self.replaces(&call, here, there, &step, &before) {
+                Some(done): { return done }
+                None: {}
+            } }
+        self.moveOver(&call, here, there, step, code)
+    }
+
+    // Looks at what has the new name already. The answer is whether the move is over, and None when it may go on.
+    fn replaces(&self, &call base.Call, from Place, to Place, &step Step, &before movedNames) Option<bool> {
+        const folder = step.facts.IsFolder()
+        if self.Rules.Update == UpdateNone return .Some(self.skip(&call))
+        if self.Rules.Update == UpdateRefuse {
+            tell(&call, "not replacing ", self.to, 0)
+            return .Some(false)
+        }
+        if self.isItself(from, to, step) {
+            tellBoth(&call, "", self.from, " and ", self.to, " are the same file", 0)
+            return .Some(false)
+        }
+        if !folder && self.Rules.Update == UpdateOlder && !isNewer(step.facts.Written, step.there.Written) {
+            return .Some(self.skip(&call))
+        }
+        const guarded = self.Rules.IsWatched && !step.there.IsLink() && !kernel.MayWrite(to.Folder, to.Name)
+        if (self.Rules.Ask || guarded) && !self.mayReplace(&call, to, step.there) {
+            discard self.skip(&call)
+            return .Some(false)
+        }
+        if self.Rules.Exchange return .None
+        if !folder && step.there.IsFolder() && self.Rules.Backup == 0 {
+            tellBoth(&call, "cannot overwrite directory ", self.to, " with non-directory ", self.from, "", 0)
+            return .Some(false)
+        }
+        if !folder && self.many && self.Rules.Backup != backupNumbered && before.has(from.Name) {
+            tellBoth(&call, "will not overwrite just-created ", self.to, " with ", self.from, "", 0)
+            return .Some(false)
+        }
+        if folder && !step.there.IsFolder() && self.Rules.Backup == 0 {
+            tellBoth(&call, "cannot overwrite non-directory ", self.to, " with directory ", self.from, "", 0)
+            return .Some(false)
+        }
+        if self.Rules.Backup != 0 && !isDots(from) return self.save(&call, from, to, &step)
+        .None
+    }
+
+    // Whether the move would destroy the file, since both names lead to it.
+    fn isItself(self, from Place, to Place, step Step) bool {
+        const saves = self.Rules.Backup != 0
+        if step.facts.SameFile(step.there) {
+            // With one name only, a backup would leave nothing to move.
+            if !isDots(from) && !isDots(to) && (step.facts.Links == 1 || step.facts.IsFolder()) return true
+            return !saves || sameName(from, to, self.target)
+        }
+        if saves || self.Rules.Exchange || !step.facts.IsLink() || step.there.IsLink() return false
+        const end = kernel.AboutName(from.Folder, from.Name, true) else { return false }
+        if !end.SameFile(step.there) return false
+        if step.there.Links == 1 return true
+        // The file has other names, so only the one that the link leads to counts.
+        const full = Resolve(from.Folder, from.Name, partsAll, true) else { return false }
+        if !baseOf(full).Same(baseOf(self.to)) return false
+        const one = kernel.AboutName(from.Folder, folderOf(full), true) else { return false }
+        const other = kernel.AboutName(from.Folder, folderOf(self.to), false) else { return false }
+        one.SameFile(other)
+    }
+
+    // Renames the file, or copies it to another file system. `code` is the error of the first try to rename it.
+    fn moveOver(&self, &call base.Call, from Place, to Place, step Step, code i32) bool {
+        var why = code
+        const settled = step.fresh && step.saved.IsEmpty() && !self.Rules.Exchange &&
+            why != kernel.Exists && why != kernel.Invalid && why != kernel.NoSuchCall
+        if !settled {
+            const way u32 = kernel.BothWays if self.Rules.Exchange else 0
+            match kernel.RenameAs(from.Folder, from.Name, to.Folder, to.Name, way) {
+                Ok: {
+                    if self.Rules.Verbose {
+                        if self.Rules.Exchange { sayExchanged(&call, self.from, self.to) } else {
+                            sayMoved(&call, self.from, self.to, step.saved)
+                        }
+                    }
+                    return true
+                }
+                Err(last): { why = last }
+            }
+        }
+        if self.Rules.Exchange {
+            tellBoth(&call, "cannot exchange ", self.from, " and ", self.to, "", why)
+            return false
+        }
+        const at = self.folders.find(step.facts) if step.facts.IsFolder() else len(self.folders.entries)
+        if at < len(self.folders.entries) {
+            const old = self.folders.entries[at].name.Copy()
+            if baseOf(self.to).Same(baseOf(old)) { warnTwice(&call, "directory ", self.from) } else {
+                tellBoth(&call, "will not create hard link ", self.to, " to directory ", old, "", 0)
+            }
+            return false
+        }
+        if why == kernel.CrossDevice && !self.Rules.OnlyRename return self.carry(&call, from, to, step)
+        if why == kernel.Invalid && step.facts.IsFolder() {
+            self.folders.add(step.facts, self.to.Copy())
+            tellBoth(&call, "cannot move ", self.from, " to a subdirectory of itself, ", self.to, "", 0)
+            return false
+        }
+        if (why == kernel.NotEmpty || why == kernel.Exists) && step.facts.IsFolder() {
+            tell(&call, "cannot overwrite ", self.to, why)
+            return false
+        }
+        tellBoth(&call, "cannot move ", self.from, " to ", self.to, "", why)
+        false
+    }
+
+    // Copies a file to another file system and removes it here.
+    fn carry(&self, &call base.Call, from Place, to Place, step Step) bool {
+        if !step.fresh {
+            match kernel.Remove(to.Folder, to.Name, step.facts.IsFolder()) {
+                Ok: {}
+                Err(why): {
+                    if why != kernel.NoEntry {
+                        tellBoth(
+                            &call, "inter-device move failed: ", self.from, " to ", self.to, "; unable to remove target", why
+                        )
+                        return false
+                    }
+                }
+            }
+        }
+        self.topFrom = self.from.Copy()
+        self.topTo = self.to.Copy()
+        self.stopped = false
+        var copy = Step {
+            top = true facts = step.facts fresh = true there = kernel.NoFacts() saved = step.saved.Copy() opened = -1
+        }
+        if !self.make(&call, from, to, &copy, 0, false) {
+            if !step.saved.IsEmpty() { self.putBack(&call, to, step.saved) }
+            return false
+        }
+        var job = newRemover()
+        job.recursive = true
+        job.ask = askNever
+        job.keepRoot = false
+        job.verbose = self.Rules.Verbose
+        var walk = base.NewWalk(call.Folder, base.FollowNone)
+        walk.OnlyKinds = true
+        job.go(&call, &walk, from.Name)
+    }
+}
+
+// Whether a name ends in . or .., which no move can take away.
+fn isDots(from Place) bool {
+    const last = withoutEnd(from.Name)
+    last.Same(kernel.FromText(".")) || last.Same(kernel.FromText(".."))
+}
+
+fn sayMoved(&call base.Call, from kernel.Block, to kernel.Block, saved kernel.Block) void {
+    var line = kernel.FromText("renamed ")
+    line.Add(call.Quoted(from))
+    line.AddText(" -> ")
+    line.Add(call.Quoted(to))
+    if !saved.IsEmpty() {
+        line.AddText(" (backup: ")
+        line.Add(call.Quoted(saved))
+        line.Push(41)
+    }
+    call.Line(line)
+}
+
+fn sayExchanged(&call base.Call, from kernel.Block, to kernel.Block) void {
+    var line = kernel.FromText("exchanged ")
+    line.Add(call.Quoted(from))
+    line.AddText(" <-> ")
+    line.Add(call.Quoted(to))
+    call.Line(line)
+}
+
+// Names whose files were moved into the same folder. The last parts are put in order when somebody asks for one.
+struct movedNames {
+    names array.Array<kernel.Block>
+    first map.Map<u64, usize>
+    // For each name the one before it with the same number, or a place past the end.
+    before array.Array<usize>
+}
+
+fn noMoved() movedNames {
+    movedNames { names = array.New<kernel.Block>() first = map.New<u64, usize>($map.Words()) before = array.New<usize>() }
+}
+
+methods movedNames {
+    // Whether a file with the same last part was moved.
+    fn has(&self, name kernel.Block) bool {
+        while len(self.before) < len(self.names) {
+            const place = len(self.before)
+            const old = self.first.Set(numberOf(withoutEnd(self.names[place])), place) else { 0xffffffffffff }
+            self.before.Push(old)
+        }
+        const last = withoutEnd(name)
+        const start = self.first.Get(numberOf(last), fn(one usize) usize { one }) else { len(self.names) }
+        var at = start
+        while at < len(self.names) {
+            if withoutEnd(self.names[at]).Same(last) return true
+            at = self.before[at]
+        }
+        false
+    }
+}
+
+// The last part of a name without slashes behind it.
+fn withoutEnd(name kernel.Block) kernel.Block {
+    var last = kernel.New()
+    addLast(&last, name)
+    last
+}
+
+fn addLast(&to kernel.Block, name kernel.Block) void {
+    const start = folderEnd(name)
+    const end = withoutSlashes(name)
+    // Of a name that is only slashes one is left.
+    to.AddPart(name, start, end if end > start || start == len(name) else start + 1)
+}
+
+// A number for a name. Equal names have equal numbers.
+fn numberOf(name kernel.Block) u64 {
+    var number u64 = 5381
+    for byte in name { number = (number & 0x03ffffffffffffff) * 33 + u64.From(byte) }
+    number
+}

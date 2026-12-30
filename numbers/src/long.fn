@@ -84,11 +84,11 @@ methods longTens {
 
 // Adds a product to three words of which the high one takes what is carried.
 fn addWide(&to triple, value bits.Wide) void {
-    to.low = bits.Add(to.low, value.Low)
+    to.low = kernel.Sum64(to.low, value.Low)
     const first u64 = 1 if to.low < value.Low else 0
     // A high part is never all ones, so this fits.
     const high = value.High + first
-    to.middle = bits.Add(to.middle, high)
+    to.middle = kernel.Sum64(to.middle, high)
     if to.middle < high { to.high += 1 }
 }
 
@@ -229,7 +229,7 @@ methods Shower {
             for index in wanted..21 {
                 const grown = bits.MulWide(rest.middle, 10)
                 rest.high = rest.high * 10 + grown.High
-                rest.middle = bits.Add(grown.Low, u64.From(digits[index] - 48))
+                rest.middle = kernel.Sum64(grown.Low, u64.From(digits[index] - 48))
                 if rest.middle < grown.Low { rest.high += 1 }
             }
             const other = unit.less(rest)

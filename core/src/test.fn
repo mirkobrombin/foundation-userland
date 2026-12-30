@@ -228,10 +228,10 @@ struct tester {
             104: facts.IsLink()
             76: facts.IsLink()
             115: facts.Size > 0
-            98: facts.Kind() == 0x6000
-            99: facts.Kind() == 0x2000
+            98: facts.Kind() == kernel.BlockKind
+            99: facts.Kind() == kernel.CharacterKind
             112: facts.IsPipe()
-            83: facts.Kind() == 0xc000
+            83: facts.Kind() == kernel.SocketKind
             103: (facts.Rights() & 0x400) != 0
             117: (facts.Rights() & 0x800) != 0
             107: (facts.Rights() & 0x200) != 0

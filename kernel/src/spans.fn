@@ -1,0 +1,81 @@
+package userland.kernel
+
+import std.array
+
+// A part of a text.
+struct Span {
+    From usize
+    To usize
+}
+
+// Adds the parts of a text between spaces, tabs and new lines. False when it holds a byte above ASCII, and then only
+// the parts before it are there.
+fn SplitBlanks(text Block, &into array.Array<Span>) bool {
+    const count = text.count
+    const items = text.items
+    var at usize = 0
+    // SAFETY: bounds: only places below the count are read.
+    unsafe {
+        while true {
+            while at < count && (*(items + at) == 32 || *(items + at) == 9 || *(items + at) == 10) { at += 1 }
+            if at == count return true
+            const from = at
+            while at < count {
+                const byte = *(items + at)
+                if byte <= 32 && (byte == 32 || byte == 9 || byte == 10) { break }
+                if byte >= 128 return false
+                at += 1
+            }
+            into.Push(Span { From = from To = at })
+        }
+    }
+    true
+}
+
+// Adds the parts of a text between single bytes.
+fn SplitAt(text Block, mark u8, &into array.Array<Span>) void {
+    const count = text.count
+    const items = text.items
+    const marks = u64.From(mark) * ones
+    var at usize = 0
+    // SAFETY: bounds: only places below the count are read.
+    unsafe {
+        while true {
+            const from = at
+            // Eight bytes at a time while none of them is the mark.
+            while count - at >= 8 && zeros(*pointerCast<*const u64>(items + at) ^ marks) == 0 { at += 8 }
+            while at < count && *(items + at) != mark { at += 1 }
+            into.Push(Span { From = from To = at })
+            if at == count return
+            at += 1
+        }
+    }
+}
+
+// Adds all parts of a text but one, with a byte before each.
+fn AddSpans(&to Block, text Block, spans array.Array<Span>, skip usize, mark u8) void {
+    const count = len(spans)
+    to.Reserve(text.count + count * 9 + 8)
+    var target = to.count
+    for index in 0..count {
+        if index == skip { continue }
+        const span = spans[index]
+        if span.From > span.To || span.To > text.count { panic("range outside the block") }
+        const size = span.To - span.From
+        // SAFETY: bounds: the parts of a text do not overlap, so all of them have room, with nine bytes more for each.
+        unsafe {
+            *(to.items + target) = mark
+            const into = to.items + target + 1
+            const from = text.items + span.From
+            if size > 64 || span.To + 8 > text.count { copyMemory(into, from, size) } else {
+                var at usize = 0
+                while at < size {
+                    *pointerCast<*u64>(into + at) = *pointerCast<*const u64>(from + at)
+                    at += 8
+                }
+            }
+        }
+        target += size + 1
+    }
+    to.count = target
+}

@@ -20,7 +20,10 @@ permissions:
 jobs:
   times:
     runs-on: ${{ matrix.runner }}
-    container: ubuntu:26.04
+    container:
+      image: ubuntu:26.04
+      # split and csplit write 50 MB to /dev/shm.
+      options: --shm-size=512m
     timeout-minutes: 60
     strategy:
       fail-fast: false

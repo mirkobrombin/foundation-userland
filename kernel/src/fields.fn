@@ -100,8 +100,34 @@ methods Block {
 
     // Adds the same byte again and again.
     fn AddRun(&self, byte u8, times usize) void {
-        self.Reserve(times)
-        for step in 0..times { self.Push(byte) }
+        self.Reserve(times + 8)
+        // SAFETY: bounds: there is room for all of them and eight bytes more behind the count.
+        unsafe {
+            const target = self.items + self.count
+            if times > 64 { setMemory(target, byte, times) } else {
+                const word = u64.From(byte) * eachByte
+                var at usize = 0
+                while at < times {
+                    *pointerCast<*u64>(target + at) = word
+                    at += 8
+                }
+            }
+        }
+        self.count += times
+    }
+
+    // Makes the letters from a to z large, from a place to the end. Other letters stay.
+    fn MakeLarge(&self, from usize) void { self.turn(from, 97) }
+
+    // Makes the letters from A to Z small, from a place to the end. Other letters stay.
+    fn MakeSmall(&self, from usize) void { self.turn(from, 65) }
+
+    // Turns 26 letters into the ones of the other size, whose numbers differ in one bit.
+    fn turn(&self, from usize, first u8) void {
+        for at in from..self.count {
+            const byte = self[at]
+            if byte >= first && byte < first + 26 { self[at] = byte ^ 32 }
+        }
     }
 }
 

@@ -281,7 +281,7 @@ const badInput String = "invalid input"
 
 // Gets the bytes back. New lines may stand anywhere. Returns what is wrong, or nothing.
 fn decode(&out base.Writer, &from parts, way coding, skips bool) String {
-    const meanings = kernel.NewMeanings(way.all)
+    const meanings = kernel.NewMeanings(way.all, way.letters, way.bytes, way.kind == codeLowKey, way.kind == code16Key && !skips)
     var group = kernel.New()
     var last u8 = 0
     while out.Failed == 0 {
@@ -295,7 +295,7 @@ fn decode(&out base.Writer, &from parts, way coding, skips bool) String {
         }
         if way.kind == code64urlKey && !skips && hasOther(from.text) return badInput
         while from.at < len(from.text) {
-            if way.letters == 4 && group.IsEmpty() {
+            if group.IsEmpty() && len(from.text) - from.at >= way.letters {
                 from.at += out.Held.AddMeanings(from.text, from.at, len(from.text), meanings)
                 if from.at == len(from.text) { break }
             }

@@ -1,5 +1,7 @@
 package userland.kernel
 
+import std.array
+
 // Ranges that start from it count in usize.
 const none usize = 0
 
@@ -123,4 +125,277 @@ test "a crew does every share once" {
     const job = Together<Tripler>(9, $Tripler { done = Zeros(9) })
     for index in none..9 { expect(usize.From(job.done[index]) == index * 3) }
     expect(Cores() > 0)
+}
+
+test "additions keep the lowest bits" {
+    expect(Sum64(5, 7) == 12)
+    expect(Sum64(0xffffffffffffffff, 1) == 0)
+    expect(Sum64(0xffffffffffffffff, 0xffffffffffffffff) == 0xfffffffffffffffe)
+    expect(sum8(250, 5) == 255 && sum8(250, 6) == 0 && sum8(255, 255) == 254)
+}
+
+test "bytes are summed as one by one" {
+    for turn in none..70 {
+        const text = sample(turn * 37)
+        var sum u64 = 0
+        for byte in text { sum += u64.From(byte) }
+        expect(SumOf(text, 0, len(text)) == sum)
+    }
+}
+
+test "runs of one byte have their size" {
+    for size in none..90 {
+        var out = FromText("x")
+        out.AddRun(45, size)
+        out.Push(121)
+        expect(len(out) == size + 2 && out[size + 1] == 121)
+        for index in none..size { expect(out[index + 1] == 45) }
+    }
+}
+
+test "plain bytes stop where work starts" {
+    for turn in none..120 {
+        const text = sample(turn)
+        for from in none..len(text) + 1 {
+            var out = New()
+            const stop = AddPlain(&out, text, from, len(text), false)
+            var end = from
+            while end < len(text) && text[end] >= 14 { end += 1 }
+            expect(stop == end && out.Same(text.Part(from, end)))
+            var other = New()
+            const next = AddPlain(&other, text, from, len(text), true)
+            end = from
+            while end < len(text) && text[end] >= 14 {
+                if text[end] == 32 && (end + 1 == len(text) || text[end + 1] == 32 || text[end + 1] < 14) { break }
+                end += 1
+            }
+            expect(next == end && other.Same(text.Part(from, end)))
+        }
+    }
+}
+
+test "tabs become spaces" {
+    const widths [5]usize = [1, 3, 8, 11, 100]
+    for turn in none..90 {
+        const text = sample(turn * 3)
+        for each in widths {
+            var wanted = New()
+            var column usize = 0
+            for byte in text {
+                if byte == 9 {
+                    wanted.Push(32)
+                    column += 1
+                    while column % each != 0 {
+                        wanted.Push(32)
+                        column += 1
+                    }
+                    continue
+                }
+                wanted.Push(byte)
+                column = 0 if byte == 10 else column + 1
+            }
+            var out = New()
+            var place usize = 0
+            expect(AddSpread(&out, text, 0, len(text), each, &place) == len(text))
+            expect(place == column && out.Same(wanted))
+        }
+    }
+}
+
+test "parts are added from the last one" {
+    const text = FromText("one\ntwo\n\nthree")
+    var out = New()
+    var shown = len(text)
+    var limit = len(text)
+    expect(!AddTurned(&out, text, &shown, &limit, 10, false))
+    expect(out.Same(FromText("three\ntwo\n")) && shown == 4)
+    out.Clear()
+    shown = len(text)
+    limit = len(text)
+    expect(!AddTurned(&out, text, &shown, &limit, 10, true))
+    expect(out.Same(FromText("\nthree\n\ntwo")) && shown == 3)
+}
+
+test "marked bytes are left out" {
+    var gone = [false; 256]
+    gone[32] = true
+    gone[97] = true
+    for turn in none..60 {
+        var text = sample(turn)
+        var wanted = New()
+        for byte in text { if byte != 32 && byte != 97 { wanted.Push(byte) } }
+        text.Drop(gone)
+        expect(text.Same(wanted))
+    }
+}
+
+test "parts of a text are found and written" {
+    const text = FromText(" ab\tc  long part, twelve\n")
+    var spans = array.New<Span>()
+    expect(SplitBlanks(text, &spans))
+    expect(len(spans) == 5 && spans[0].From == 1 && spans[0].To == 3 && spans[4].To == 24)
+    var out = New()
+    AddSpans(&out, text, spans, 1, 58)
+    expect(out.Same(FromText(":ab:long:part,:twelve")))
+    spans.Clear()
+    expect(!SplitBlanks(FromText("a é"), &spans))
+    spans.Clear()
+    SplitAt(FromText(",a,,b"), 44, &spans)
+    expect(len(spans) == 4 && spans[0].To == 0 && spans[2].From == 3 && spans[2].To == 3)
+}
+
+test "lent texts change on their own" {
+    var loan = Lend(["one", "", "three and more than eight", "four"])
+    expect(len(loan.Texts) == 4 && loan.Texts[1].IsEmpty())
+    expect(loan.Texts[2].Same(FromText("three and more than eight")))
+    loan.Texts[0].Push(33)
+    loan.Texts[0].AddText(" and a longer end than there was room for")
+    loan.Texts[1].Push(120)
+    loan.Texts[2].Truncate(5)
+    loan.Texts[3].DropFirst(1)
+    expect(loan.Texts[0].Same(FromText("one! and a longer end than there was room for")))
+    expect(loan.Texts[1].Same(FromText("x")) && loan.Texts[2].Same(FromText("three")) && loan.Texts[3].Same(FromText("our")))
+    const nothing = Lend([])
+    expect(len(nothing.Texts) == 0)
+}
+
+test "a cut name of a loan ends where it was cut" {
+    var loan = Lend(["/./nothing", "/dev/null"])
+    loan.Texts[0].Truncate(2)
+    const facts = AboutName(Here, loan.Texts[0], true) else { panic("no facts") }
+    expect(facts.IsFolder())
+    const other = AboutName(Here, loan.Texts[1], true) else { panic("no facts") }
+    expect(other.Kind() == CharacterKind)
+}
+
+test "parts of all sizes are added and compared" {
+    const text = sample(90)
+    for size in none..70 {
+        for start in none..9 {
+            var part = FromText("start")
+            part.AddPart(text, start, start + size)
+            expect(len(part) == size + 5 && part[4] == 116)
+            for index in none..size { expect(part[index + 5] == text[start + index]) }
+            expect(Compare(part, 5, len(part), text, start, start + size) == 0)
+            for index in none..size {
+                const old = part[index + 5]
+                part[index + 5] = 255
+                expect(Compare(part, 5, len(part), text, start, start + size) > 0)
+                part[index + 5] = 1
+                expect(Compare(part, 5, len(part), text, start, start + size) < 0)
+                part[index + 5] = old
+            }
+            if size > 0 { expect(Compare(part, 5, len(part) - 1, text, start, start + size) < 0) }
+        }
+    }
+}
+
+test "equal bytes in a row become one" {
+    for marks in none..3 {
+        var joined = [false; 256]
+        if marks > 0 { joined[32] = true }
+        if marks > 1 { joined[97] = true }
+        for turn in none..90 {
+            for before in none..3 {
+                const last usize = 256 if before == 0 else (32 if before == 1 else 97)
+                var text = sample(turn)
+                var wanted = New()
+                var now = last
+                for byte in text {
+                    const place = usize.From(byte)
+                    if place != now { wanted.Push(byte) }
+                    now = place if joined[place] else 256
+                }
+                expect(text.Join(joined, last) == now)
+                expect(text.Same(wanted))
+            }
+        }
+    }
+}
+
+test "chosen lines are added until there is enough" {
+    const text = FromText("a\nsecond line\na third line of more than thirty two bytes\n\n")
+    const ends [4]usize = [2, 14, 57, 58]
+    const mixed [4]u64 = [3, 1, 0, 2]
+    const again [3]u64 = [1, 1, 1]
+    var out = New()
+    expect(AddChosen(&out, text, ends, mixed, 0, 1000) == 4)
+    expect(out.Same(FromText("\nsecond line\na\na third line of more than thirty two bytes\n")))
+    out.Clear()
+    expect(AddChosen(&out, text, ends, again, 0, 13) == 2)
+    expect(AddChosen(&out, text, ends, again, 3, 13) == 3)
+    expect(len(out) == 24)
+}
+
+test "blocks change places and parts move" {
+    var one = FromText("one")
+    var other = FromText("the other")
+    Swap(&one, &other)
+    expect(one.Same(FromText("the other")) && other.Same(FromText("one")))
+    one.MoveWithin(4, 9, 2)
+    expect(one.Same(FromText("thotherer")))
+    var loan = Lend(["lent"])
+    Swap(&loan.Texts[0], &other)
+    expect(other.Same(FromText("lent")) && loan.Texts[0].Same(FromText("one")))
+    other.Push(33)
+    expect(other.Same(FromText("lent!")))
+}
+
+test "sixteen numbers are read at once" {
+    const text = sample(300)
+    const halves = Halves(text, 3)
+    const words = Words(text, 5)
+    for index in none..16 {
+        expect(halves[index] == HalfAt(text, 3 + index * 4))
+        expect(words[index] == WordAt(text, 5 + index * 8))
+    }
+}
+
+test "long parts between bytes are found" {
+    for size in none..40 {
+        var text = New()
+        text.AddRun(98, size)
+        text.Push(44)
+        text.AddRun(98, 40 - size)
+        var spans = array.New<Span>()
+        SplitAt(text, 44, &spans)
+        expect(len(spans) == 2 && spans[0].To == size && spans[1].From == size + 1 && spans[1].To == 41)
+    }
+}
+
+test "a name moves, changes places or stays when the other is there" {
+    const place = f"/tmp/userland-names-${RandomNumber()}"
+    MakeFolder(Here, FromText(place), OwnerRights) else { panic("cannot make a folder") }
+    const one = place + "/one"
+    const two = place + "/two"
+    MakeLink(Here, FromText(one), FromText("first")) else { panic("cannot make a link") }
+    MakeLink(Here, FromText(two), FromText("second")) else { panic("cannot make a link") }
+    match RenameAs(Here, FromText(one), Here, FromText(two), OnlyNew) {
+        Ok: { panic("a name that is there was replaced") }
+        Err(code): { expect(code == Exists) }
+    }
+    RenameAs(Here, FromText(one), Here, FromText(two), BothWays) else { panic("the names did not change places") }
+    const now = LinkTarget(Here, FromText(one)) else { New() }
+    expect(now.Same(FromText("second")))
+    RenameAs(Here, FromText(one), Here, FromText(place + "/three"), OnlyNew) else { panic("the name did not move") }
+    for name in ["/two", "/three"] { discard Remove(Here, FromText(place + name), false) }
+    Remove(Here, FromText(place), true) else { panic("something is left in the folder") }
+}
+
+test "a day is turned into seconds in the zone that is set" {
+    SetZone(.Some(FromText("ABC-2")))
+    const local = LocalDay(1000000000) else { panic("no day") }
+    var day = local
+    expect(day.Year == 101 && day.Month == 8 && day.Date == 9 && day.Hour == 3 && day.Minute == 46)
+    expect(day.Ahead == 7200 && ZoneName(day).Same(FromText("ABC")))
+    const same = SecondsOf(&day) else { 0 }
+    expect(same == 1000000000)
+    // The 31st of September is the first of October.
+    day.Date = 31
+    const later = SecondsOf(&day) else { 0 }
+    expect(day.Date == 1 && day.Month == 9 && later == 1000000000 + 22 * 86400)
+    SetZone(.Some(FromText("UTC0")))
+    const other = LocalDay(1000000000) else { panic("no day") }
+    expect(other.Hour == 1 && other.Ahead == 0)
+    SetZone(.None)
 }

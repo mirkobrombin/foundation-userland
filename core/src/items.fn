@@ -196,15 +196,15 @@ methods Lister {
             return true
         }
         if kind == 0 return true
-        if kind == 0xa000 {
+        if kind == kernel.LinkKind {
             if self.Links == AllLinks && (self.Linked || self.Recurse || self.Signs != NoSigns || colors.On || self.FoldersFirst) return true
             return false
         }
         const colored = colors.On
-        if kind == 0x4000 {
+        if kind == kernel.FolderKind {
             return colored && (colors.Shows(Sticky) || colors.Shows(Open) || colors.Shows(OpenSticky))
         }
-        if kind == 0x8000 {
+        if kind == kernel.FileKind {
             if self.Signs == AllSigns return true
             return colored && (colors.Shows(Program) || colors.Shows(AsUser) || colors.Shows(AsGroup) ||
                 colors.Shows(ManyNames) || colors.Shows(Capable))
@@ -250,7 +250,7 @@ methods Lister {
             }
             _: { item.Time = found.Written }
         }
-        const capable = colors.On && item.Kind == 0x8000 && colors.Shows(Capable)
+        const capable = colors.On && item.Kind == kernel.FileKind && colors.Shows(Capable)
         if self.Format == LongLines || self.Context || capable {
             const device = found.Device()
             if device != self.bare { self.askAttributes(call, &files, &item, device, follow) }
@@ -331,13 +331,13 @@ methods Lister {
             self.tell(&call, &out, "cannot access ", name, code, 2)
             return
         }
-        if item.Kind == 0x4000 && !self.OnlyNames {
+        if item.Kind == kernel.FolderKind && !self.OnlyNames {
             files.Names.Truncate(start)
             self.folders.Push(item)
             self.later.Push(Later { Path = name.Copy() Given = true Closes = false })
             return
         }
-        if item.Kind == 0xa000 { self.askTarget(&call, &files, &out, colors, &item, &found, true) }
+        if item.Kind == kernel.LinkKind { self.askTarget(&call, &files, &out, colors, &item, &found, true) }
         files.Items.Push(item)
     }
 
@@ -376,7 +376,7 @@ methods Lister {
                     self.tell(&call, &out, "cannot access ", path, code, 1)
                 }
             }
-            if item.Kind == 0xa000 { self.askTarget(&call, &files, &out, colors, &item, &found, false) }
+            if item.Kind == kernel.LinkKind { self.askTarget(&call, &files, &out, colors, &item, &found, false) }
             files.Items.Push(item)
             if flows {
                 self.arrange(&call, &files)

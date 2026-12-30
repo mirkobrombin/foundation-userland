@@ -1,0 +1,303 @@
+package userland.base
+
+import std.array
+import userland.kernel
+
+// Dates as people write them: "2005-06-07 10:11 UTC", "next monday", "3 days ago", "@1118131860".
+
+// What a piece of the text is.
+const isEnd i32 = 0
+// Any other byte.
+const isByte i32 = 1
+const isNumber i32 = 2
+const isSigned i32 = 3
+const isDecimal i32 = 4
+const isSignedDecimal i32 = 5
+const isMonth i32 = 6
+const isDay i32 = 7
+const isUnit i32 = 8
+const isOrdinal i32 = 9
+const isShift i32 = 10
+const isAgo i32 = 11
+const isHalf i32 = 12
+// A zone, one in its summer time, one of this place, and the word that makes summer of a zone.
+const isZone i32 = 13
+const isSummerZone i32 = 14
+const isLocalZone i32 = 15
+const isSummer i32 = 16
+// The letter T, a zone too, stands between a date and a time.
+const isT i32 = 17
+
+// The units that a date is moved by.
+const byYears i64 = 0
+const byMonths i64 = 1
+const byDays i64 = 2
+const byHours i64 = 3
+const byMinutes i64 = 4
+const bySeconds i64 = 5
+
+struct piece {
+    kind i32
+    value i64 = 0
+    // How many digits a number has, or how many times a unit counts.
+    size i64 = 0
+    nanos i64 = 0
+}
+
+// Tables of words, each with its number behind it.
+const monthWords String = "JANUARY 1 FEBRUARY 2 MARCH 3 APRIL 4 MAY 5 JUNE 6 JULY 7 AUGUST 8 SEPTEMBER 9 OCTOBER 10 NOVEMBER 11 DECEMBER 12 SEPT 9 "
+const dayWords String = "SUNDAY 0 MONDAY 1 TUESDAY 2 WEDNESDAY 3 THURSDAY 4 FRIDAY 5 SATURDAY 6 TUES 2 WEDNES 3 THUR 4 THURS 4 "
+// The number is a hundred times the unit, and how often it counts.
+const unitWords String = "YEAR 1 MONTH 101 FORTNIGHT 214 WEEK 207 DAY 201 HOUR 301 MINUTE 401 MIN 401 SECOND 501 SEC 501 "
+const ordinalWords String = "LAST -1 THIS 0 NEXT 1 FIRST 1 THIRD 3 FOURTH 4 FIFTH 5 SIXTH 6 SEVENTH 7 EIGHTH 8 NINTH 9 TENTH 10 ELEVENTH 11 TWELFTH 12 "
+const shiftWords String = "YESTERDAY -1 TODAY 0 NOW 0 TOMORROW 1 "
+
+// Zones by their short names, in minutes ahead of UTC. Those of the second table are summer times, with the minutes of
+// the same zone in winter.
+const zoneWords String = "GMT 0 UT 0 UTC 0 WET 0 ART -180 BRT -180 NST -210 AST -240 CLT -240 EST -300 CST -360 MST -420 PST -480 AKST -540 HST -600 HAST -600 SST -720 WAT 60 CET 60 MET 60 MEZ 60 EET 120 CAT 120 SAST 120 EAT 180 MSK 180 IST 330 SGT 480 KST 540 JST 540 GST 600 NZST 720 "
+const summerWords String = "WEST 0 BST 0 BRST -180 NDT -210 ADT -240 CLST -240 EDT -300 CDT -360 MDT -420 PDT -480 AKDT -540 HADT -600 CEST 60 MEST 60 MESZ 60 EEST 120 MSD 180 NZDT 720 "
+
+// The number behind a word in a table, or nothing. With `short` the first three letters are enough, also with a point.
+fn numberIn(word kernel.Block, table String, short bool) Option<i64> {
+    const words = kernel.FromText(table)
+    const isShort = short && (len(word) == 3 || len(word) == 4 && word[3] == 46)
+    const size usize = 3 if isShort else len(word)
+    var at usize = 0
+    while at < len(words) {
+        const end = kernel.Find(words, at, len(words), 32)
+        const next = kernel.Find(words, end + 1, len(words), 32)
+        const isEqual = end - at == size || isShort && end - at > size
+        if isEqual && kernel.Compare(words, at, at + size, word, 0, size) == 0 {
+            const isBelow = words[end + 1] == 45
+            var number i64 = 0
+            for place in end + (2 if isBelow else 1)..next { number = number * 10 + i64.From(words[place] - 48) }
+            return .Some(0 - number if isBelow else number)
+        }
+        at = next + 1
+    }
+    .None
+}
+
+// The short names of the zone that this place has now and has had or will have within a year.
+struct localZones {
+    names array.Array<kernel.Block>
+    summers array.Array<i32>
+}
+
+fn noZones() localZones { localZones { names = array.New<kernel.Block>() summers = array.New<i32>() } }
+
+fn zonesAround(seconds i64) localZones {
+    var found = noZones()
+    for turn in 0..4 {
+        const later = plus(seconds, i64.From(turn) * 7776000) else { return found }
+        const day = kernel.LocalDay(later) else { return found }
+        const name = raised(kernel.ZoneName(day))
+        var isNew = !name.IsEmpty()
+        for index in 0..len(found.names) {
+            if found.names[index].Same(name) {
+                isNew = false
+                // The same name in summer and in winter tells neither.
+                if found.summers[index] != day.Summer { found.summers[index] = -1 }
+            }
+        }
+        if isNew {
+            found.names.Push($name)
+            found.summers.Push(day.Summer)
+        }
+    }
+    found
+}
+
+fn raised(word kernel.Block) kernel.Block {
+    var out = kernel.New()
+    for byte in word { out.Push(byte - 32 if byte >= 97 && byte <= 122 else byte) }
+    out
+}
+
+fn isLetter(byte u8) bool { byte >= 65 && byte <= 90 || byte >= 97 && byte <= 122 }
+
+fn isBlank(byte u8) bool { byte == 32 || byte >= 9 && byte <= 13 }
+
+fn nothing(kind i32) piece { piece { kind = kind } }
+
+fn plus(a i64, b i64) Option<i64> {
+    if b > 0 && a > 0x7fffffffffffffff - b return .None
+    if b < 0 && a < -0x7fffffffffffffff - 1 - b return .None
+    .Some(a + b)
+}
+
+fn times(a i64, b i64) Option<i64> {
+    if a == 0 || b == 0 return .Some(0)
+    if a == -0x7fffffffffffffff - 1 || b == -0x7fffffffffffffff - 1 {
+        if a == 1 || b == 1 return .Some(a * b)
+        return .None
+    }
+    const large = a if a > 0 else 0 - a
+    const other = b if b > 0 else 0 - b
+    if large > 0x7fffffffffffffff / other return .None
+    .Some(a * b)
+}
+
+// Cuts a text into pieces.
+struct cutter {
+    text kernel.Block
+    at usize
+    // The zones around this time are looked for when a word may be one of them.
+    now i64
+    knows bool
+    zones localZones
+
+    // The next piece, or nothing for a number that is too large.
+    fn next(&self) Option<piece> {
+        self.skip()
+        if self.at == len(self.text) return .Some(nothing(isEnd))
+        const byte = self.text[self.at]
+        if kernel.IsDigit(byte) return self.number(0)
+        if byte == 43 || byte == 45 {
+            self.at += 1
+            self.skip()
+            // A sign without a number means nothing.
+            if self.at == len(self.text) || !kernel.IsDigit(self.text[self.at]) return self.next()
+            return self.number(-1 if byte == 45 else 1)
+        }
+        if isLetter(byte) {
+            const start = self.at
+            while self.at < len(self.text) && (isLetter(self.text[self.at]) || self.text[self.at] == 46) { self.at += 1 }
+            return .Some(self.word(raised(self.text.Part(start, self.at))))
+        }
+        self.at += 1
+        .Some(piece { kind = isByte value = i64.From(byte) })
+    }
+
+    // Goes past blanks and past remarks in brackets, which may hold others.
+    fn skip(&self) void {
+        var depth usize = 0
+        while self.at < len(self.text) {
+            const byte = self.text[self.at]
+            if byte == 40 { depth += 1 } else {
+                if depth == 0 && !isBlank(byte) return
+                if byte == 41 { depth -= 1 }
+            }
+            self.at += 1
+        }
+    }
+
+    fn number(&self, sign i64) Option<piece> {
+        const start = self.at
+        var value i64 = 0
+        while self.at < len(self.text) && kernel.IsDigit(self.text[self.at]) {
+            const ten = times(value, 10) else { return .None }
+            const digit = i64.From(self.text[self.at] - 48)
+            const more = plus(ten, 0 - digit if sign < 0 else digit) else { return .None }
+            value = more
+            self.at += 1
+        }
+        const size = i64.From(self.at - start) else { return .None }
+        const point = self.at
+        const hasPoint = point + 1 < len(self.text) && (self.text[point] == 46 || self.text[point] == 44)
+        if !hasPoint || !kernel.IsDigit(self.text[point + 1]) {
+            return .Some(piece { kind = isNumber if sign == 0 else isSigned value = value size = size })
+        }
+        self.at += 1
+        var nanos i64 = 0
+        var digits = 0
+        var rest = false
+        while self.at < len(self.text) && kernel.IsDigit(self.text[self.at]) {
+            const digit = i64.From(self.text[self.at] - 48)
+            if digits < 9 { nanos = nanos * 10 + digit } else { if digit != 0 { rest = true } }
+            digits += 1
+            self.at += 1
+        }
+        while digits < 9 {
+            nanos *= 10
+            digits += 1
+        }
+        // The parts of a second always count upwards from the second below.
+        if sign < 0 && (nanos != 0 || rest) {
+            const below = plus(value, -1) else { return .None }
+            value = below
+            nanos = 1000000000 - nanos - (1 if rest else 0)
+        }
+        .Some(piece { kind = isDecimal if sign == 0 else isSignedDecimal value = value size = size nanos = nanos })
+    }
+
+    fn word(&self, word kernel.Block) piece {
+        if word.Same(kernel.FromText("AM")) || word.Same(kernel.FromText("A.M.")) return nothing(isHalf)
+        if word.Same(kernel.FromText("PM")) || word.Same(kernel.FromText("P.M.")) return piece { kind = isHalf value = 1 }
+        match numberIn(word, monthWords, true) {
+            Some(number): { return piece { kind = isMonth value = number } }
+            None: {}
+        }
+        match numberIn(word, dayWords, true) {
+            Some(number): { return piece { kind = isDay value = number } }
+            None: {}
+        }
+        match self.zone(word) {
+            Some(found): { return found }
+            None: {}
+        }
+        if word.Same(kernel.FromText("DST")) return nothing(isSummer)
+        const isMany = len(word) > 1 && word[len(word) - 1] == 83
+        const single = word.Part(0, len(word) - 1) if isMany else word.Copy()
+        match numberIn(single, unitWords, false) {
+            Some(number): { return piece { kind = isUnit value = number / 100 size = number % 100 } }
+            None: {}
+        }
+        match numberIn(word, ordinalWords, false) {
+            Some(number): { return piece { kind = isOrdinal value = number } }
+            None: {}
+        }
+        match numberIn(word, shiftWords, false) {
+            Some(number): { return piece { kind = isShift value = number } }
+            None: {}
+        }
+        if word.Same(kernel.FromText("AGO")) return nothing(isAgo)
+        if len(word) == 1 return letterZone(word[0])
+        // Zones may have points between their letters.
+        var plain = kernel.New()
+        for byte in word { if byte != 46 { plain.Push(byte) } }
+        if len(plain) < len(word) {
+            match self.zone(plain) {
+                Some(found): { return found }
+                None: {}
+            }
+        }
+        nothing(isByte)
+    }
+
+    fn zone(&self, word kernel.Block) Option<piece> {
+        match numberIn(word, "GMT 0 UT 0 UTC 0 ", false) {
+            Some(_): { return .Some(nothing(isZone)) }
+            None: {}
+        }
+        if !self.knows {
+            self.zones = $zonesAround(self.now)
+            self.knows = true
+        }
+        for index in 0..len(self.zones.names) {
+            if self.zones.names[index].Same(word) {
+                return .Some(piece { kind = isLocalZone value = i64.From(self.zones.summers[index]) })
+            }
+        }
+        match numberIn(word, zoneWords, false) {
+            Some(minutes): { return .Some(piece { kind = isZone value = minutes }) }
+            None: {}
+        }
+        match numberIn(word, summerWords, false) {
+            Some(minutes): { return .Some(piece { kind = isSummerZone value = minutes + 60 }) }
+            None: {}
+        }
+        .None
+    }
+}
+
+// The zones that soldiers name with one letter. J is this place.
+fn letterZone(letter u8) piece {
+    if letter == 74 return piece { kind = isLocalZone value = -1 }
+    if letter == 84 return piece { kind = isT value = -420 }
+    if letter == 90 return nothing(isZone)
+    const place = i64.From(letter)
+    if letter < 74 return piece { kind = isZone value = (place - 64) * 60 }
+    if letter < 78 return piece { kind = isZone value = (place - 65) * 60 }
+    piece { kind = isZone value = (77 - place) * 60 }
+}

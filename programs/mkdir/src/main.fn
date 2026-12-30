@@ -1,0 +1,10 @@
+package userland.program.mkdir
+
+import userland.base
+import userland.core
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("mkdir")
+    const code = core.Mkdir(&call, words)
+    base.Finish(&call, code, 1)
+}

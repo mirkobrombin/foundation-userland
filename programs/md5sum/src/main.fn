@@ -1,0 +1,10 @@
+package userland.program.md5sum
+
+import userland.base
+import userland.text
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("md5sum")
+    const code = text.Md5sum(&call, words)
+    base.Finish(&call, code, 1)
+}

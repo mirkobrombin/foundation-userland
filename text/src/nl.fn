@@ -306,9 +306,5 @@ fn addNlNumber(&out base.Writer, number i64, plan nlPlan) void {
 }
 
 fn addBlanks(&out base.Writer, count usize) void {
-    var left = count
-    while left > 0 {
-        out.Held.Push(32)
-        left -= 1
-    }
+    out.Held.AddRun(32, count)
 }

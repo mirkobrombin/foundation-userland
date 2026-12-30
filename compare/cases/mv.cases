@@ -1,0 +1,334 @@
+every: echo A>a; echo B>b; touch -d 2001-01-01 b; mkdir d e; echo DA>d/a; touch -d 2030-01-01 d/a; touch e/x
+mv a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv a c; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv a a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv a ./a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv a d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv a d/; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv d e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv e d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv d e/x; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv d a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv a e/x; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -T a d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -T d a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -T d e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -T e d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv d d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv d d/x; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv d d/d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv d/. e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv . e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv .. e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv d/ f; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv a/ f; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv a f/; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv none f; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -T a b c; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv a b c; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv a b none; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv a b d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -t d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -t none a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -t a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -t d a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -t d -T a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -v a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -v a d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -v d f; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -b a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -bv a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --backup=numbered a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --backup=x a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -S .o a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -bv a d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -bv e d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -bT e d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -bT d a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -bT a d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -n a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -nv a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -u a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -u b a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -uv b a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -u a d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --update=none a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --update=none-fail a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --update=all b a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --update=older b a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --update=bad b a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -bn a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -b --update=none a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -b --update=none-fail a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+echo y | mv -i a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+echo n | mv -i a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+echo n | mv -iv a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+echo n | mv -if a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+echo n | mv -fi a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+echo y | mv -in a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+echo n | mv -ni a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+echo n | mv -i a c; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+echo n | mv -i a d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+echo n | mv -i e d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+ln a h; mv a h; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+ln a h; mv -v a h; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+ln a h; mv -b a h; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+ln a h; mv -T a h; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+ln -s a l; mv l a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+ln -s a l; mv a l; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+ln -s a l; mv l l; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+ln -s d l; mv a l; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+ln -s d l; mv l/ f; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+ln -s d l; mv l d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+ln -s d l; mv d l; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+ln -s d l; mv -T e l; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+ln -s none l; mv a l; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --exchange a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --exchange -v a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --exchange d a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --exchange -T d a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --exchange a d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --no-copy a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --strip-trailing-slashes d/ c; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv a d/a b d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv a a d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -v a d/a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -v ./a b/../a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mkdir e/d; mv d e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mkdir e/d; touch e/d/y; mv d e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mkdir e/d; touch e/d/y; mv -v b d e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mkdir e/b; mv b e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+echo z>e/d; mv d e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --debug a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --debug a c; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -Z a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --context a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -x a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --bac a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+chmod 400 b; mv a b </dev/null; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+chmod 555 d; mv d/a x; chmod 755 d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+chmod 555 d; mv a d; chmod 755 d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+chmod 555 d; mv d x; chmod 755 d; chmod 755 x; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv "" a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -t "" a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv a none/x; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv a b/x; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv d a/x; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv d/a a/; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -fn a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -nf a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -b a a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -b a ./a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -f a a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+VERSION_CONTROL=numbered mv -b a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+VERSION_CONTROL=zz mv -b a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+SIMPLE_BACKUP_SUFFIX=.q mv -b a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -S /x -b a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+echo A>"b~"; mv -b "b~" b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -T d d/e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -v -T e f; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --update a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -t d d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv a b -t d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv a -v -- b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+ln a b2; ln a b3; mv -v a b2 b3 d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --no-clobber a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -u none b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --exchange a a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --exchange -b a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --exchange -u b a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --exchange -n a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+chmod 400 b; echo y | mv -i a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+chmod 400 b; echo n | mv -i a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+chmod 400 b; echo y | mv -fi a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mkdir e/d; echo y | mv -i d e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mkdir e/d; echo n | mv -i d e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mkdir e/d; mv -n d e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mkdir e/d; mv -u d e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mkdir e/d; touch -d 2040-01-01 e/d; mv -u d e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mkdir e/d; mv --update=none-fail d e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mkdir e/d; echo n | mv -bi d e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mkdir e/d; mv -bv d e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mkdir e/d; touch e/d/y; mv -bv d e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --debug -n a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --debug -u b a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --debug --update=none a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+echo n | mv --debug -i a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+ln -s a l; mv -b l a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+ln -s a l; mv -b a l; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+ln -s a l; mv -bT a l; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+ln a h; mv -bv a h; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+ln a h; mv -f a h; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+ln a h; mv -n a h; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+ln a h; mv -u a h; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+ln a h; echo n | mv -i a h; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+ln a h; mv --update=none-fail a h; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -n a a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -u a a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+echo n | mv -i a a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --update=none-fail a a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+echo n | mv -i d a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -n d a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -u d a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+echo n | mv -iT a d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -nT a d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -uT a d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -v a a d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -v a none b d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+echo y | mv -iv a b d 2>/dev/null; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -b --backup=none a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --backup=off a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --exchange -Tv d e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --exchange a d/a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+echo n | mv --exchange -i a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+echo y | mv --exchange -i a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --exchange --update=none a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --exchange --update=none-fail a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --exchange none a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --exchange --no-copy a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --exchange --backup=none a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -v a a/; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv a/ b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv a/; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv d/a/ b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -T a b/; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -T d a/; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -T d e/; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -T d/ e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+rm e/x; mv -T d e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+rm e/x; mv -Tv d/ e/; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mkdir -p e/d/z; mv e/d .; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mkdir -p e/a; mv e/a .; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -t d ""; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv "" d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+ln -s l l; mv a l; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+ln -s l l; mv l b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+ln -s l l; mv a l/x; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+ln -s l l; mv -t l a; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+ln -s d l; mv -t l b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -t d/ b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -t d/. b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -v -t d/. b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv b d/.; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -v b d//; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -v ./b .//d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -v d/a .; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -v d/a ./; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -v b/ d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -v d/// e//; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --strip-trailing-slashes -v d/// e//; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --verb a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --no a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --no-t a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -it; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --suffix; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --suffix=.z a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --suffix= a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --backup=nil -S .z a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --backup= a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --backup=numb a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --backup=n a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+touch b.~1~ b.~7~; mv -bv a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+touch b.~1~ b.~7~; mv --backup=t -v a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+touch b.~1~; mv --backup=never -v a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -v "a" $'n\nl'; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -v a "it's"; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+chmod 000 d; mv b d; chmod 755 d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+chmod 000 d; mv d/a b; chmod 755 d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+chmod 000 d; mv b d/z; chmod 755 d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+chmod 000 d; mv -t d a; chmod 755 d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+chmod 000 d; mv a b d; chmod 755 d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+chmod 000 a; mv a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+POSIXLY_CORRECT=1 mv a b -v; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -Z -v a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --context=x a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --exchange -b a b; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -bn -T a b c; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -bn; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -S; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+touch d/b; mv -v b d/b e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -v b ./b d; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -v d/a a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -bv a d/a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv --backup=t -v a d/a e; ls e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+echo y | mv -iv a d/a e 2>/dev/null; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -nv a d/a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -uv a d/a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mkdir g g/d; mv -v d g/d e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -v d/a d e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mv -v d d/a e; echo $?; find . -printf '%p %y %n %l\n' | sort; cat a b c d/a 2>/dev/null
+mkdir z0; cd z0; echo a >a; ln -s a l; mv l a; echo $?; chmod -R u+rwX .; cd ..; mkdir z1; cd z1; echo a >a; ln a h; ln -s a l; mv l a; echo $?; chmod -R u+rwX .; cd ..; mkdir z2; cd z2; echo a >a; ln a h; ln -s a l; mv l h; echo $?; chmod -R u+rwX .; cd ..
+mkdir z0; cd z0; echo a >a; ln a h; ln -s a l; mv -f l h; echo $?; chmod -R u+rwX .; cd ..; mkdir z1; cd z1; echo a >a; ln a h; ln -s a l; echo y | mv -i l h; echo $?; chmod -R u+rwX .; cd ..; mkdir z2; cd z2; echo a >a; ln a h; ln -s a l; echo y | mv -i l a; echo $?; chmod -R u+rwX .; cd ..
+mkdir z0; cd z0; echo a >a; ln a h; ln -s a l; mv -b l a; echo $?; chmod -R u+rwX .; cd ..; mkdir z1; cd z1; echo a >a; ln a h; ln -s a l; mv -b l h; echo $?; chmod -R u+rwX .; cd ..; mkdir z2; cd z2; echo a >a; mkdir d; ln a d/h; ln -s a l; mv l d/h; echo $?; chmod -R u+rwX .; cd ..
+mkdir z0; cd z0; echo a >a; mkdir d; ln a d/h; ln -s ../a d/l; mv d/l a; echo $?; chmod -R u+rwX .; cd ..; mkdir z1; cd z1; echo a >a; mkdir d; ln a d/h; ln -s ../a d/l; mv d/l d/h; echo $?; chmod -R u+rwX .; cd ..; mkdir z2; cd z2; echo a >a; mkdir d; ln a d/h; ln -s h d/l; mv d/l d/h; echo $?; chmod -R u+rwX .; cd ..
+mkdir z0; cd z0; echo a >a; mkdir d; ln a d/h; ln -s h d/l; mv d/l a; echo $?; chmod -R u+rwX .; cd ..; mkdir z1; cd z1; echo a >a; mkdir d; ln a d/h; ln -s h d/l; ln -s d/l m; mv m a; echo $?; chmod -R u+rwX .; cd ..; mkdir z2; cd z2; echo a >a; mkdir d; ln a d/h; ln -s h d/l; ln -s d/l m; mv m d/h; echo $?; chmod -R u+rwX .; cd ..
+mkdir z0; cd z0; echo a >a; ln -s a l; ln -s l m; mv m a; echo $?; chmod -R u+rwX .; cd ..; mkdir z1; cd z1; echo a >a; ln -s a l; ln -s l m; mv m l; echo $?; chmod -R u+rwX .; cd ..; mkdir z2; cd z2; echo a >a; ln -s a l; ln -s a m; mv m l; echo $?; chmod -R u+rwX .; cd ..
+mkdir z0; cd z0; echo a >a; ln -s a l; ln -s l m; mv l m; echo $?; chmod -R u+rwX .; cd ..; mkdir z1; cd z1; echo a >a; ln a h; ln -s a l; mv a l; echo $?; chmod -R u+rwX .; cd ..; mkdir z2; cd z2; echo a >a; mkdir d; ln -s a l; mv l d; mv d/l ./a; echo $?; chmod -R u+rwX .; cd ..
+mkdir z0; cd z0; mkdir e d; echo a >d/l; chmod 500 e; mv -b -T e d/l; echo $?; chmod -R u+rwX .; cd ..; mkdir z1; cd z1; mkdir e d; ln -s a d/l; chmod 500 e; mv -b -T e d/l; echo $?; chmod -R u+rwX .; cd ..; mkdir z2; cd z2; mkdir e d g; mkdir d/l; chmod 500 e; mv -b -T e d/l; echo $?; chmod -R u+rwX .; cd ..
+mkdir z0; cd z0; mkdir e d; echo a >d/l; chmod 500 e; mv -b e d/l; echo $?; chmod -R u+rwX .; cd ..; mkdir z1; cd z1; mkdir e d; echo a >d/l; chmod 700 e; mv -b -T e d/l; echo $?; chmod -R u+rwX .; cd ..; mkdir z2; cd z2; mkdir d e e/d; mv -b d/. e; echo $?; chmod -R u+rwX .; cd ..
+mkdir z0; cd z0; mkdir d e e/d; mv -b d/.. e; echo $?; chmod -R u+rwX .; cd ..; mkdir z1; cd z1; mkdir d e; echo 1 >d/x; mkdir d/r; echo 2 >r; chmod 500 d; mv -b d/x r; echo $?; chmod -R u+rwX .; cd ..; mkdir z2; cd z2; mkdir d e; echo 1 >x; echo 2 >d/x; chmod 500 d; mv -b x d; echo $?; chmod -R u+rwX .; cd ..
+mkdir z0; cd z0; mkdir d e; mv d/.. e; echo $?; chmod -R u+rwX .; cd ..; mkdir z1; cd z1; mkdir d e; mv -b d/.. e; echo $?; chmod -R u+rwX .; cd ..; mkdir z2; cd z2; mkdir d e; mv -b d/. d; echo $?; chmod -R u+rwX .; cd ..
+mkdir z0; cd z0; mkdir d e; mv d/. d; echo $?; chmod -R u+rwX .; cd ..; mkdir z1; cd z1; mkdir d e e/d; mv d/. e; echo $?; chmod -R u+rwX .; cd ..; mkdir z2; cd z2; mkdir d e; echo 1 >e/a; mv -b d -T d; echo $?; chmod -R u+rwX .; cd ..
+mkdir z0; cd z0; mkdir d e; ln -s d k; mv -b -T d k; echo $?; chmod -R u+rwX .; cd ..; mkdir z1; cd z1; mkdir d e; mv -b -T d ./d; echo $?; chmod -R u+rwX .; cd ..; mkdir z2; cd z2; mkdir d e; mv -b -T d/. d; echo $?; chmod -R u+rwX .; cd ..
+mkdir z0; cd z0; mkdir d e; mv -b -T d d/.; echo $?; chmod -R u+rwX .; cd ..; mkdir z1; cd z1; mkdir d e; mv --backup=numbered d/. e; echo $?; chmod -R u+rwX .; cd ..; mkdir z2; cd z2; mkdir d e; mv -b . e; echo $?; chmod -R u+rwX .; cd ..
+mkdir z0; cd z0; mkdir d e; mv -b .. e; echo $?; chmod -R u+rwX .; cd ..; mkdir z1; cd z1; mkdir d e; mv -b d/./ e; echo $?; chmod -R u+rwX .; cd ..; mkdir z2; cd z2; echo a >a; mkdir d; ln a d/h; ln -s $PWD/a l; mv l a; echo $?; chmod -R u+rwX .; cd ..
+mkdir z0; cd z0; echo a >a; mkdir d; ln a d/h; ln -s d/../a l; mv l a; echo $?; chmod -R u+rwX .; cd ..; mkdir z1; cd z1; echo a >a; mkdir d; ln a d/h; ln -s a l; mv l ./a; echo $?; chmod -R u+rwX .; cd ..; mkdir z2; cd z2; echo a >a; mkdir d; ln a d/h; ln -s d k; ln -s d/h l; mv l k/h; echo $?; chmod -R u+rwX .; cd ..
+mkdir z0; cd z0; echo a >a; mkdir d; ln a d/h; ln -s d k; ln -s k/h l; mv l d/h; echo $?; chmod -R u+rwX .; cd ..; mkdir z1; cd z1; echo a >a; mkdir d; ln a d/h; ln -s h d/a; mv d/a .; echo $?; chmod -R u+rwX .; cd ..
+mkdir z0; cd z0; mkdir d; mv -t d d d/; echo $?; chmod -R u+rwX .; cd ..; mkdir z1; cd z1; mkdir d; mv -t d d ./d d; echo $?; chmod -R u+rwX .; cd ..; mkdir z2; cd z2; mkdir d; mv -t d d d/. d; echo $?; chmod -R u+rwX .; cd ..
+mkdir z0; cd z0; mkdir d; mv -b -t d d d; echo $?; chmod -R u+rwX .; cd ..; mkdir z1; cd z1; mkdir d; mv -f -t d d d; ls d; echo $?; chmod -R u+rwX .; cd ..; mkdir z2; cd z2; mkdir d; mv -n -t d d d; ls d; echo $?; chmod -R u+rwX .; cd ..
+mkdir z0; cd z0; mkdir d; mv -v -i -t d d d; ls d; echo $?; chmod -R u+rwX .; cd ..; mkdir z1; cd z1; mkdir d d/d; mv -t d d d; ls d; echo $?; chmod -R u+rwX .; cd ..; mkdir z2; cd z2; mkdir d d/d; touch d/d/x; mv -t d d d; ls d; echo $?; chmod -R u+rwX .; cd ..
+mkdir z0; cd z0; mkdir d d/d; touch d/d/x; mv -b -t d d d; ls d; echo $?; chmod -R u+rwX .; cd ..; mkdir z1; cd z1; mkdir d d/d; touch d/d; mv -n -t d d d; ls d; echo $?; chmod -R u+rwX .; cd ..; mkdir z2; cd z2; mkdir d; touch d/d; mv -t d d d; ls d; echo $?; chmod -R u+rwX .; cd ..
+mkdir z0; cd z0; mkdir d; touch d/d; mv -b -t d d d; ls d; echo $?; chmod -R u+rwX .; cd ..; mkdir z1; cd z1; mkdir d; ln -s d l; mv -t d d l/ d; ls d; echo $?; chmod -R u+rwX .; cd ..; mkdir z2; cd z2; mkdir d; ln -s d l; mv -t l d d; ls d; echo $?; chmod -R u+rwX .; cd ..
+mkdir z0; cd z0; mkdir d d/e; mv -t d/e d d d; ls d; echo $?; chmod -R u+rwX .; cd ..; mkdir z1; cd z1; mkdir d d/e; mv -t d/e d d/e d/; ls d; echo $?; chmod -R u+rwX .; cd ..; mkdir z2; cd z2; mkdir d d/e; mv -t d/e d d/e d d/e; ls d; echo $?; chmod -R u+rwX .; cd ..
+mkdir z0; cd z0; mkdir d d/e; mv -t d/e d/e d d/e; ls d; echo $?; chmod -R u+rwX .; cd ..; mkdir z1; cd z1; mkdir d a; mv -t d d a d; ls d; echo $?; chmod -R u+rwX .; cd ..; mkdir z2; cd z2; mkdir d; mv --strip-trailing-slashes -t d d/ d/; echo $?; chmod -R u+rwX .; cd ..
+mkdir z0; cd z0; mkdir d; mv -T d d d; echo $?; chmod -R u+rwX .; cd ..; mkdir z1; cd z1; mkdir d; mv --no-copy -t d d d; echo $?; chmod -R u+rwX .; cd ..; mkdir z2; cd z2; mkdir d; mv --update=none-fail -t d d d; echo $?; chmod -R u+rwX .; cd ..
+mkdir z0; cd z0; mkdir d; ln -s . d/k; mv -t d/k d d; echo $?; chmod -R u+rwX .; cd ..
+every: O=$(mktemp -d /dev/shm/mvXXXXXX); ln -s $O o; echo A>a; chmod 640 a; touch -d 2001-01-01 a; mkdir d; echo DA>d/a; ln d/a d/b; ln -s a d/l; mkfifo d/p; mkdir d/e; chmod 750 d/e; touch -d 2002-01-01 d/e; touch -d 2003-01-01 d; touch start
+{ mv a o; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ mv -v a o; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ mv -v d o; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ mv -v a o/b; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ echo B>o/a; mv -v a o; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ echo B>o/a; mv -bv a o; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ mkdir o/a; mv a o; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ mkdir o/d; mv -v d o; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ mkdir o/d; touch o/d/x; mv -v d o; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ echo x>o/d; mv d o; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ echo x>o/d; mv -b d o; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ mv --no-copy a o; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ mv --no-copy d o; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ echo B>o/a; mv --exchange a o/a; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ ln -s none s; mv -v s o; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ ln -s none s; echo B>o/s; mv -v s o; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ mkfifo p; mv -v p o; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ ln a h; mv -v a h o; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ ln a h; mv -v a h d o; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ chmod 555 o/.; mv a o; chmod 755 o/.; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ chmod 555 d; mv d/a o; chmod 755 d; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ chmod 555 d; mv -v d o; chmod 755 d; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ chmod 000 a; mv -v a o; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ chmod 000 d/e; mv -v d o; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ touch d/e/x; chmod 555 d/e; mv -v d o; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ echo n | mv -i a o; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ echo B>o/a; echo n | mv -i a o; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ echo B>o/a; echo y | mv -iv a o; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ echo B>o/a; mv -n a o; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ echo B>o/a; mv -u a o; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ mv --debug a o; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ mv --debug d o; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ cd d; mv . ../o; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ mv a o/none/x; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ mv d o/none/x; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ mv a o/x/; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ echo B>o/a; chmod 000 o/a; mv -v a o </dev/null; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ ln -s /none o/a; mv -v a o; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ ln -s $PWD/a o/a; mv -v a o; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ mkdir d/f; ln a d/f/a2; mv -v d a o; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ mv d/a d/b o; stat -c %h o/a; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ mkdir g; ln d/a g/z; mv -v d g o; stat -c %h o/g/z; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ mv -T d o/new; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ mv -f d o; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ mkdir o/d; echo k>o/d/a; mv -v d o; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o
+{ mkdir -p o/d/a; mv -v d o; echo $?; } 2>&1 | sort; echo $?; find . o/ -printf '%p %y %n %m %l %Ts\n' | awk '{if ($NF > 1500000000) $NF = "now"; print}' | grep -v '^./o ' | sort; chmod -R u+rwx $O; rm -rf $O o

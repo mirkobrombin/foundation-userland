@@ -1,0 +1,40 @@
+every: seq 25 >f; printf 'a b\nc d\ne f' >g
+split f; ls; wc -l x*; echo $?; split -l10 f; wc -l x*; echo $?; split -l 10 f y; ls; echo $?; split -10 f; ls; echo $?; split -b 20 f; wc -c x*; echo $?; split -b 1k f; ls; echo $?
+split -C 10 f; wc -c x*|tail -3; head x* | head -20; echo $?; split -C 2 f; ls | head -3; cat x* | cmp - f; echo $?; split -n 3 f; wc -c x*; echo $?; split -n l/3 f; wc -l x*; echo $?; split -n r/3 f; head x*; echo $?; split -n 2/3 f; echo $?
+split -n l/2/3 f; echo $?; split -n r/2/3 f; echo $?; split -n 4/3 f; echo $?; split -n 0 f; echo $?; split -n x f; echo $?; split -n l/x f; echo $?
+split -n 0/3 f; echo $?; split -n q/3 f; echo $?; split -a 1 -l 1 f; ls | wc -l; echo $?; split -a 1 -l 1 f; echo $?; ls x* | wc -l; echo $?; seq 40 | split -a 1 -l 1; ls | wc -l; echo $?; split -a 3 -l 10 f; ls; echo $?
+split -a 0 -l 1 f; ls | tail -2; echo $?; split -a x f; echo $?; seq 700 | split -l 1; ls | tail -2; ls | wc -l; echo $?; split -d -l 5 f; ls; echo $?; split -x -l 1 f; ls; echo $?; seq 100 | split -d -l1; ls | tail -12 | tr '\n' ' '; echo $?
+split --numeric-suffixes=5 -l 10 f; ls; echo $?; split --numeric-suffixes=x f; echo $?; split --additional-suffix=.txt -l 10 f; ls; echo $?; split --additional-suffix=a/b f; echo $?; split -e -n 30 g; ls | wc -l; echo $?; split -n 30 g; ls | wc -l; echo $?
+split --verbose -l 10 f; echo $?; split --filter='wc -l; echo $FILE' -l 10 f; echo $?; split --filter='exit 3' -l 10 f; echo $?; split --filter='cat' -n l/2 g; echo $?; split -t ' ' -l 1 g; ls; cat xab; echo $?; split -t '\0' -l1 g; ls; echo $?
+split -t ab g; echo $?; split -t '' g; echo $?; split -l 0 f; echo $?; split -l x f; echo $?; split -b x f; echo $?; split -b 0 f; echo $?
+split -l 1 -b 1 f; echo $?; split -C x f; echo $?; split -u -n r/2 f; ls; echo $?; split none; echo $?; split .; echo $?; split f a b; echo $?
+split f none/x; echo $?; split - <f; ls; echo $?; split </dev/null; ls; echo $?; split -n 3 </dev/null; ls; echo $?; seq 10 | split -n 3; wc -c x*; echo $?; seq 10 | split -n l/3; wc -c x*; echo $?
+split -b 1kB f; ls; echo $?; split --bytes=20 --suffix-length=4 f p; ls; echo $?; split -l 1 -a 1 --numeric-suffixes=20 f; ls; echo $?; split -l 10 -a 2 --numeric-suffixes=99 f; ls; echo $?; split -n 3 --numeric-suffixes=99 f; ls; echo $?; split -n 200 f; ls | tail -1; echo $?
+split -l 10 f f; ls; echo $?; split -10 -5 f; echo $?; split -5 -l 3 f; echo $?; split -l 99999999999999999999999 f; ls; echo $?; split -b 1x f; echo $?; split -n 3x f; echo $?
+split -n '' f; echo $?; split -h; echo $?; split -l 1 -a 1 f x/; echo $?; split <&-; echo $?; split --line-bytes=6 g; head x*; echo $?
+every: seq 25 >f; printf 'a b\nc d\ne f' >g; printf '12345678901234567890' >h; printf 'aaaaaaaaaaaaaaa\nbb\nc\n\ndddddddddddd\ne' >k
+split -n 3 h; wc -c x*; echo $?; split -n 7 h; wc -c x* | tr '\n' ' '; echo $?; split -n 2/3 h; echo $?; split -n 3/3 h; echo $?; split -n l/4 k; head x*; echo $?; split -n l/7 k; wc -c x* | tr '\n' ' '; echo $?
+split -n l/3/4 k; echo $?; split -e -n l/7 k; wc -c x* | tr '\n' ' '; echo $?; split -e -n r/9 k; wc -c x* | tr '\n' ' '; echo $?; split -n r/9 k; wc -c x* | tr '\n' ' '; echo $?; split -e -n 30 h; ls | tail -1; echo $?; split -C 5 k; wc -c x* | tr '\n' ' '; echo $?
+split -C 16 k; wc -c x* | tr '\n' ' '; echo $?; split -C 4 k; wc -c x* | tr '\n' ' '; echo $?; split -C 1 k; wc -c x* | wc -l; echo $?; split -C 20 k; wc -c x* | tr '\n' ' '; echo $?; split --verbose -n 3 h; echo $?; split --verbose -n l/3 k; echo $?
+split --verbose -n r/3 k; echo $?; split --verbose -n 2/3 h; echo $?; split --verbose --filter='wc -c' -b 8 h; echo $?; split --verbose -l 10 f ./x; echo $?; split --verbose -l 10 f 'a b'; echo $?; cp h xaa; split -b 8 xaa; echo $?
+cp h xab; split -b 8 xab; ls; echo $?; cp h xab; split -b 8 <xab; echo $?; split -a 5 -n 3 h; ls; echo $?; split -a 1 -n 30 h; echo $?; split -a 1 -n 26 h; ls | wc -l; echo $?; split -n 27 h; ls | tail -1; echo $?
+split -n 677 h; ls | tail -1; echo $?; split -d -n 101 h; ls | tail -1; echo $?; split -d -a 1 -n 11 h; echo $?; split -x -n 257 h; ls | tail -1; echo $?; split --numeric-suffixes=5 -n 3 h; ls; echo $?; split --numeric-suffixes=98 -n 3 h; ls; echo $?
+split --numeric-suffixes=100 -n 3 h; ls; echo $?; split --numeric-suffixes=100 -b 8 h; ls; echo $?; split --numeric-suffixes=100 -a 2 -b 8 h; ls; echo $?; split --hex-suffixes=g h; echo $?; split --hex-suffixes=FF -b 8 h; ls; echo $?; split --numeric-suffixes=-1 h; echo $?
+split --numeric-suffixes= h; ls; echo $?; split --numeric-suffixes=007 -b 8 h; ls; echo $?; split -d5 h; echo $?; split -a 2 -a 3 -b 8 h; ls; echo $?; split -a '' h; echo $?; split -a -1 h; echo $?
+split -a 99999999999999999999 h; echo $?; split -a 300 h; echo $?; split -b 8 h $(printf 'a%.0s' $(seq 300)); echo $?; split -b 1b h; echo $?; split -b 1w h; ls; echo $?; split -b 1c h; echo $?
+split -b 1KiB h; ls; echo $?; split -b 99999999999999999999 h; ls; echo $?; split -b -1 h; echo $?; split -b 8 -b 9 h; echo $?; split -n 2 -n 3 h; echo $?; split -n 2 -b 3 h; echo $?
+split -C 2 -l 3 h; echo $?; split -5 -6 h; echo $?; split -56 h; ls; echo $?; split -5l h; echo $?; split -0 h; echo $?; split -5 6; echo $?
+split -5 -a2 h; ls; echo $?; split -l5 -6 h; echo $?; split -a2 -5 h; ls; echo $?; split -n h; echo $?; split -n 1/ h; echo $?; split -n /3 h; echo $?
+split -n l h; echo $?; split -n l/ h; echo $?; split -n r/1/ h; echo $?; split -n l/2/3/4 h; echo $?; split -n -3 h; echo $?; split -n 1/99999999999999999999 h; echo $?
+split -n 1K h; echo $?; split -n ' 3' h; ls; echo $?; split -n +3 h; ls; echo $?; split -t x -t y h; echo $?; split -t x -t x h; ls; echo $?; split -t '\\' h; echo $?
+split -t '\n' h; echo $?; split -t 5 -l 1 h; head x*; echo $?; split -t 5 -n l/2 h; head x*; echo $?; split -t 0 -C 7 h; head x*; echo $?; split --filter=x -n 2/3 h; echo $?; split --filter=x -n r/2/3 h; echo $?
+split --filter='cat >$FILE.z' -b 8 h; ls; echo $?; split --filter=false -b 8 h; echo $?; split --filter=true -b 8 h; echo $?; seq 100000 | split --filter='head -1' -l 50000; echo $?; split --filter='kill -9 $$' -b 8 h; echo $?; split --filter='kill -TERM $$' -b 8 h; echo a; echo $?
+split -n 2/3 </dev/null; echo $?; split -n 2/3 none; echo $?; split -n 2 .; echo $?; split -b 8 .; echo $?; mkdir xaa; split h; echo $?; mkdir xab; split -b 8 h; ls; echo $?
+split -b 8 h /dev/full; echo $?; ln -s /dev/full xaa; split h; echo $?; split h - ; ls; echo $?; split -- h -x; ls; echo $?; cat h | split -n 2/3; echo $?; cat k | split -n l/2/4; echo $?
+cat k | split -n r/2/4; echo $?; cat h | split -n 0/3; echo $?; split --verbose h y z; echo $?; split --additional-suffix= -b 8 h; ls; echo $?; split --additional-suffix=.a -d -b 8 h ./q; ls; echo $?; split --li 3 h; echo $?
+split --line=3 h; echo $?; split --lines=3 h;ls; echo $?; split -u -b 8 h; ls; echo $?; split -u h; ls; echo $?; split -n r/2/3 h; echo $?; split -n 25/30 h; echo $?
+split -n 5/30 h; echo $?; split -e -n 5/30 h; echo $?
+seq 60000 >n; split -C 65536 n; wc -c x*; cat x* | cmp - n; echo $?; rm x*; split -C 70001 n; wc -c x*; cat x* | cmp - n; rm x*; head -c 131072 n >e; split -C 65536 e; wc -c x*; rm x*; head -c 131073 n >e; split -C 65536 e; wc -c x*; cat x* | cmp - e
+seq 60000 | tr -d '\n' >n; split -C 65536 n; wc -c x*; rm x*; (seq 30000 | tr -d '\n'; seq 40000) >n; split -C 66000 n; wc -c x*; cat x* | cmp - n; rm x*; (seq 40000; seq 30000 | tr -d '\n') >n; split -C 66000 n; wc -c x*; cat x* | cmp - n
+seq 60000 >n; (read a; head -c 5 >h; split -C 80000) <n; wc -c x*; rm x*; (split -C 80000; cat) <n; wc -c x*; rm x*; split -t 7 -C 80000 n; wc -c x*; tail -c 3 xaa; rm x*; split -C 65535 n; wc -c x*; rm x*; cat n | split -C 80000; wc -c x*; rm x*; split -C 80000 --filter='wc -c' n; split -C 65536 -a 1 --verbose n; echo $?
+(seq 20000; head -c 65536 /dev/zero | tr '\0' a; echo; seq 20000) >n; split -C 65536 n; wc -c x*; cat x* | cmp - n; rm x*; split -C 65537 n; wc -c x*; cat x* | cmp - n; rm x*; head -c 65536 /dev/zero | tr '\0' a >n; echo >>n; split -C 65536 n; wc -c x*; rm x*; printf x >>n; split -C 65537 n; wc -c x*

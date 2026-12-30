@@ -1,0 +1,10 @@
+package userland.program.chmod
+
+import userland.base
+import userland.core
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("chmod")
+    const code = core.Chmod(&call, words)
+    base.Finish(&call, code, 1)
+}

@@ -1,7 +1,12 @@
 package userland.kernel
 
+// The C library reads the clock from memory that the system shares, which needs no call.
+extern c fn readClock(clock i32, into *Moment) i32 as clock_gettime
 extern c fn readZone() void as tzset
 extern c fn localTime(seconds *const i64, into *Day) *Day as localtime_r
+extern c fn secondsOf(day *Day) i64 as mktime
+extern c fn setVariable(name *const u8, value *const u8, over i32) i32 as setenv
+extern c fn dropVariable(name *const u8) i32 as unsetenv
 extern c fn timeText(into *u8, most usize, format *const u8, day *const Day, language *void) usize as strftime_l
 
 // A moment in the time of a place, as struct tm of the C library has it.
@@ -22,14 +27,14 @@ struct Day {
     // Seconds that the place is ahead of UTC.
     Ahead i64
     // Where the C library keeps the short name of the zone.
-    Zone usize
+    Zone *const u8
 }
 
 fn Now() Moment {
     var now = Moment { Seconds = 0 Nanos = 0 Spare = 0 }
     // SAFETY: abi: struct timespec is two numbers of eight bytes. The second fits in the first half here,
     // since it is below a thousand million.
-    unsafe { discard syscall("clock_gettime", 0, addressOf(now)) }
+    unsafe { discard readClock(0, addressOf(now)) }
     now
 }
 
@@ -39,10 +44,51 @@ fn OpenZone() void {
     unsafe { readZone() }
 }
 
+// Makes a place the time zone of this process, with a word like Europe/Rome or CET-1CEST. None stands for the
+// zone of the system.
+fn SetZone(zone Option<Block>) void {
+    // SAFETY: abi: both texts end in a zero, and the C library copies them.
+    unsafe {
+        match zone {
+            Some(name): {
+                const text = ended(name)
+                discard setVariable(cString("TZ"), text.items, 1)
+            }
+            None: { discard dropVariable(cString("TZ")) }
+        }
+        readZone()
+    }
+}
+
+// The seconds of a day and hour in the time zone of the user. The day becomes the one that this moment has, so a
+// 31 June is the first of July. Nothing for a year that is too far away.
+fn SecondsOf(&day Day) Option<i64> {
+    // Stays as it is when there is no such moment.
+    day.WeekDay = -1
+    // SAFETY: abi: the structure has the layout of the C library.
+    unsafe {
+        const seconds = secondsOf(addressOf(day))
+        if day.WeekDay < 0 return .None
+        return .Some(seconds)
+    }
+}
+
+// The short name of the zone of a day, such as CEST.
+fn ZoneName(day Day) Block {
+    // SAFETY: abi: the C library keeps the name, which ends in a zero.
+    unsafe {
+        if isNull(day.Zone) return New()
+        return textAt(day.Zone)
+    }
+}
+
 fn NoDay() Day {
-    Day {
-        Second = 0 Minute = 0 Hour = 0 Date = 0 Month = 0 Year = 0 WeekDay = 0 YearDay = 0 Summer = 0
-        Spare = 0 Ahead = 0 Zone = 0
+    // SAFETY: abi: no name is there yet.
+    unsafe {
+        return Day {
+            Second = 0 Minute = 0 Hour = 0 Date = 0 Month = 0 Year = 0 WeekDay = 0 YearDay = 0 Summer = 0
+            Spare = 0 Ahead = 0 Zone = null<*const u8>()
+        }
     }
 }
 
@@ -57,6 +103,13 @@ fn LocalDay(seconds i64) Option<Day> {
 }
 
 methods Collation {
+    // The format in which the language writes a day and its time.
+    fn DateFormat(self) Block {
+        // SAFETY: abi: the item is the format of the program date, a text that belongs to the language.
+        unsafe { if !isNull(self.handle) { return textAt(languageItem(131180, self.handle)) } }
+        FromText("%a %b %e %H:%M:%S %Z %Y")
+    }
+
     // Adds a day in one of the formats of strftime.
     fn AddTime(self, &out Block, day Day, format Block) void {
         if format.IsEmpty() return
@@ -64,6 +117,20 @@ methods Collation {
         // An answer of nothing may also mean that there was no room, so one byte more is always there.
         asked.Push(43)
         asked.Push(0)
+        // SAFETY: bounds: the format ends in a zero.
+        unsafe { self.addAsked(&out, day, asked.items) }
+    }
+
+    // Adds one part of a day, such as its name, by the letter of strftime. A modifier is E, O or 0.
+    fn AddDayPart(self, &out Block, day Day, modifier u8, letter u8) void {
+        const last u64 = u64.From(letter) | 43 << 8
+        // The bytes of the format stand in one number, the first in the lowest place, with zeros behind them.
+        var asked u64 = 37 | (last << 8 if modifier == 0 else u64.From(modifier) << 8 | last << 16)
+        // SAFETY: abi: both kinds of processor have the lowest byte first, so this is a text that ends in a zero.
+        unsafe { self.addAsked(&out, day, pointerCast<*const u8>(addressOf(asked))) }
+    }
+
+    fn addAsked(self, &out Block, day Day, format *const u8) void {
         var room usize = 256
         while room <= 65536 {
             out.Reserve(room)
@@ -71,7 +138,7 @@ methods Collation {
             unsafe {
                 var language = self.handle
                 if isNull(language) { language = openLanguage(4, cString("C"), null<*void>()) }
-                const size = timeText(out.items + out.count, room, asked.items, addressOf(day), language)
+                const size = timeText(out.items + out.count, room, format, addressOf(day), language)
                 if isNull(self.handle) { closeLanguage(language) }
                 if size > 0 {
                     out.count += size - 1
@@ -87,7 +154,7 @@ methods Collation {
 fn Sleep(nanos u64) void {
     var now = Moment { Seconds = 0 Nanos = 0 Spare = 0 }
     // SAFETY: abi: struct timespec is two numbers of eight bytes.
-    unsafe { discard syscall("clock_gettime", 1, addressOf(now)) }
+    unsafe { discard readClock(1, addressOf(now)) }
     const second u64 = 1000000000
     const start = u64.From(now.Seconds) else { return }
     const nanosecond = u64.From(now.Nanos) + nanos % second

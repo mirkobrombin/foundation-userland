@@ -303,7 +303,7 @@ methods tailRun {
         one.regular = facts.IsFile()
         one.device = facts.Device()
         one.number = facts.Number
-        const follows = facts.IsFile() || facts.IsPipe() || facts.Kind() == 0x2000 || facts.Kind() == 0xc000
+        const follows = facts.IsFile() || facts.IsPipe() || facts.Kind() == kernel.CharacterKind || facts.Kind() == kernel.SocketKind
         if self.plan.follow && !follows {
             var text = name.Copy()
             text.AddText(": cannot follow end of this type of file")
@@ -496,8 +496,11 @@ fn tailFile(&out base.Writer, file i32, plan tailPlan) i32 {
         // Devices such as disks and /dev/zero have places, too. The last one never ends.
         const facts = kernel.About(file) else kernel.NoFacts()
         const back = i64.From(plan.count) else 0
-        const place = kernel.Seek(file, 0 - back, kernel.FromEnd) else unknownBytes
-        if facts.Kind() == 0x2000 && place != unknownBytes return copySome(&out, file, plan.count)
+        // The end of a folder is a place where the system refuses to read, with another error on each file system.
+        if !facts.IsFolder() {
+            const place = kernel.Seek(file, 0 - back, kernel.FromEnd) else unknownBytes
+            if facts.Kind() == kernel.CharacterKind && place != unknownBytes return copySome(&out, file, plan.count)
+        }
     }
     var held = kernel.New()
     var lines u64 = 0

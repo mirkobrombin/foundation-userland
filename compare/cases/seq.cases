@@ -194,3 +194,5 @@ seq -w inf | head -1
 seq -f %g inf | head -1
 seq -f %.2f 1 inf | head -2
 seq 1 -0 3 | head -2
+seq 6 -4.264 0x.8; echo $?; seq -w 1 .5 0x3p0; echo $?; seq 1 1 0x1.8; echo $?; seq 0 0.25 0x1.8; echo $?; seq 1.50 0x3p1; echo $?; seq 1 .5 0x3.; echo $?
+seq 1.50 0x4; echo $?; seq 1 .25 0x1p20000; echo $?; seq 1 .25 1e99999; echo $?; seq -- -1e5000; echo $?; seq 1e-99999; echo $?; seq 0 0e99999; echo $?; seq 1.50 1e400 | head -3

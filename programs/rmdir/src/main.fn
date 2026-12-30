@@ -1,0 +1,10 @@
+package userland.program.rmdir
+
+import userland.base
+import userland.core
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("rmdir")
+    const code = core.Rmdir(&call, words)
+    base.Finish(&call, code, 1)
+}

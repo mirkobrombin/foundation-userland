@@ -239,6 +239,27 @@ fn misuse(&call base.Call, text String) i32 {
     1
 }
 
+// Finds out how backups are named, from the options and from variables. False after a message.
+fn readBackupPlan(&call base.Call, &plan CopyPlan) bool {
+    const given = !plan.backup.IsEmpty()
+    const usual = kernel.Variable("VERSION_CONTROL") else ""
+    const word = plan.backup.Copy() if given else kernel.FromText(usual)
+    plan.rules.Backup = backupExisting
+    if !word.IsEmpty() {
+        const way = readBackup(&call, "backup type" if given else "$VERSION_CONTROL", word)
+        if way < 0 return false
+        plan.rules.Backup = way
+    }
+    var suffix = plan.rules.Suffix.Copy()
+    if suffix.Same(kernel.FromText("~")) {
+        const end = kernel.Variable("SIMPLE_BACKUP_SUFFIX") else "~"
+        suffix = kernel.FromText(end)
+    }
+    if suffix.IsEmpty() || kernel.Find(suffix, 0, len(suffix), 47) < len(suffix) { suffix = kernel.FromText("~") }
+    plan.rules.Suffix = suffix
+    true
+}
+
 // Looks at options that do not go together. A number from zero up is the exit code.
 fn checkCopy(&call base.Call, &plan CopyPlan) i32 {
     if plan.rules.Way == both return misuse(&call, "cannot make both hard and symbolic links")
@@ -250,24 +271,7 @@ fn checkCopy(&call base.Call, &plan CopyPlan) i32 {
         return misuse(&call, "--reflink can be used only with --sparse=auto")
     }
     if plan.silent { plan.rules.Update = UpdateNone }
-    if plan.hasBackup {
-        const given = !plan.backup.IsEmpty()
-        const usual = kernel.Variable("VERSION_CONTROL") else ""
-        const word = plan.backup.Copy() if given else kernel.FromText(usual)
-        plan.rules.Backup = backupExisting
-        if !word.IsEmpty() {
-            const way = readBackup(&call, "backup type" if given else "$VERSION_CONTROL", word)
-            if way < 0 return 1
-            plan.rules.Backup = way
-        }
-        var suffix = plan.rules.Suffix.Copy()
-        if suffix.Same(kernel.FromText("~")) {
-            const end = kernel.Variable("SIMPLE_BACKUP_SUFFIX") else "~"
-            suffix = kernel.FromText(end)
-        }
-        if suffix.IsEmpty() || kernel.Find(suffix, 0, len(suffix), 47) < len(suffix) { suffix = kernel.FromText("~") }
-        plan.rules.Suffix = suffix
-    }
+    if plan.hasBackup && !readBackupPlan(&call, &plan) return 1
     if plan.rules.Follow == FollowUndecided {
         plan.rules.Follow = FollowNever if plan.rules.Recursive && plan.rules.Way != AsName else FollowAlways
     }

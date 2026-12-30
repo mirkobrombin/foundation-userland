@@ -52,6 +52,21 @@ struct Mode {
         now & everyRight
     }
 
+    // The rights that the steps speak of.
+    fn Spoken(self, hidden u32) u32 {
+        var all u32 = 0
+        for step in self.steps {
+            const about = step.who if step.who != 0 else everyRight & ~hidden
+            if step.isNumber { all = all | (everyRight if step.sign == 61 else step.bits) } else {
+                all = all | (about & ~specialRights | step.named if step.sign == 61 || step.copied < 9 else step.bits & about)
+            }
+        }
+        all
+    }
+
+    // Whether a file that is no folder gets the same rights whatever it has now.
+    fn isFixed(self) bool { len(self.steps) == 1 && self.steps[0].isNumber && self.steps[0].sign == 61 }
+
     // Whether the rights depend on those that new files do not get.
     fn needsHidden(self) bool {
         for step in self.steps { if step.who == 0 && !step.isNumber return true }
@@ -65,7 +80,7 @@ fn NoMode() Mode { Mode { steps = array.New<modeStep>() } }
 // The mode that gives exactly these rights.
 fn numberMode(rights u32) Mode {
     var mode = NoMode()
-    mode.steps.Push(numberStep(61, rights, false))
+    mode.steps.Push(numberStep(61, rights, true))
     mode
 }
 

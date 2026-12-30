@@ -398,7 +398,7 @@ fn prFiles(&call base.Call, &plan prPlan, names array.Array<kernel.Block>) i32 {
     if plan.double { rows = rows / 2 if rows > 1 else 1 }
     kernel.OpenZone()
     var run = prRun {
-        out = base.NewWriter(call.Out) kinds = array.New<u8>() rows = rows headed = headed settles = many || marks
+        out = base.NewWriter(call.Out) kinds = array.New<u8>() rows = rows headed = headed settles = many || marks || plan.merge && plan.joined && named
         packs = many || plan.packs lead = lead wide = wide limit = limit number = plan.first language = kernel.OpenCollation()
         date = kernel.New() name = kernel.New()
     }
@@ -581,6 +581,8 @@ struct prRun {
     printed usize = 0
     fed bool = false
     cut bool = false
+    // Whether the last row had lines, but none of them left anything.
+    lost bool = false
     // Whether the page has no room for another line, and the column that is written.
     filled bool = false
     column usize = 0
@@ -677,8 +679,10 @@ methods prRun {
             if plan.columns > 1 && !plan.merge && !plan.across {
                 self.downward(plan, &input, shows)
             } else {
-                while self.row < self.rows && self.across(plan, &input, shows) { self.row += 1 }
-                self.filled = self.row == self.rows
+                while self.row < self.rows && (self.across(plan, &input, shows) || self.lost) {
+                    if !self.lost { self.row += 1 }
+                }
+                self.filled = self.row == self.rows && input.isReady()
                 if self.filled {
                     for index in 0..len(input.sources) { input.passFeed(index) }
                 }
@@ -704,8 +708,11 @@ methods prRun {
     // Writes a row whose lines are read from left to right. False when there was none.
     fn across(&self, plan prPlan, &input prInput, shows bool) bool {
         var live = false
+        self.lost = false
         // The columns without a line that were not written yet.
         var owed usize = 0
+        // How many of the last ones had a line that left nothing.
+        var gone usize = 0
         var ready = true
         for column in 0..plan.columns {
             const index = input.lines[column]
@@ -718,7 +725,12 @@ methods prRun {
                             self.fed = true
                             if plan.merge { input.held[column] = true } else { for each in 0..plan.columns { input.held[each] = true } }
                         }
-                        if !one.none {
+                        if !one.none && self.vanishes(plan, input.sources[index].from.text, one.from, one.to) {
+                            self.lost = true
+                            gone += 1
+                            owed += 1
+                            empty = false
+                        } else if !one.none {
                             empty = false
                             if shows {
                                 if !live { self.begin(plan) }
@@ -732,6 +744,7 @@ methods prRun {
                             if plan.numbered && (!plan.merge || !live) { self.number = afterNumber(self.number) }
                             live = true
                             owed = 0
+                            gone = 0
                         }
                     }
                 }
@@ -741,13 +754,20 @@ methods prRun {
                 self.halted = true
                 return false
             }
-            if empty { owed += 1 }
+            if empty {
+                owed += 1
+                gone = 0
+            }
             ready = input.isReady()
             if !ready { break }
         }
-        if !live return false
+        if !live {
+            if self.lost && shows && plan.double && ready { self.again() }
+            return false
+        }
+        self.lost = false
         if shows {
-            if plan.merge && ready { for back in 0..owed { self.between(plan, plan.columns - owed + back) } }
+            if plan.merge && ready { for back in 0..owed - gone { self.between(plan, plan.columns - owed + back) } }
             self.end(plan, ready)
         }
         true
@@ -758,6 +778,9 @@ methods prRun {
         const most = self.rows * plan.columns
         var store = kernel.New()
         var ends = array.New<usize>()
+        // How many lines before each one leave nothing, not even their number.
+        var lost = array.New<usize>()
+        var gone usize = 0
         while len(ends) < most && !self.fed && !input.sources[0].over {
             match input.next(0) {
                 None: {}
@@ -766,6 +789,8 @@ methods prRun {
                     if !one.none {
                         if shows { store.AddPart(input.sources[0].from.text, one.from, one.to) }
                         ends.Push(len(store))
+                        lost.Push(gone)
+                        if self.vanishes(plan, input.sources[0].from.text, one.from, one.to) { gone += 1 }
                     }
                 }
             }
@@ -776,38 +801,49 @@ methods prRun {
         }
         const count = len(ends)
         const first = self.number
-        self.filled = count == most
+        self.filled = count == most && !input.sources[0].over
         if self.filled && !self.fed { input.passFeed(0) }
         // Lines that do not fill the page are shared between the columns, the first ones get one more.
         const least = count / plan.columns
         const more = count % plan.columns
         const deep = least + 1 if more > 0 else least
+        lost.Push(gone)
         if shows {
             for row in 0..deep {
                 var start = row
                 // The columns that the line before took.
                 var taken usize = 0
+                var live = false
                 for column in 0..plan.columns {
                     const size = least + 1 if column < more else least
                     if row < size {
-                        if column == 0 { self.begin(plan) }
+                        const gives = lost[start] == lost[start + 1]
+                        if column == 0 && !gives {
+                            start += size
+                            continue
+                        }
+                        if !live { self.begin(plan) }
+                        live = true
                         // GNU counts from the line before alone, as if none stood before that one.
                         if column > 0 && plan.joined && self.place == self.goal {
                             self.place = taken + (plan.margin if column == 1 else 0)
                             self.goal = self.place
                         }
                         self.between(plan, column)
-                        self.number = laterNumber(first, start)
-                        self.count(plan)
-                        taken = self.text(plan, store, ends[start - 1] if start > 0 else 0, ends[start])
+                        taken = 0
+                        if gives {
+                            self.number = laterNumber(first, start - lost[start])
+                            self.count(plan)
+                            taken = self.text(plan, store, ends[start - 1] if start > 0 else 0, ends[start])
+                        }
                     }
                     start += size
                 }
-                self.end(plan, row + 1 < deep || !self.fed && !input.sources[0].over)
+                if live { self.end(plan, row + 1 < deep || !self.fed && !input.sources[0].over) } else { self.again() }
             }
         }
         self.row = deep
-        if plan.numbered { self.number = laterNumber(first, count) }
+        if plan.numbered { self.number = laterNumber(first, count - gone) }
     }
 
     // Starts a line of the output.
@@ -885,15 +921,30 @@ methods prRun {
         }
     }
 
+    // Whether not even the first byte of a line has room in its column. GNU then writes no line at all.
+    fn vanishes(self, plan prPlan, text kernel.Block, from usize, to usize) bool {
+        if self.limit == 0 || from == to return false
+        const kind = self.kinds[usize.From(text[from])]
+        if kind == plainByte || kind == blankByte || kind == backByte || kind == thinByte return false
+        if kind == wideTab || kind == rawTab {
+            const width = plan.input.width if plan.expands && text[from] == plan.input.char else 8
+            return width > self.wide
+        }
+        const size usize = 2 if plan.shows == showControl && text[from] < 128 else 4
+        size > self.wide
+    }
+
     // Writes a line, or as much of it as its column holds. The answer is how many columns it takes.
     fn text(&self, plan prPlan, text kernel.Block, from usize, to usize) usize {
         // Counted from the start of the column.
         var column usize = 0
         var limit = self.limit
         // When lines are cut, everything behind the first byte counts from where the number of the line starts.
-        var shift = self.lead if limit > 0 && !plan.merge && (plan.behind.char != 9 || plan.columns > 1) else 0
+        var shift = self.lead if limit > 0 && !plan.merge else 0
         var at = from
         while at < to {
+            // The first byte may take more room than the number leaves. Nothing follows it then.
+            if limit > 0 && column > limit return column
             if at > from && shift > 0 {
                 column += shift
                 limit += shift
@@ -923,7 +974,7 @@ methods prRun {
             if kind == wideTab || kind == rawTab {
                 const width = plan.input.width if plan.expands && text[at] == plan.input.char else 8
                 const size = width - column % width
-                if limit > 0 && size > limit - column return column
+                if limit > 0 && size > (self.wide if at == from else limit - column) return column
                 column += size
                 if kind == wideTab { self.leave(plan, size) } else {
                     self.settle(plan)
@@ -953,7 +1004,7 @@ methods prRun {
             const byte = text[at]
             const short = plan.shows == showControl && byte < 128
             const size usize = 2 if short else 4
-            if limit > 0 && size > limit - column return column
+            if limit > 0 && size > (self.wide if at == from else limit - column) return column
             self.settle(plan)
             if short {
                 self.out.Held.Push(94)
@@ -969,6 +1020,14 @@ methods prRun {
             at += 1
         }
         column
+    }
+
+    // A row that left nothing still ends when it is not the first of its page.
+    fn again(&self) void {
+        if self.printed == 0 return
+        self.out.Held.Push(10)
+        self.printed += 1
+        self.out.Pass()
     }
 
     // Ends a line of the output. With -d another one follows as long as there may be more text.

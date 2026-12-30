@@ -1,0 +1,51 @@
+every: echo 'hello WORLD 123' >f
+tr a-z A-Z <f; echo $?; tr -d l <f; echo $?; tr -s l <f; echo $?; tr -c a-z . <f; echo $?; tr -cd a-z <f; echo $?; tr -ds l L <f; echo $?
+tr -s l L <f; echo $?; tr '[:lower:]' '[:upper:]' <f; echo $?; tr '[:upper:]' '[:lower:]' <f; echo $?; tr -d '[:digit:]' <f; echo $?; tr '[:digit:]' x <f; echo $?; tr '[:alpha:]' x <f; echo $?
+tr abc <f; echo $?; tr; echo $?; tr a b c; echo $?; tr -d a b; echo $?; tr -s; echo $?; tr -ds a; echo $?
+tr -d; echo $?; tr z-a x <f; echo $?; tr a-c x <f; echo $?; tr a-c xy <f; echo $?; tr -t a-o xy <f; echo $?; tr '[a*3]' xyz <f; echo $?
+tr abc '[x*]' <f; echo $?; tr abcde 'x[y*2]z' <f; echo $?; tr abcde 'x[y*]z' <f; echo $?; tr abcde '[x*]y[z*]' <f; echo $?; tr '[x*]' a <f; echo $?; tr abc '[x*0]' <f; echo $?
+tr abc '[x*010]' <f; echo $?; tr abc '[x*a]' <f; echo $?; tr '[=l=]' x <f; echo $?; tr '[=ab=]' x <f; echo $?; tr '[==]' x <f; echo $?; tr '[:foo:]' x <f; echo $?
+tr '[::]' x <f; echo $?; tr a '[:digit:]' <f; echo $?; tr a '[=b=]' <f; echo $?; tr '[:lower:]' '[:lower:]' <f; echo $?; tr '[:upper:]' x <f; echo $?; tr a '[:upper:]' <f; echo $?
+tr '[:lower:]a' '[:upper:]b' <f; echo $?; tr 'a[:lower:]' 'x[:upper:]' <f; echo $?; tr 'ab[:lower:]' 'x[:upper:]' <f; echo $?; tr a '' <f; echo $?; tr '' a <f; echo $?; tr '' '' <f; echo $?
+tr -t a '' <f; echo $?; tr -d '' <f; echo $?; tr -s '' <f; echo $?; tr -c '' a <f; echo $?; tr -c a '' <f; echo $?
+tr '\154' x <f; echo $?; tr '\x6c' y <f; echo $?; tr '\400' x <f; echo $?; tr '\48' x <f; echo $?; tr '\' x <f; echo $?; tr 'a\' x <f; echo $?
+tr 'a-' x <f; echo $?; tr -- '-a' x <f; echo $?; tr 'a-c-e' x <f; echo $?; tr 'a-\d' x <f; echo $?; tr '\n' x <f; echo $?; tr '\a\b\f\n\r\t\v\\' 12345678 <f; echo $?
+tr 'l-l' x <f; echo $?; tr -C a-z . <f; echo $?; tr -cs a-z '\n' <f; echo $?; tr -s a-z <f; echo $?; tr -sc a-z <f; echo $?; tr -c '[:digit:]' '[:upper:]' <f; echo $?
+tr -c '[:digit:]' 'a[b*]' <f; echo $?; tr -c a-z 'xy' <f; echo $?; tr '[:lower:][:upper:]' '[:upper:][:lower:]' <f; echo $?; tr '[:lower:]' 'A-Z' <f; echo $?; tr 'a-z' '[:upper:]' <f; echo $?; tr '[:lower:]' ABC <f; echo $?
+tr '[a-z]' '[A-Z]' <f; echo $?; tr '[:alpha:]' '[:upper:]' <f; echo $?; tr -d '[:upper:]' <f; echo $?; tr -s '[:upper:]' '[:lower:]' <f; echo $?; tr -s '[:upper:]' x <f; echo $?; tr -ds '[:upper:]' '[:lower:]' <f; echo $?
+tr a b <.; echo $?; tr a b <&-; echo $?; tr a b <f >/dev/full; echo $?; tr -d a >/dev/full <f; echo $?; tr '[.o.]' x <f; echo $?; tr '[a' x <f; echo $?
+tr '[:lower:' x <f; echo $?; tr '[a*' x <f; echo $?; tr 'x[a*]' x <f; echo $?; tr é x <f; echo $?; echo é | tr é ab; echo $?; echo é | tr -d é; echo $?
+tr --delete l <f; echo $?; tr --complement --delete l <f; echo $?; tr --squeeze-repeats l <f; echo $?; tr --truncate-set1 lo x <f; echo $?; tr 'c-a' x <f; echo $?; tr '\n-\t' x <f; echo $?
+tr '[:alpha:]' '[:lower:]' <f; echo $?; tr -d '[:upper' <f; echo $?; tr -d '[x*]' <f; echo $?; tr -d '[x*3]' <f; echo $?; tr -d '[x*' <f; echo $?; tr -s x '[y*]' <f; echo $?
+tr '\0-\377' x <f; echo $?; tr '[:cntrl:]' '[Z*]' <f; echo $?; tr '\5555' x <f; echo $?; tr -d '\r' <f; echo $?; tr '[:lower:]-a' x <f; echo $?; tr '[=a=]-c' x <f; echo $?
+tr 'a-[:digit:]' x <f; echo $?; tr 'a-[b-]c' x <f; echo $?
+tr abc <f; echo $?; tr; echo $?; tr a b c; echo $?; tr -d a b; echo $?; tr -s; echo $?; tr -ds a; echo $?
+tr -d; echo $?; tr z-a x <f; echo $?; tr -t a-o xy <f; echo $?; tr 'abcdefghijklmno' 'x[y*2]z' <f; echo $?; tr 'a-o' 'x[y*]z' <f; echo $?; tr a-o '[x*]y[z*]' <f; echo $?
+tr '[x*]' a <f; echo $?; tr elo '[x*0]' <f; echo $?; tr elo '[x*010]' <f; echo $?; tr elo '[x*a]' <f; echo $?; tr '[=l=]' x <f; echo $?; tr '[=ab=]' x <f; echo $?
+tr '[==]' x <f; echo $?; tr '[:foo:]' x <f; echo $?; tr '[::]' x <f; echo $?; tr a '[:digit:]' <f; echo $?; tr a '[=b=]' <f; echo $?; tr '[:lower:]' '[:lower:]' <f; echo $?
+tr a '[:upper:]' <f; echo $?; tr '[:lower:]1' '[:upper:]b' <f; echo $?; tr '1[:lower:]' 'x[:upper:]' <f; echo $?; tr '12[:lower:]' 'x[:upper:]' <f; echo $?; tr e '' <f; echo $?; tr '' a <f; echo $?
+tr '' '' <f; echo $?; tr -t e '' <f; echo $?; tr -d '' <f; echo $?; tr -s '' <f; echo $?; tr -c '' a <f; echo $?; tr -c a '' <f; echo $?
+tr '\154' x <f; echo $?; tr '\x6c' y <f; echo $?; tr '\400' x <f; echo $?; tr '\48' x <f; echo $?; tr '\' x <f; echo $?; tr 'e\' x <f; echo $?
+tr 'e-' x <f; echo $?; tr -- '-e' x <f; echo $?; tr 'a-c-e' x <f; echo $?; tr 'a-\d' x <f; echo $?; tr 'l-l' x <f; echo $?; tr -cs a-z '\n' <f; echo $?
+tr -s a-z <f; echo $?; tr -sc a-z <f; echo $?; tr -c '[:digit:]' '[:upper:]' <f; echo $?; tr -c '[:digit:]' 'a[b*]' <f; echo $?; tr -c a-z 'xy' <f; echo $?; tr '[:lower:][:upper:]' '[:upper:][:lower:]' <f; echo $?
+tr '[:lower:]' 'A-Z' <f; echo $?; tr 'a-z' '[:upper:]' <f; echo $?; tr '[:lower:]' ABC <f; echo $?; tr '[:alpha:]' '[:upper:]' <f; echo $?; tr -s '[:upper:]' '[:lower:]' <f; echo $?; tr -ds '[:upper:]' '[:lower:]' <f; echo $?
+tr -ds '[:upper:]' '[:alpha:]' <f; echo $?; tr -ds e '[l*]' <f; echo $?; tr a b <.; echo $?; tr a b <&-; echo $?; tr a b <f >/dev/full; echo $?; tr -d a <f >/dev/full; echo $?
+tr '[.o.]' x <f; echo $?; tr '[a' x <f; echo $?; tr '[:lower:' x <f; echo $?; tr '[a*' x <f; echo $?; tr 'x[a*]' x <f; echo $?; echo é | tr é ab; echo $?
+tr -d '[x*]' <f; echo $?; tr -d '[x*3]' <f; echo $?; tr -s x '[y*]' <f; echo $?; tr '[:cntrl:]' '[Z*]' <f; echo $?; tr '\5555' x <f; echo $?; tr '[:lower:]-a' x <f; echo $?
+tr '[=a=]-c' x <f; echo $?; tr 'a-[:digit:]' x <f; echo $?; tr 'a-[b-]c' x <f; echo $?; tr '[:upper:]' '[:lower:]x' <f; echo $?; tr '[:upper:]' 'x[:lower:]' <f; echo $?; tr '[:lower:]' '[:alpha:]' <f; echo $?
+tr 'a-z' '[:lower:]' <f; echo $?; tr -t '[:lower:]' '[:upper:]' <f; echo $?; tr -t '[:lower:]1' '[:upper:]' <f; echo $?; tr -t 'e[:lower:]' '[:upper:]' <f; echo $?; tr -c '[:upper:]' '[:lower:]' <f; echo $?; tr -c '[:upper:]' x <f; echo $?
+tr -c '[:upper:]' xy <f; echo $?; tr -c 'a-z' '[x*]' <f; echo $?; tr -C 'a-z' '[=x=]' <f; echo $?; tr '\n' x <f; echo $?; tr -cd '[x*2]' <f; echo $?; tr -s '[l*2]' <f; echo $?
+tr -s '[l*2]' x <f; echo $?; tr a '[x*99999999999999999999999]' <f; echo $?; tr a '[x*' <f; echo $?; tr a '[x*5' <f; echo $?; tr 'l[' '1]' <f; echo $?; tr '[l-o]' '[L-O]' <f; echo $?
+tr -s l-o '[:upper:]' <f; echo $?; tr '[:lower:]' '[:upper:][:lower:]' <f; echo $?; tr -d l -s <f; echo $?; tr -s '' '' <f; echo $?; tr -ds '' '' <f; echo $?; tr -c '' '' <f; echo $?
+tr -dt a <f; echo $?; tr -st lo x <f; echo $?; tr '\' '\' <f; echo $?; tr -- <f; echo $?; tr -- - x <f; echo $?; tr '\8' x <f; echo $?
+tr 'é' 'x' <f; echo $?; tr 'é-a' 'x' <f; echo $?; tr $'\001-é' 'x' <f; echo $?; tr '\177-a' x <f; echo $?; tr '\n-\t' x <f; echo $?
+every: printf 'xyz Abc 12\n' >t
+tr -ct abc x <t; echo $?; tr -ct '[:lower:]' x <t; echo $?; tr -ct '[:lower:]' xy <t; echo $?; tr -c '[:lower:]' xy <t; echo $?; tr -c '[:lower:]' x <t; echo $?; tr -ct a-z x <t; echo $?
+tr -ct '[:lower:]' '[x*]' <t; echo $?; tr -ct '[:lower:]' '[:upper:]' <t; echo $?; tr -ct '[:lower:]' '' <t; echo $?; tr -cts '[:lower:]' x <t; echo $?; tr -ct '[:digit:]' x <t; echo $?; tr -Ct '[:lower:]' x <t; echo $?
+tr -ct '[=a=]' x <t; echo $?; tr -ct 'a[x*]' x <t; echo $?; tr -t '[:lower:]' x <t; echo $?; tr -c 'x[:lower:]' x <t; echo $?; tr -ct '[:lower:]' xxx <t; echo $?; tr -ct '[:lower:]' '[x*256]' <t; echo $?
+tr -ct '[:lower:]' '[x*230]' <t; echo $?; tr -ct '[:lower:]' '[x*229]' <t; echo $?; tr -ct abc xy <t; echo $?; tr -ct abc '[x*]y' <t; echo $?; tr a 'xy[:upper:]' <t; echo $?; tr abc 'xy[:upper:]' <t; echo $?
+tr ab 'xy[:upper:]' <t; echo $?; tr abcd 'xy[:upper:]' <t; echo $?; tr '[:lower:]' 'xy[:upper:]' <t; echo $?; tr 'xy[:lower:]' 'xy[:upper:]' <t; echo $?; tr 'x[:lower:]' 'xy[:upper:]' <t; echo $?; tr 'xyz[:lower:]' 'xy[:upper:]' <t; echo $?
+tr -t ab 'xy[:upper:]' <t; echo $?; tr -t abc 'xy[:upper:]' <t; echo $?; tr 'ab[:lower:]' '[:upper:]' <t; echo $?; tr a '[:upper:]' <t; echo $?; tr a '[:upper:]x' <t; echo $?; tr a 'x[:upper:]' <t; echo $?
+tr a 'x[:lower:]' <t; echo $?; tr a '[:lower:]' <t; echo $?; tr a 'x[:digit:]' <t; echo $?; tr a '[:digit:]' <t; echo $?; tr 'a[:lower:]' 'x[:lower:]' <t; echo $?; tr 'a[:lower:]' 'x[:digit:]' <t; echo $?
+tr -s a 'x[:upper:]' <t; echo $?; tr a 'x[:upper:][:lower:]' <t; echo $?; tr -c a 'x[:upper:]' <t; echo $?; tr -c 'a[:lower:]' 'x[:upper:]' <t; echo $?; tr '' 'x[:upper:]' <t; echo $?; tr '' '[:upper:]' <t; echo $?
+tr a '[x*][:upper:]' <t; echo $?; tr '[:lower:]a' '[:upper:]' <t; echo $?; tr '[:lower:]a' '[:upper:]x' <t; echo $?; tr '[:lower:]abc' '[:upper:][:upper:]' <t; echo $?

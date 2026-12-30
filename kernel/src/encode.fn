@@ -1,5 +1,7 @@
 package userland.kernel
 
+import std.array
+
 // The letters that stand for bytes, made ready so that two letters are found at once.
 struct Letters {
     // How many bits a letter stands for: 4, 5 or 6.
@@ -29,38 +31,59 @@ fn power(bits usize) usize {
     value
 }
 
-// What each letter stands for, and its bits in each of the four places of a group, as the three bytes lie in
-// memory. A byte that is no letter has the highest bit set.
+// What each letter stands for, and what it adds to the bytes of a group in each of its places.
 struct Meanings {
-    Of [256]u8
-    first [256]u32
-    second [256]u32
-    third [256]u32
-    fourth [256]u32
+    // The number of each letter, and 255 for a byte that is none.
+    Of Block
+    // For each place of a group and each byte a number of 64 bits. All of a group together are the bytes as they
+    // lie in memory, or a whole number when it is one of base 85.
+    places array.Array<u64>
+    letters usize
+    bytes usize
+    isBase85 bool
 }
 
-const noLetter u32 = 0x80000000
+const noLetter u64 = 0x1000000000000000
 
-// Makes the table back from letters to numbers.
-fn NewMeanings(all String) Meanings {
-    var made = Meanings {
-        Of = [255; 256] first = [noLetter; 256] second = [noLetter; 256] third = [noLetter; 256] fourth = [noLetter; 256]
-    }
-    const letters = FromText(all)
-    var value u32 = 0
-    for letter in letters {
-        const place = usize.From(letter)
-        const small = u8.From(value) else 255
-        made.Of[place] = small
-        if value < 64 {
-            made.first[place] = value << 2
-            made.second[place] = value >> 4 | (value & 15) << 12
-            made.third[place] = value >> 2 << 8 | (value & 3) << 22
-            made.fourth[place] = value << 16
+// Makes the table back from letters to numbers. So many letters become so many bytes. `turned` says that the
+// first letter has the lowest bits, `small` that whole groups may have small letters for the large ones.
+fn NewMeanings(all String, letters usize, bytes usize, turned bool, small bool) Meanings {
+    const text = FromText(all)
+    var made = Meanings { Of = New() places = array.New<u64>() letters = letters bytes = bytes isBase85 = len(text) == 85 }
+    for index in 0..256 { made.Of.Push(255) }
+    for index in 0..letters * 256 { made.places.Push(noLetter) }
+    const bits = u64.From(bytes * 8 / letters)
+    var value u64 = 0
+    for letter in text {
+        const at = usize.From(letter)
+        const short = u8.From(value) else 255
+        made.Of[at] = short
+        for place in 0..letters {
+            const after = place if turned else letters - 1 - place
+            const adds = powerOf85(after) * value if made.isBase85 else inMemory(value << (bits * u64.From(after)), bytes)
+            made.places[place * 256 + at] = adds
+            if small && letter >= 65 && letter <= 90 { made.places[place * 256 + at + 32] = adds }
         }
         value += 1
     }
     made
+}
+
+fn powerOf85(times usize) u64 {
+    var value u64 = 1
+    for step in 0..times { value = value * 85 }
+    value
+}
+
+// The lowest bytes of a number, the highest of them first.
+fn inMemory(value u64, bytes usize) u64 {
+    var out u64 = 0
+    var left = value
+    for step in 0..bytes {
+        out = out << 8 | left & 255
+        left = left >> 8
+    }
+    out
 }
 
 methods Block {
@@ -138,28 +161,67 @@ methods Block {
         self.count += size * 2
     }
 
-    // Adds the bytes that whole groups of 4 letters stand for. It stops at the first group with a byte that is
-    // no letter, and returns how many letters it read.
+    // Adds the bytes that whole groups of letters stand for, without the new lines between them. It stops at the
+    // first group with a byte that is no letter, and returns how many bytes of the range it read.
     fn AddMeanings(&self, from Block, start usize, end usize, meanings Meanings) usize {
         if start > end || end > from.count { panic("range outside the block") }
-        const groups = (end - start) / 4
-        self.Reserve(groups * 3 + 1)
+        const letters = meanings.letters
+        const size = end - start
+        if len(meanings.places) != letters * 256 || letters == 0 || meanings.bytes > 8 { panic("wrong table") }
+        self.Reserve((size / letters + 1) * meanings.bytes + 8)
         var done usize = 0
-        // SAFETY: bounds: each group reads 4 bytes of the range. It writes 4 and keeps 3, and there is room for
-        // one more.
+        // SAFETY: bounds: each group reads its letters from the range and nothing behind it. It writes 8 bytes and
+        // keeps some of them, and there is room for 8 more than all groups need. The table has 256 numbers for
+        // each place.
         unsafe {
             const source = from.items + start
             const target = self.items + self.count
-            while done < groups {
-                const at = source + done * 4
-                const value = meanings.first[usize.From(*at)] | meanings.second[usize.From(*(at + 1))] |
-                    meanings.third[usize.From(*(at + 2))] | meanings.fourth[usize.From(*(at + 3))]
-                if value >= noLetter { break }
-                *pointerCast<*u32>(target + done * 3) = value
-                done += 1
+            const table = addressOf(meanings.places[0])
+            var made usize = 0
+            while done + letters <= size {
+                const at = source + done
+                var value = noLetter
+                if letters == 4 {
+                    value = *(table + usize.From(*at)) | *(table + 256 + usize.From(*(at + 1))) |
+                        *(table + 512 + usize.From(*(at + 2))) | *(table + 768 + usize.From(*(at + 3)))
+                }
+                if letters == 8 {
+                    value = *(table + usize.From(*at)) | *(table + 256 + usize.From(*(at + 1))) |
+                        *(table + 512 + usize.From(*(at + 2))) | *(table + 768 + usize.From(*(at + 3))) |
+                        *(table + 1024 + usize.From(*(at + 4))) | *(table + 1280 + usize.From(*(at + 5))) |
+                        *(table + 1536 + usize.From(*(at + 6))) | *(table + 1792 + usize.From(*(at + 7)))
+                }
+                if letters == 2 { value = *(table + usize.From(*at)) | *(table + 256 + usize.From(*(at + 1))) }
+                if letters == 5 {
+                    value = *(table + usize.From(*at)) + *(table + 256 + usize.From(*(at + 1))) +
+                        *(table + 512 + usize.From(*(at + 2))) + *(table + 768 + usize.From(*(at + 3))) +
+                        *(table + 1024 + usize.From(*(at + 4)))
+                }
+                var next = done + letters
+                if value >= noLetter {
+                    // New lines may stand between the letters.
+                    value = 0
+                    var place usize = 0
+                    next = done
+                    while place < letters && next < size {
+                        const byte = usize.From(*(source + next))
+                        next += 1
+                        if byte == 10 { continue }
+                        value = value + *(table + place * 256 + byte)
+                        place += 1
+                    }
+                    if place < letters || value >= noLetter { break }
+                }
+                if meanings.isBase85 {
+                    if value > 0xffffffff { break }
+                    value = inMemory(value, 4)
+                }
+                *pointerCast<*u64>(target + made) = value
+                made += meanings.bytes
+                done = next
             }
+            self.count += made
         }
-        self.count += done * 3
-        done * 4
+        done
     }
 }

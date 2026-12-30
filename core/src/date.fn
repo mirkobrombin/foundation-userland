@@ -1,0 +1,288 @@
+package userland.core
+
+import userland.base
+import userland.kernel
+
+const dateHelp String = " [OPTION]... [+FORMAT]\n  or:  date [-u] MMDDhhmm[[CC]YY][.ss]\nWrites the time, now or another one. With --set or MMDDhhmm it sets the clock of the system.\n\n  -d, --date=TEXT          a time as people write it, such as 2005-06-07 10:11 or next monday\n  -f, --file=FILE          the times that the lines of FILE tell, or of the input for -\n  -r, --reference=FILE     the time when FILE was last written to\n  -I, --iso-8601[=UNTIL]   as 2005-06-07, or with a time up to hours, minutes, seconds or ns\n      --rfc-3339=UNTIL     as 2005-06-07 10:11:12+02:00, with UNTIL as date, seconds or ns\n  -R, --rfc-email          as Tue, 07 Jun 2005 10:11:12 +0200\n  -s, --set=TEXT           set the clock to this time\n  -u, --utc, --universal   the time of UTC, not of this place\n      --resolution         write how fine the clock is\n      --help               show this help\n      --version            show the version\n\nFORMAT is text with these parts. Between % and the letter may stand - for no padding, _ for blanks, 0 for zeros,\n+ for a sign before long years, ^ for large letters, # for the other case, and then a width.\n\n  %a %A  day of the week, short and whole     %Y %y  year, and its last two digits\n  %b %B  month, short and whole               %C     century\n  %d %e  day of the month, 01 and blank 1     %m     month as a number\n  %H %k  hour from 00 to 23, and blank 0      %M     minute\n  %I %l  hour from 01 to 12, and blank 1      %S     second\n  %p %P  AM or PM, and am or pm               %N     nanoseconds\n  %j     day of the year                      %q     quarter of the year\n  %u %w  day of the week, 1 to 7 and 0 to 6   %s     seconds since 1970 in UTC\n  %U %W  week from sunday, and from monday    %V     week of ISO 8601, with %G and %g as its year\n  %D %F  as 06/07/05 and as 2005-06-07        %T %R  as 10:11:12 and as 10:11\n  %c     date and time of the language        %x %X  its date, and its time\n  %r     its time of 12 hours                 %Z     short name of the zone\n  %z     zone as +0200, %:z as +02:00, %::z as +02:00:00, %:::z as short as it goes\n  %n %t  new line, tab                        %%     a percent sign\n"
+
+const keyMail i32 = 2100
+const keyResolution i32 = 2101
+const key3339 i32 = 2102
+const keyDebugDate i32 = 2103
+
+struct datePlan {
+    format kernel.Block
+    hasFormat bool
+    // The names of days and months are English in this format.
+    isEnglish bool
+    date kernel.Block
+    hasDate bool
+    file kernel.Block
+    hasFile bool
+    like kernel.Block
+    hasLike bool
+    set kernel.Block
+    hasSet bool
+    resolution bool
+    utc bool
+}
+
+// Writes the time, or sets the clock.
+fn Date(&call base.Call, words [String]) i32 {
+    var known = base.NoOptions()
+    known.Push($base.Letter(100, "date", base.Must))
+    known.Push($base.Letter(102, "file", base.Must))
+    known.Push($base.Letter(73, "iso-8601", base.May))
+    known.Push($base.Letter(114, "reference", base.Must))
+    known.Push($base.Letter(82, "", base.No))
+    known.Push($base.Long(keyMail, "rfc-email", base.No))
+    known.Push($base.Long(keyMail, "rfc-822", base.No))
+    known.Push($base.Long(keyMail, "rfc-2822", base.No))
+    known.Push($base.Long(key3339, "rfc-3339", base.Must))
+    known.Push($base.Long(keyResolution, "resolution", base.No))
+    known.Push($base.Long(keyDebugDate, "debug", base.No))
+    known.Push($base.Letter(115, "set", base.Must))
+    known.Push($base.Letter(117, "utc", base.No))
+    known.Push($base.Letter(117, "uct", base.No))
+    known.Push($base.Letter(117, "universal", base.No))
+    const opening = base.Opened(&call, words, $known, dateHelp, 1)
+    if opening.Over return opening.Code
+    var plan = datePlan {
+        format = kernel.New() hasFormat = false isEnglish = false date = kernel.New() hasDate = false file = kernel.New()
+        hasFile = false like = kernel.New() hasLike = false set = kernel.New() hasSet = false resolution = false utc = false
+    }
+    for given in opening.Words.Options { if !readDateOption(&call, given, &plan) return 1 }
+    datesAsked(&call, &plan, opening.Words.Names)
+}
+
+fn readDateOption(&call base.Call, given base.Given, &plan datePlan) bool {
+    match given.Key {
+        100: {
+            plan.date = given.Value.Copy()
+            plan.hasDate = true
+        }
+        102: {
+            plan.file = given.Value.Copy()
+            plan.hasFile = true
+        }
+        114: {
+            plan.like = given.Value.Copy()
+            plan.hasLike = true
+        }
+        115: {
+            plan.set = given.Value.Copy()
+            plan.hasSet = true
+        }
+        117: { plan.utc = true }
+        keyResolution: { plan.resolution = true }
+        keyDebugDate: {
+            call.WarnText("--debug is not supported")
+            return false
+        }
+        73: {
+            var until i32 = 0
+            if given.HasValue {
+                until = call.Choose(
+                    "--iso-8601", given.Value, ["hours", "minutes", "date", "seconds", "ns"], [1, 2, 0, 3, 4]
+                )
+                if until < 0 return false
+            }
+            return setFormat(&call, &plan, isoFormat(until, "T", ",%N"))
+        }
+        key3339: {
+            const until = call.Choose("--rfc-3339", given.Value, ["date", "seconds", "ns"], [0, 3, 4])
+            if until < 0 return false
+            return setFormat(&call, &plan, isoFormat(until, " ", ".%N"))
+        }
+        82 | keyMail: {
+            plan.isEnglish = true
+            return setFormat(&call, &plan, kernel.FromText("%a, %d %b %Y %H:%M:%S %z"))
+        }
+        _: {}
+    }
+    true
+}
+
+// A date, and a time up to hours (1), minutes (2), seconds (3) or nanoseconds (4).
+fn isoFormat(until i32, between String, rest String) kernel.Block {
+    var format = kernel.FromText("%Y-%m-%d")
+    if until == 0 return format
+    format.AddText(between)
+    format.AddText("%H")
+    if until > 1 { format.AddText(":%M") }
+    if until > 2 { format.AddText(":%S") }
+    if until > 3 { format.AddText(rest) }
+    format.AddText("%:z")
+    format
+}
+
+fn setFormat(&call base.Call, &plan datePlan, $format kernel.Block) bool {
+    if plan.hasFormat {
+        call.WarnText("multiple output formats specified")
+        return false
+    }
+    plan.format = $format
+    plan.hasFormat = true
+    true
+}
+
+fn datesAsked(&call base.Call, &plan datePlan, names [kernel.Block]) i32 {
+    var sources = 0
+    for one in [plan.hasDate, plan.hasFile, plan.hasLike, plan.resolution] { if one { sources += 1 } }
+    if sources > 1 return misuse(&call, "the options to specify dates for printing are mutually exclusive")
+    if plan.hasSet && sources > 0 {
+        return misuse(&call, "the options to print and set the time may not be used together")
+    }
+    // Digits without an option set the clock.
+    var digits = kernel.New()
+    var hasDigits = false
+    if len(names) > 0 {
+        const isFormat = len(names[0]) > 0 && names[0][0] == 43
+        if len(names) > 1 {
+            var line = kernel.FromText("extra operand ")
+            line.Add(call.Word(names[1]))
+            call.Misused(line)
+            return 1
+        }
+        if isFormat {
+            if !setFormat(&call, &plan, names[0].Part(1, len(names[0]))) return 1
+        } else {
+            if plan.hasSet || sources > 0 {
+                var line = kernel.FromText("the argument ")
+                line.Add(call.Word(names[0]))
+                line.AddText(" lacks a leading '+';\nwhen using an option to specify date(s), any non-option\n")
+                line.AddText("argument must be a format string beginning with '+'")
+                call.Misused(line)
+                return 1
+            }
+            digits = names[0].Copy()
+            hasDigits = true
+        }
+    }
+    if plan.utc { kernel.SetZone(.Some(kernel.FromText("UTC0"))) } else { kernel.OpenZone() }
+    const language = kernel.OpenCollation()
+    const english = kernel.NoCollation()
+    if !plan.hasFormat { plan.format = kernel.FromText("%s.%N") if plan.resolution else language.DateFormat() }
+    var out = base.NewWriter(call.Out)
+    var good = true
+    if plan.hasFile {
+        good = datesOfFile(&call, &out, plan, language)
+    } else {
+        var moment = kernel.Now()
+        if plan.resolution { moment = kernel.Moment { Seconds = 0 Nanos = 1 Spare = 0 } }
+        if plan.hasLike {
+            const facts = kernel.AboutName(call.Folder, plan.like, true) else code {
+                call.WarnFile(plan.like, code)
+                return 1
+            }
+            moment = facts.Written
+        }
+        if plan.hasDate {
+            const found = base.ReadDate(plan.date, moment) else { return wrongDate(&call, plan.date) }
+            moment = found
+        }
+        const sets = plan.hasSet || hasDigits
+        if sets {
+            const text = plan.set.Copy() if plan.hasSet else digits.Copy()
+            const found = base.ReadDate(text, moment) if plan.hasSet else readClock(text)
+            const wanted = found else { return wrongDate(&call, text) }
+            moment = wanted
+            match kernel.SetClock(moment) {
+                Ok: {}
+                Err(code): {
+                    call.WarnCode("cannot set date", code)
+                    good = false
+                }
+            }
+        }
+        if !addMoment(&call, &out, plan, moment, language, english) { good = false }
+    }
+    const code = base.Ended(&call, &out)
+    code if code != 0 || good else 1
+}
+
+fn wrongDate(&call base.Call, text kernel.Block) i32 {
+    var line = kernel.FromText("invalid date ")
+    line.Add(call.Word(text))
+    call.Warn(line)
+    1
+}
+
+fn addMoment(
+    &call base.Call, &out base.Writer, plan datePlan, moment kernel.Moment, language kernel.Collation,
+    english kernel.Collation
+) bool {
+    const day = kernel.LocalDay(moment.Seconds) else {
+        out.Flush()
+        var number = kernel.New()
+        base.AddSeconds(&number, moment.Seconds)
+        var line = kernel.FromText("time ")
+        line.Add(call.Word(number))
+        line.AddText(" is out of range")
+        call.Warn(line)
+        // The line of this time stays, without a text.
+        out.Held.Push(10)
+        out.Pass()
+        return false
+    }
+    if plan.isEnglish { base.AddDate(&out.Held, plan.format, day, moment.Nanos, english) } else {
+        base.AddDate(&out.Held, plan.format, day, moment.Nanos, language)
+    }
+    out.Held.Push(10)
+    out.Pass()
+    true
+}
+
+// Writes the time that each line tells.
+fn datesOfFile(&call base.Call, &out base.Writer, plan datePlan, language kernel.Collation) bool {
+    const file = call.OpenInput(plan.file) else code {
+        call.WarnFile(plan.file, code)
+        return false
+    }
+    const english = kernel.NoCollation()
+    var text = kernel.New()
+    var good = true
+    while out.Failed == 0 {
+        const count = kernel.Read(file, &text, 65536) else code {
+            out.Flush()
+            var line = call.Named(plan.file)
+            line.AddText(": read error: ")
+            line.AddText(kernel.Message(code))
+            call.Warn(line)
+            good = false
+            break
+        }
+        var from usize = 0
+        while from < len(text) {
+            const end = kernel.Find(text, from, len(text), 10)
+            if end == len(text) && count > 0 { break }
+            const one = text.Part(from, end)
+            match base.ReadDate(one, kernel.Now()) {
+                Some(moment): { if !addMoment(&call, &out, plan, moment, language, english) { good = false } }
+                None: {
+                    out.Flush()
+                    discard wrongDate(&call, one)
+                    good = false
+                }
+            }
+            from = end + 1
+        }
+        if count == 0 { break }
+        text.DropFirst(from if from < len(text) else len(text))
+        // Whoever reads along sees each answer before more is asked for.
+        out.Flush()
+    }
+    call.CloseInput(file)
+    good
+}
+
+// Reads MMDDhhmm[[CC]YY][.ss], the time that the clock is set to.
+fn readClock(text kernel.Block) Option<kernel.Moment> {
+    const point = kernel.Find(text, 0, len(text), 46)
+    if point != 8 && point != 10 && point != 12 return .None
+    // touch has the year first.
+    var turned = text.Part(8, point)
+    turned.AddPart(text, 0, 8)
+    turned.AddPart(text, point, len(text))
+    readStamp(turned)
+}

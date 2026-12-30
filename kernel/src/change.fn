@@ -5,6 +5,7 @@ import std.array
 const NoFollow u32 = 0x20000
 const OnlyFolder u32 = 0x10000
 const NoWait u32 = 0x800
+const NoTerminal u32 = 0x100
 // Opens a name without reading or writing it, only to start other names from it.
 const OnlyPlace u32 = 0x200000
 
@@ -45,32 +46,47 @@ fn AddName(from i32, name Block, folder i32, other Block, follow bool) Result<vo
     }
 }
 
-fn Rename(from i32, name Block, folder i32, other Block) Result<void, i32> {
+fn Rename(from i32, name Block, folder i32, other Block) Result<void, i32> { RenameAs(from, name, folder, other, 0) }
+
+// How RenameAs works: it fails when the other name is there already, or lets both names change places.
+const OnlyNew u32 = 1
+const BothWays u32 = 2
+
+fn RenameAs(from i32, name Block, folder i32, other Block, way u32) Result<void, i32> {
     const path = ended(name)
     const text = ended(other)
     // SAFETY: abi: both names end in a zero.
-    unsafe { return quiet(outcome(syscall("renameat2", from, path.items, folder, text.items, 0))) }
+    unsafe { return quiet(outcome(syscall("renameat2", from, path.items, folder, text.items, way))) }
 }
 
 // What a symbolic link holds.
 fn LinkTarget(folder i32, name Block) Result<Block, i32> {
+    var text = New()
+    const code = LinkInto(folder, name, &text)
+    if code != 0 return .Err(code)
+    .Ok($text)
+}
+
+// Puts what a symbolic link holds in place of what a block held. Returns the number of an error, or 0.
+fn LinkInto(folder i32, name Block, &text Block) i32 {
     const path = ended(name)
-    var room usize = 256
+    text.count = 0
+    text.Reserve(255)
     while true {
-        var text = WithRoom(room)
         // SAFETY: bounds: the block has that much room.
         unsafe {
-            const size = outcome(syscall("readlinkat", folder, path.items, text.items, room)) else code {
-                return .Err(code)
+            const size = outcome(syscall("readlinkat", folder, path.items, text.items, text.room)) else code {
+                return code
             }
-            if size < room {
+            if size < text.room {
                 text.count = size
-                return .Ok($text)
+                return 0
             }
         }
-        room *= 2
+        const more = text.room * 2
+        text.Reserve(more)
     }
-    .Err(Invalid)
+    0
 }
 
 fn SetRights(file i32, mode u32) Result<void, i32> {
@@ -90,10 +106,7 @@ const SameOwner u32 = 0xffffffff
 // Gives a folder its rights, also one that nobody may read. A link in its place is not followed.
 fn SetFolderRights(folder i32, name Block, mode u32) Result<void, i32> {
     const file = Open(folder, name, OnlyFolder | NoFollow | OnlyPlace, 0) else code { return .Err(code) }
-    var path = FromText("/proc/self/fd/")
-    const number = u64.From(file) else 0
-    path.AddNumber(number, 0)
-    const result = SetNameRights(Here, path, mode)
+    const result = SetNameRights(Here, NameOfOpen(file), mode)
     discard Close(file)
     result
 }
@@ -121,6 +134,11 @@ fn timesOf(read Moment, written Moment) [4]i64 {
     [read.Seconds, i64.From(read.Nanos), written.Seconds, i64.From(written.Nanos)]
 }
 
+// Stands for the time when the system sets it, and for a time that stays as it is.
+fn NowMark() Moment { Moment { Seconds = 0 Nanos = 0x3fffffff Spare = 0 } }
+
+fn KeptMark() Moment { Moment { Seconds = 0 Nanos = 0x3ffffffe Spare = 0 } }
+
 fn SetTimes(file i32, read Moment, written Moment) Result<void, i32> {
     const times = timesOf(read, written)
     // SAFETY: bounds: the call reads two pairs of numbers. A null name stands for the open file.
@@ -133,6 +151,14 @@ fn SetNameTimes(folder i32, name Block, read Moment, written Moment) Result<void
     const times = timesOf(read, written)
     // SAFETY: bounds: the call reads two pairs of numbers, and the name ends in a zero.
     unsafe { return quiet(outcome(syscall("utimensat", folder, path.items, addressOf(times[0]), 0x100))) }
+}
+
+// Changes the times of a name, or of what it leads to when it is a link.
+fn SetTargetTimes(folder i32, name Block, read Moment, written Moment) Result<void, i32> {
+    const path = ended(name)
+    const times = timesOf(read, written)
+    // SAFETY: bounds: the call reads two pairs of numbers, and the name ends in a zero.
+    unsafe { return quiet(outcome(syscall("utimensat", folder, path.items, addressOf(times[0]), 0))) }
 }
 
 // Lets a file share the blocks of another one. Few file systems can.
@@ -224,6 +250,12 @@ struct Listing {
     Entries array.Array<Named>
 
     fn Name(self, entry Named) Block { self.Names.Part(entry.Start, entry.End) }
+
+    // Puts a name in place of what a block held.
+    fn NameInto(self, entry Named, &name Block) void {
+        name.Clear()
+        name.AddPart(self.Names, entry.Start, entry.End)
+    }
 }
 
 // All names in an open folder but `.` and `..`, as the file system gives them.
@@ -313,9 +345,7 @@ const tooSmall i32 = 34
 fn placed(folder i32, name Block) Block {
     var path = New()
     if folder != Here && (name.count == 0 || name[0] != 47) {
-        const number = u64.From(folder) else { panic("no open folder") }
-        path.AddText("/proc/self/fd/")
-        path.AddNumber(number, 0)
+        path.Add(NameOfOpen(folder))
         path.Push(47)
     }
     path.Add(name)
@@ -360,7 +390,8 @@ fn DropAttribute(file i32, name Block) Result<void, i32> {
 // The value of an attribute of a file by its name.
 fn AttributeOf(folder i32, name Block, what String, follow bool) Result<Block, i32> {
     const path = placed(folder, name)
-    const word = ended(FromText(what))
+    const text = FromText(what)
+    const word = ended(text)
     var value = WithRoom(4096)
     // SAFETY: bounds: both names end in a zero, and the block has that much room.
     unsafe {
@@ -416,4 +447,10 @@ fn SetAttribute(file i32, name Block, value Block) Result<void, i32> {
     unsafe {
         return quiet(outcome(syscall("fsetxattr", file, path.items, value.items, value.count, 0)))
     }
+}
+
+// Sets the clock of the whole system.
+fn SetClock(moment Moment) Result<void, i32> {
+    // SAFETY: abi: struct timespec is two numbers of eight bytes, and the second fits in the first half here.
+    unsafe { return quiet(outcome(syscall("clock_settime", 0, addressOf(moment)))) }
 }

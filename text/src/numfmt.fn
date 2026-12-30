@@ -16,6 +16,9 @@ const numGroupKey i32 = 315
 const numHeaderKey i32 = 316
 const numInvalidKey i32 = 317
 const numPaddingKey i32 = 318
+
+// The width of a text that has none, larger than any that can be asked for.
+const withoutWidth usize = 0xffffffffffffffff
 const numRoundKey i32 = 319
 const numSuffixKey i32 = 320
 const numToKey i32 = 321
@@ -32,8 +35,8 @@ const failAtWrong i32 = 1
 const warnAtWrong i32 = 2
 const passWrong i32 = 3
 
-// So many digits fit into a number that is counted exactly enough.
-const mostPlaces usize = 18
+// So many digits fit into the numbers of the processor: 64 bits of a number, or 113 on ARM64.
+fn placesFit() usize { 33 if kernel.IsArm() else 18 }
 
 struct numPlan {
     from i32
@@ -191,9 +194,9 @@ fn Numfmt(&call base.Call, words [String]) i32 {
         out = base.NewWriter(call.Out) wide = call.IsWide() wrong = false odd = false
         fromUnit = numbers.Whole(plan.fromUnit, false) toUnit = numbers.Whole(plan.toUnit, false)
         base = numbers.Whole(1000 if plan.to == siUnits else 1024, false) thousand = numbers.Whole(1000, false)
-        kilo = numbers.Whole(1024, false) ten = numbers.Whole(10, false) most = numbers.TenTo(33) tens = array.New<numbers.Real>()
+        kilo = numbers.Whole(1024, false) ten = numbers.Whole(10, false) most = numbers.TenTo(33) tens = array.New<numbers.Real>() fits = placesFit()
     }
-    for power in 0..mostPlaces + 2 { run.tens.Push(numbers.TenTo(power)) }
+    for power in 0..run.fits + 2 { run.tens.Push(numbers.TenTo(power)) }
     var goes = true
     if read.Names.IsEmpty() {
         goes = run.lines(&call, plan)
@@ -403,6 +406,8 @@ struct numRun {
     // What is too large for any unit.
     most numbers.Real
     tens array.Array<numbers.Real>
+    // How many digits a number can have.
+    fits usize
 }
 
 methods numRun {
@@ -507,8 +512,21 @@ methods numRun {
         }
     }
 
+    // How many columns a number takes with its suffix. With something that cannot be shown there are no blanks at all.
     fn columns(self, &call base.Call, text kernel.Block, from usize, to usize) usize {
-        call.WidthOf(text, from, to) if self.wide else to - from
+        if kernel.Printable(text, from, to) == to return to - from
+        if !self.wide return withoutWidth
+        call.KnowLanguage()
+        var width usize = 0
+        var at = from
+        while at < to {
+            const rune = kernel.Decode(text, at, to)
+            if rune.Size == 0 || rune.Size == 1 && (text[at] < 32 || text[at] == 127) return withoutWidth
+            const columns = usize.From(call.Language.Width(rune.Code)) else { return withoutWidth }
+            width += columns
+            at += rune.Size
+        }
+        width
     }
 
     // Reads a number and writes it into `number`, or tells what is wrong.
@@ -567,7 +585,7 @@ methods numRun {
 
     fn tenTo(self, power usize) numbers.Real { self.tens[power] if power < len(self.tens) else numbers.TenTo(power) }
 
-    // Reads digits. `many` becomes true for more than 18 of them, and `fine` false for more than 33.
+    // Reads digits. `many` becomes true for more than fit, and `fine` false for more than 33.
     fn digits(self, text kernel.Block, &at usize, to usize, &many bool, &fine bool) numbers.Real {
         while at < to && text[at] == 48 { at += 1 }
         var taken usize = 0
@@ -583,7 +601,7 @@ methods numRun {
             at += 1
             taken += 1
         }
-        if taken > mostPlaces { many = true }
+        if taken > self.fits { many = true }
         if taken > 33 { fine = false }
         value
     }
@@ -591,16 +609,24 @@ methods numRun {
     // Writes a number without a unit.
     fn plain(self, plan numPlan, value numbers.Real, places usize, &number kernel.Block) Option<kernel.Block> {
         var rounded = value
-        if places <= mostPlaces {
+        // Where a number holds more than 33 digits, those too large for any unit are refused here as well.
+        if places == 0 && value.Reaches(self.most) && !value.Reaches(self.tens[self.fits + 1]) {
+            return self.tooLarge(value, 0, " (cannot handle values > 999Q)")
+        }
+        if places <= self.fits {
             rounded = value.TimesQuick(self.tens[places]).Rounded(plan.round)
-            match rounded.Small() {
-                Some(whole): {
-                    if whole < 10000000000000000000 {
-                        self.write(plan, rounded.Minus, whole, places, 0, &number)
-                        return .None
+            var digits = kernel.New()
+            if !rounded.Reaches(self.tens[self.fits + 1]) {
+                match rounded.Small() {
+                    Some(whole): { digits.AddNumber(whole, 0) }
+                    None: {
+                        var plain = rounded.Copy()
+                        plain.Minus = false
+                        numbers.AddReal(&digits, plain, 102, numbers.Shape { HasPrecision = true Signs = kernel.PlainSigns() })
                     }
                 }
-                None: {}
+                self.write(plan, rounded.Minus, $digits, places, 0, &number)
+                return .None
             }
             rounded = rounded.OverQuick(self.tens[places])
         }
@@ -639,8 +665,8 @@ methods numRun {
             }
             match rounded.Small() {
                 Some(whole): {
-                    if whole < 1000000000000000 && plan.places <= mostPlaces - 4 {
-                        self.write(plan, rounded.Minus, whole, kept, plan.places - kept, &number)
+                    if whole < 1000000000000000 && plan.places <= 14 {
+                        self.write(plan, rounded.Minus, $wholeDigits(whole), kept, plan.places - kept, &number)
                         self.unit(plan, power, &number)
                         return .None
                     }
@@ -676,7 +702,7 @@ methods numRun {
             if rest > 5 || rest == 5 && (whole & 1) == 1 { whole += 1 }
             tenths = false
         }
-        self.write(plan, minus, whole, 1 if tenths else 0, 0, &number)
+        self.write(plan, minus, $wholeDigits(whole), 1 if tenths else 0, 0, &number)
         self.unit(plan, power, &number)
         .None
     }
@@ -690,9 +716,8 @@ methods numRun {
     }
 
     // Writes digits, of which `places` stand behind the point, and more zeros behind them.
-    fn write(self, plan numPlan, minus bool, whole u64, places usize, more usize, &number kernel.Block) void {
-        var digits = kernel.New()
-        digits.AddNumber(whole, 0)
+    fn write(self, plan numPlan, minus bool, $given kernel.Block, places usize, more usize, &number kernel.Block) void {
+        var digits = $given
         if len(digits) <= places {
             var filled = kernel.New()
             filled.AddRun(48, places + 1 - len(digits))
@@ -715,6 +740,12 @@ methods numRun {
         filled.Add(number)
         number = $filled
     }
+}
+
+fn wholeDigits(whole u64) kernel.Block {
+    var digits = kernel.New()
+    digits.AddNumber(whole, 0)
+    digits
 }
 
 fn wrongNumber(&call base.Call, first String, text kernel.Block, from usize, to usize, last String) Option<kernel.Block> {

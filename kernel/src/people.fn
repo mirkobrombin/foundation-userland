@@ -214,7 +214,7 @@ fn Sync(file i32, what i32) Result<void, i32> {
     }
 }
 
-fn fillGroups(name Block, group u32, &into array.Array<u32>, &count i32) i32 {
+fn fillGroups(name Ended, group u32, &into array.Array<u32>, &count i32) i32 {
     // SAFETY: bounds: the C library writes at most `count` numbers and gives back how many there are.
     unsafe { return groupsNamed(name.items, group, addressOf(into[0]), addressOf(count)) }
 }

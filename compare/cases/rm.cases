@@ -1,0 +1,185 @@
+every: echo a >a; echo b >b; mkdir -p d/e; echo x >d/x; ln -s a l; ln -s d k; ln -s none n
+rm; echo $?
+rm a; ls; echo $?
+rm a b l; ls; echo $?
+rm none; echo $?
+rm -f none; echo $?; echo $?
+rm -f; echo $?; echo $?
+rm d; echo $?
+rm -f d; echo $?; echo $?
+rm -d d; echo $?
+mkdir z; rm -d z; ls; echo $?
+rm -r d; ls; echo $?
+rm -rv d a l; echo $?
+rm -v a; echo $?
+rm -rf d none; echo $?; echo $?
+rm -r k; ls; echo $?
+rm -r k/; echo $?
+rm k/; echo $?
+rm l/; echo $?
+rm a/; echo $?
+rm d/; echo $?
+rm -r d/; ls; echo $?
+rm -r d//; echo $?
+rm -rv d//; echo $?
+rm .; echo $?
+rm -r .; echo $?
+rm -r d/.; echo $?
+rm -r ./d; ls; echo $?
+rm -r --no-preserve-roo d; echo $?
+rm ''; echo $?
+rm -r ''; echo $?
+rm -f ''; echo $?; echo $?
+echo y | rm -i a; ls; echo $?
+echo n | rm -i a; ls; echo $?
+echo y | rm -i a b; ls; echo $?
+yes | rm -ri d; ls; echo $?
+echo y | rm -ri d; ls; echo $?
+printf 'y\ny\nn\n' | rm -ri d; ls d; echo $?
+printf 'y\nn\ny\ny\n' | rm -riv d; ls d; echo $?
+yes n | rm -ri d; ls; echo $?
+mkdir z; echo y | rm -ri z; echo $?
+mkdir z; echo n | rm -ri z; ls; echo $?
+mkdir z; yes | rm -di z; echo $?
+yes | rm -di d; echo $?
+echo y | rm -I a b l; ls; echo $?
+yes | rm -I a b l n; ls; echo $?
+echo n | rm -I a b l n; ls; echo $?
+echo y | rm -Ir a; ls; echo $?
+echo y | rm -Ir a b d; ls; echo $?
+echo y | rm -I d; echo $?
+rm --interactive=never a; echo $?
+echo n | rm --interactive=always a; ls; echo $?
+echo n | rm --interactive=once -r a; ls; echo $?
+echo n | rm --interactive a; ls; echo $?
+rm --interactive=x a; echo $?
+echo n | rm --interactive=no a; ls; echo $?
+echo n | rm --interactive=yes a; ls; echo $?
+echo n | rm -if a; ls; echo $?
+echo n | rm -fi a; ls; echo $?
+echo n | rm -fI a; ls; echo $?
+echo n | rm -iI a; ls; echo $?
+echo n | rm -Ii a; ls; echo $?
+chmod 400 a; echo n | rm a; ls; echo $?
+chmod 400 a; echo n | rm -v a; ls; echo $?
+chmod 400 a; echo n | rm ---presume-input-tty a; echo $?; ls a; echo $?
+chmod 400 a; echo y | rm ---presume-input-tty a; ls; echo $?
+chmod 400 a; echo y | rm ---presume-input-tty -f a; ls; echo $?
+chmod 400 a; : >b; chmod 400 b; echo n | rm ---presume-input-tty a b; ls; echo $?
+chmod 500 d; rm d/x; echo $?; chmod 700 d; echo $?
+chmod 500 d; rm -r d; echo $?; chmod 700 d; ls d; echo $?
+chmod 500 d; rm -rf d; echo $?; chmod 700 d; ls d; echo $?
+chmod 500 d; rm -rv d; echo $?; chmod 700 d; ls d; echo $?
+chmod 0 d; rm -r d; echo $?; chmod 700 d; ls d; echo $?
+chmod 0 d; rm -rf d; echo $?; chmod 700 d; ls d; echo $?
+chmod 0 d/e; rm -r d; echo $?; ls; echo $?
+echo q >d/e/q; chmod 0 d/e; rm -r d; echo $?; chmod 700 d/e; ls d; echo $?
+echo q >d/e/q; chmod 0 d/e; rm -rf d; echo $?; chmod 700 d/e; ls d; echo $?
+echo q >d/e/q; chmod 500 d/e; rm -rfv d; echo $?; chmod 700 d/e; ls d; echo $?
+echo q >d/e/q; chmod 0 d/e; yes | rm -ri d; echo $?; chmod 700 d/e; ls d; echo $?
+chmod 0 d/e; yes | rm -ri d; echo $?; ls; echo $?
+chmod 500 d; yes | rm -ri d; echo $?; chmod 700 d; echo $?
+chmod 0 d/e; yes | rm -r ---presume-input-tty d; echo $?; ls; echo $?
+chmod 500 d; yes | rm -r ---presume-input-tty d; echo $?; chmod 700 d; echo $?
+chmod 400 d/x; yes | rm -r ---presume-input-tty d; echo $?; echo $?
+chmod 400 d/x; yes n | rm -r ---presume-input-tty d; echo $?; echo $?
+mkfifo p; echo y | rm -i p l d/x; ls; echo $?
+mkfifo p; yes | rm -i p l d/x n; ls; echo $?
+rm -r a none b; echo $?; ls; echo $?
+rm a a; echo $?
+rm -r d d; echo $?
+rm d/x/y; echo $?
+rm -f d/x/y; echo $?; echo $?
+rm a/b; echo $?; echo $?
+rm -f a/b; echo $?; echo $?
+rm -x; echo $?
+rm -- -a; echo $?
+echo >-a; rm -- -a; ls; echo $?
+echo >-a; rm -a; echo $?
+echo >./-foo; rm -foo; echo $?
+rm --one-file-system -r d; ls; echo $?
+rm --recursive --force d; ls; echo $?
+rm -R d; ls; echo $?
+rm --dir d; echo $?
+rm --verbose a; echo $?
+rm -rfv none; echo $?
+echo >'a b'; rm -v 'a b' "it's"; echo $?
+mkdir -p 'x y/z'; rm -rv 'x y'; echo $?
+rm -r d/e/.; echo $?
+rm -r d/./; echo $?
+rm -v -r d/e d; echo $?
+echo Y | rm -i a; ls; echo $?
+echo yes | rm -i a; ls; echo $?
+echo ' y' | rm -i a; ls; echo $?
+rm -i a </dev/null; ls; echo $?
+rm -v a >/dev/full; echo $?; echo $?
+yes | rm -rI d a; ls; echo $?
+yes | rm -rIv d a b l n; ls; echo $?
+rm -r k/; ls . d; echo $?
+rm -rv k/; ls -d d k; echo $?
+rm -rf k/; echo $?; ls d; echo $?
+yes | rm -ri k/; echo $?
+yes n | rm -ri d k a; echo $?; echo $?
+echo n | rm -I a b l n; echo $?; echo $?
+echo n | rm -i a; echo $?; echo $?
+rm --preserve-root=x a; echo $?
+rm --preserve-root=all a; ls; echo $?
+rm -r d/x a; ls; echo $?
+rm -d a; ls; echo $?
+rm -d k; ls; echo $?
+rm -d d/e; ls d; echo $?
+rm -dv d/e d; echo $?
+rm -df d; echo $?; echo $?
+yes | rm -Id d/e a b l; echo $?
+yes | rm -Iv a b; echo $?
+rm -r n/; echo $?
+rm n/; echo $?
+rm -f n/; echo $?; echo $?
+rm -f k/; echo $?; echo $?
+rm -f a/; echo $?; echo $?
+rm -rf a/; echo $?; echo $?
+rm -r a/; echo $?
+rm -r a/x; echo $?
+rm -rf a/x; echo $?; echo $?
+cd d; rm -r $PWD; ls; echo $?
+mkdir -p z/1/2/3/4; touch z/1/f z/1/2/f; rm -rv z; echo $?
+mkdir -p z/1/2/3/4; touch z/1/f z/1/2/f; yes | rm -rvi z; echo $?
+mkdir -p z/1 z/2; touch z/1/f z/2/f; chmod 500 z/1; rm -rv z; chmod 700 z/1; echo $?
+mkdir -p z/1 z/2; touch z/1/f z/2/f; chmod 500 z; rm -rv z; chmod 700 z; echo $?
+printf 'y\ny\nn\ny\ny\ny\n' | rm -ri d a b; echo $?
+printf 'y\nn\n' | rm -ri d b; echo $?
+mkdir -p z/1; touch z/1/f; printf 'y\ny\nn\ny\ny\n' | rm -riv z; echo $?
+mkdir -p z/1; touch z/1/f; printf 'y\nn\ny\ny\n' | rm -riv z; echo $?
+mkdir -p z/1; touch z/1/f; printf 'y\ny\ny\nn\ny\n' | rm -riv z; echo $?
+mkfifo p; chmod 0 p; yes | rm ---presume-input-tty -v p l n; echo $?
+chmod 0 a; ln -s a la; yes | rm ---presume-input-tty -v la; echo $?
+mkdir z; chmod 500 z; yes | rm ---presume-input-tty -rv z; echo $?
+mkdir z; chmod 300 z; yes | rm ---presume-input-tty -rv z; echo $?
+mkdir z; chmod 300 z; yes | rm -rvi z; echo $?
+mkdir z; chmod 0 z; yes | rm -rvi z; echo $?
+mkdir z; chmod 0 z; yes | rm -dvi z; echo $?
+mkdir z; chmod 0 z; rm -dv z; echo $?
+mkdir z; touch z/a; chmod 0 z; rm -dv z; chmod 700 z; echo $?
+mkdir z; touch z/a; chmod 300 z; rm -rv z; chmod 700 z; echo $?
+rm --interactive= a; echo $?
+rm --interactive=a b; echo $?
+rm -rfi d </dev/null; echo $?; echo $?
+touch A B; printf 'y\ny' | rm -vi A B; echo $?
+printf 'yy' | rm -vi a b; echo $?
+rm --no-preserve-root a; ls; echo $?
+rm --no-preserve-r a; echo $?
+rm --no a; echo $?
+rm --one a; ls; echo $?
+rm --pre a; ls; echo $?
+rm --i a; echo $?; echo $?
+rm --f a none; echo $?; echo $?
+rm -rv d none a/ b 2>&1; echo $?
+rm -v a none b 2>&1; echo $?
+rm -5; echo $?
+echo >./-5a; rm -5a; echo $?
+echo >./--x; rm --x; echo $?
+rm --x; echo $?
+LC_ALL=it_IT.UTF-8 rm -i a </dev/null; echo $?
+every: mkdir d; ln -s none n; ln -s d k; ln -s o o; ln -s d/x x; f() { for name in n/ n/. o/ x/ none/ n/a n/a/; do rm "$@" $name; echo $?; done; }
+f </dev/null; f -r </dev/null; f -i </dev/null; f -I </dev/null; f -f
+f ---presume-input-tty </dev/null; rm k/; echo $?; rm -r k/; echo $?; rm -i k/ </dev/null; echo $?; ls

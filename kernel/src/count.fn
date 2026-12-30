@@ -12,12 +12,29 @@ fn across(value u64) u64 {
     (pairs & 0xffff) + (pairs >> 16 & 0xffff) + (pairs >> 32 & 0xffff) + (pairs >> 48)
 }
 
+// Adds two numbers and keeps the lowest 64 bits. LLVM makes a single addition of it.
+fn Sum64(a u64, b u64) u64 {
+    const room = ~b
+    if room >= a return ~(room - a)
+    const over = a - room
+    if over == 0 return 0
+    over - 1
+}
+
+// The same for one byte.
+fn sum8(a u8, b u8) u8 {
+    const room = ~b
+    if room >= a return ~(room - a)
+    const over = a - room
+    if over == 0 return 0
+    over - 1
+}
+
 // Marks with a one each byte that is zero.
 fn zeros(value u64) u64 { ~(((value & low) + low) | value | low) >> 7 }
 
 // Counts a byte between two positions. Each of 64 lanes has a sum of its own that fits in a byte,
-// so a processor can compare and add 16 of them at once. The mask leaves a sum as it is, and shows
-// that it cannot overflow.
+// so a processor can compare and add 16 of them at once.
 fn Count(values Block, from usize, to usize, value u8) u64 {
     requireRange(values.count, from, to)
     const lanes usize = 64
@@ -27,7 +44,7 @@ fn Count(values Block, from usize, to usize, value u8) u64 {
     var at = from
     while to - at >= lanes {
         var turns = (to - at) / lanes
-        if turns > 127 { turns = 127 }
+        if turns > 255 { turns = 255 }
         var sums = [zero; 64]
         // SAFETY: bounds: the turns stay inside the range.
         unsafe {
@@ -35,7 +52,7 @@ fn Count(values Block, from usize, to usize, value u8) u64 {
             for turn in 0..turns {
                 const here = start + turn * lanes
                 for lane in first..lanes {
-                    sums[lane] = (sums[lane] & 127) + (1 if *(here + lane) == value else 0)
+                    sums[lane] = sum8(sums[lane], 1 if *(here + lane) == value else 0)
                 }
             }
         }

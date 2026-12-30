@@ -1,107 +1,124 @@
 package userland.text
 
-import std.bits
 import userland.kernel
 
+// The numbers that the steps add, four bytes each. The steps read them from memory: written as constants, the compiler
+// adds them last, after the part that waits for the step before.
+fn md5Keys() [64]u32 {
+    [
+        0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501,
+        0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be, 0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821,
+        0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa, 0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8,
+        0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed, 0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a,
+        0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70,
+        0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05, 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
+        0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
+        0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391
+    ]
+}
+
 // Works parts of 64 bytes into the state of an MD5 sum. Each number of the state holds 32 bits.
-fn md5Parts(&state [8]u64, data kernel.Block, from usize, to usize) void {
+fn md5Parts(&state [8]u64, keys [64]u32, data kernel.Block, from usize, to usize) void {
     if from > to || to > len(data) || (to - from) % 64 != 0 { panic("range outside the block") }
-    var a = state[0]
-    var b = state[1]
-    var c = state[2]
-    var d = state[3]
+    var a = half(state[0])
+    var b = half(state[1])
+    var c = half(state[2])
+    var d = half(state[3])
     var at = from
     while at < to {
         const oldA = a
         const oldB = b
         const oldC = c
         const oldD = d
-        const x0 = kernel.WordAt(data, at)
-        const x1 = kernel.WordAt(data, at + 8)
-        const x2 = kernel.WordAt(data, at + 16)
-        const x3 = kernel.WordAt(data, at + 24)
-        const x4 = kernel.WordAt(data, at + 32)
-        const x5 = kernel.WordAt(data, at + 40)
-        const x6 = kernel.WordAt(data, at + 48)
-        const x7 = kernel.WordAt(data, at + 56)
-        a = turn32(a + 0xd76aa478 + (x0 & 0xffffffff) + (d ^ b & (c ^ d)), 7) + b & 0xffffffff
-        d = turn32(d + 0xe8c7b756 + (x0 >> 32) + (c ^ a & (b ^ c)), 12) + a & 0xffffffff
-        c = turn32(c + 0x242070db + (x1 & 0xffffffff) + (b ^ d & (a ^ b)), 17) + d & 0xffffffff
-        b = turn32(b + 0xc1bdceee + (x1 >> 32) + (a ^ c & (d ^ a)), 22) + c & 0xffffffff
-        a = turn32(a + 0xf57c0faf + (x2 & 0xffffffff) + (d ^ b & (c ^ d)), 7) + b & 0xffffffff
-        d = turn32(d + 0x4787c62a + (x2 >> 32) + (c ^ a & (b ^ c)), 12) + a & 0xffffffff
-        c = turn32(c + 0xa8304613 + (x3 & 0xffffffff) + (b ^ d & (a ^ b)), 17) + d & 0xffffffff
-        b = turn32(b + 0xfd469501 + (x3 >> 32) + (a ^ c & (d ^ a)), 22) + c & 0xffffffff
-        a = turn32(a + 0x698098d8 + (x4 & 0xffffffff) + (d ^ b & (c ^ d)), 7) + b & 0xffffffff
-        d = turn32(d + 0x8b44f7af + (x4 >> 32) + (c ^ a & (b ^ c)), 12) + a & 0xffffffff
-        c = turn32(c + 0xffff5bb1 + (x5 & 0xffffffff) + (b ^ d & (a ^ b)), 17) + d & 0xffffffff
-        b = turn32(b + 0x895cd7be + (x5 >> 32) + (a ^ c & (d ^ a)), 22) + c & 0xffffffff
-        a = turn32(a + 0x6b901122 + (x6 & 0xffffffff) + (d ^ b & (c ^ d)), 7) + b & 0xffffffff
-        d = turn32(d + 0xfd987193 + (x6 >> 32) + (c ^ a & (b ^ c)), 12) + a & 0xffffffff
-        c = turn32(c + 0xa679438e + (x7 & 0xffffffff) + (b ^ d & (a ^ b)), 17) + d & 0xffffffff
-        b = turn32(b + 0x49b40821 + (x7 >> 32) + (a ^ c & (d ^ a)), 22) + c & 0xffffffff
-        a = turn32(a + 0xf61e2562 + (x0 >> 32) + (d & b) + (c & (d ^ 0xffffffff)), 5) + b & 0xffffffff
-        d = turn32(d + 0xc040b340 + (x3 & 0xffffffff) + (c & a) + (b & (c ^ 0xffffffff)), 9) + a & 0xffffffff
-        c = turn32(c + 0x265e5a51 + (x5 >> 32) + (b & d) + (a & (b ^ 0xffffffff)), 14) + d & 0xffffffff
-        b = turn32(b + 0xe9b6c7aa + (x0 & 0xffffffff) + (a & c) + (d & (a ^ 0xffffffff)), 20) + c & 0xffffffff
-        a = turn32(a + 0xd62f105d + (x2 >> 32) + (d & b) + (c & (d ^ 0xffffffff)), 5) + b & 0xffffffff
-        d = turn32(d + 0x02441453 + (x5 & 0xffffffff) + (c & a) + (b & (c ^ 0xffffffff)), 9) + a & 0xffffffff
-        c = turn32(c + 0xd8a1e681 + (x7 >> 32) + (b & d) + (a & (b ^ 0xffffffff)), 14) + d & 0xffffffff
-        b = turn32(b + 0xe7d3fbc8 + (x2 & 0xffffffff) + (a & c) + (d & (a ^ 0xffffffff)), 20) + c & 0xffffffff
-        a = turn32(a + 0x21e1cde6 + (x4 >> 32) + (d & b) + (c & (d ^ 0xffffffff)), 5) + b & 0xffffffff
-        d = turn32(d + 0xc33707d6 + (x7 & 0xffffffff) + (c & a) + (b & (c ^ 0xffffffff)), 9) + a & 0xffffffff
-        c = turn32(c + 0xf4d50d87 + (x1 >> 32) + (b & d) + (a & (b ^ 0xffffffff)), 14) + d & 0xffffffff
-        b = turn32(b + 0x455a14ed + (x4 & 0xffffffff) + (a & c) + (d & (a ^ 0xffffffff)), 20) + c & 0xffffffff
-        a = turn32(a + 0xa9e3e905 + (x6 >> 32) + (d & b) + (c & (d ^ 0xffffffff)), 5) + b & 0xffffffff
-        d = turn32(d + 0xfcefa3f8 + (x1 & 0xffffffff) + (c & a) + (b & (c ^ 0xffffffff)), 9) + a & 0xffffffff
-        c = turn32(c + 0x676f02d9 + (x3 >> 32) + (b & d) + (a & (b ^ 0xffffffff)), 14) + d & 0xffffffff
-        b = turn32(b + 0x8d2a4c8a + (x6 & 0xffffffff) + (a & c) + (d & (a ^ 0xffffffff)), 20) + c & 0xffffffff
-        a = turn32(a + 0xfffa3942 + (x2 >> 32) + (b ^ c ^ d), 4) + b & 0xffffffff
-        d = turn32(d + 0x8771f681 + (x4 & 0xffffffff) + (a ^ b ^ c), 11) + a & 0xffffffff
-        c = turn32(c + 0x6d9d6122 + (x5 >> 32) + (d ^ a ^ b), 16) + d & 0xffffffff
-        b = turn32(b + 0xfde5380c + (x7 & 0xffffffff) + (c ^ d ^ a), 23) + c & 0xffffffff
-        a = turn32(a + 0xa4beea44 + (x0 >> 32) + (b ^ c ^ d), 4) + b & 0xffffffff
-        d = turn32(d + 0x4bdecfa9 + (x2 & 0xffffffff) + (a ^ b ^ c), 11) + a & 0xffffffff
-        c = turn32(c + 0xf6bb4b60 + (x3 >> 32) + (d ^ a ^ b), 16) + d & 0xffffffff
-        b = turn32(b + 0xbebfbc70 + (x5 & 0xffffffff) + (c ^ d ^ a), 23) + c & 0xffffffff
-        a = turn32(a + 0x289b7ec6 + (x6 >> 32) + (b ^ c ^ d), 4) + b & 0xffffffff
-        d = turn32(d + 0xeaa127fa + (x0 & 0xffffffff) + (a ^ b ^ c), 11) + a & 0xffffffff
-        c = turn32(c + 0xd4ef3085 + (x1 >> 32) + (d ^ a ^ b), 16) + d & 0xffffffff
-        b = turn32(b + 0x04881d05 + (x3 & 0xffffffff) + (c ^ d ^ a), 23) + c & 0xffffffff
-        a = turn32(a + 0xd9d4d039 + (x4 >> 32) + (b ^ c ^ d), 4) + b & 0xffffffff
-        d = turn32(d + 0xe6db99e5 + (x6 & 0xffffffff) + (a ^ b ^ c), 11) + a & 0xffffffff
-        c = turn32(c + 0x1fa27cf8 + (x7 >> 32) + (d ^ a ^ b), 16) + d & 0xffffffff
-        b = turn32(b + 0xc4ac5665 + (x1 & 0xffffffff) + (c ^ d ^ a), 23) + c & 0xffffffff
-        a = turn32(a + 0xf4292244 + (x0 & 0xffffffff) + (c ^ (b | (d ^ 0xffffffff))), 6) + b & 0xffffffff
-        d = turn32(d + 0x432aff97 + (x3 >> 32) + (b ^ (a | (c ^ 0xffffffff))), 10) + a & 0xffffffff
-        c = turn32(c + 0xab9423a7 + (x7 & 0xffffffff) + (a ^ (d | (b ^ 0xffffffff))), 15) + d & 0xffffffff
-        b = turn32(b + 0xfc93a039 + (x2 >> 32) + (d ^ (c | (a ^ 0xffffffff))), 21) + c & 0xffffffff
-        a = turn32(a + 0x655b59c3 + (x6 & 0xffffffff) + (c ^ (b | (d ^ 0xffffffff))), 6) + b & 0xffffffff
-        d = turn32(d + 0x8f0ccc92 + (x1 >> 32) + (b ^ (a | (c ^ 0xffffffff))), 10) + a & 0xffffffff
-        c = turn32(c + 0xffeff47d + (x5 & 0xffffffff) + (a ^ (d | (b ^ 0xffffffff))), 15) + d & 0xffffffff
-        b = turn32(b + 0x85845dd1 + (x0 >> 32) + (d ^ (c | (a ^ 0xffffffff))), 21) + c & 0xffffffff
-        a = turn32(a + 0x6fa87e4f + (x4 & 0xffffffff) + (c ^ (b | (d ^ 0xffffffff))), 6) + b & 0xffffffff
-        d = turn32(d + 0xfe2ce6e0 + (x7 >> 32) + (b ^ (a | (c ^ 0xffffffff))), 10) + a & 0xffffffff
-        c = turn32(c + 0xa3014314 + (x3 & 0xffffffff) + (a ^ (d | (b ^ 0xffffffff))), 15) + d & 0xffffffff
-        b = turn32(b + 0x4e0811a1 + (x6 >> 32) + (d ^ (c | (a ^ 0xffffffff))), 21) + c & 0xffffffff
-        a = turn32(a + 0xf7537e82 + (x2 & 0xffffffff) + (c ^ (b | (d ^ 0xffffffff))), 6) + b & 0xffffffff
-        d = turn32(d + 0xbd3af235 + (x5 >> 32) + (b ^ (a | (c ^ 0xffffffff))), 10) + a & 0xffffffff
-        c = turn32(c + 0x2ad7d2bb + (x1 & 0xffffffff) + (a ^ (d | (b ^ 0xffffffff))), 15) + d & 0xffffffff
-        b = turn32(b + 0xeb86d391 + (x4 >> 32) + (d ^ (c | (a ^ 0xffffffff))), 21) + c & 0xffffffff
-        a = a + oldA & 0xffffffff
-        b = b + oldB & 0xffffffff
-        c = c + oldC & 0xffffffff
-        d = d + oldD & 0xffffffff
+        const x = kernel.Halves(data, at)
+        a = sum32(turn32(step32(a, keys[0], x[0], (d ^ b & (c ^ d))), 7), b)
+        d = sum32(turn32(step32(d, keys[1], x[1], (c ^ a & (b ^ c))), 12), a)
+        c = sum32(turn32(step32(c, keys[2], x[2], (b ^ d & (a ^ b))), 17), d)
+        b = sum32(turn32(step32(b, keys[3], x[3], (a ^ c & (d ^ a))), 22), c)
+        a = sum32(turn32(step32(a, keys[4], x[4], (d ^ b & (c ^ d))), 7), b)
+        d = sum32(turn32(step32(d, keys[5], x[5], (c ^ a & (b ^ c))), 12), a)
+        c = sum32(turn32(step32(c, keys[6], x[6], (b ^ d & (a ^ b))), 17), d)
+        b = sum32(turn32(step32(b, keys[7], x[7], (a ^ c & (d ^ a))), 22), c)
+        a = sum32(turn32(step32(a, keys[8], x[8], (d ^ b & (c ^ d))), 7), b)
+        d = sum32(turn32(step32(d, keys[9], x[9], (c ^ a & (b ^ c))), 12), a)
+        c = sum32(turn32(step32(c, keys[10], x[10], (b ^ d & (a ^ b))), 17), d)
+        b = sum32(turn32(step32(b, keys[11], x[11], (a ^ c & (d ^ a))), 22), c)
+        a = sum32(turn32(step32(a, keys[12], x[12], (d ^ b & (c ^ d))), 7), b)
+        d = sum32(turn32(step32(d, keys[13], x[13], (c ^ a & (b ^ c))), 12), a)
+        c = sum32(turn32(step32(c, keys[14], x[14], (b ^ d & (a ^ b))), 17), d)
+        b = sum32(turn32(step32(b, keys[15], x[15], (a ^ c & (d ^ a))), 22), c)
+        a = sum32(turn32(sum32(step32(a, keys[16], x[1], c & (d ^ 0xffffffff)), d & b), 5), b)
+        d = sum32(turn32(sum32(step32(d, keys[17], x[6], b & (c ^ 0xffffffff)), c & a), 9), a)
+        c = sum32(turn32(sum32(step32(c, keys[18], x[11], a & (b ^ 0xffffffff)), b & d), 14), d)
+        b = sum32(turn32(sum32(step32(b, keys[19], x[0], d & (a ^ 0xffffffff)), a & c), 20), c)
+        a = sum32(turn32(sum32(step32(a, keys[20], x[5], c & (d ^ 0xffffffff)), d & b), 5), b)
+        d = sum32(turn32(sum32(step32(d, keys[21], x[10], b & (c ^ 0xffffffff)), c & a), 9), a)
+        c = sum32(turn32(sum32(step32(c, keys[22], x[15], a & (b ^ 0xffffffff)), b & d), 14), d)
+        b = sum32(turn32(sum32(step32(b, keys[23], x[4], d & (a ^ 0xffffffff)), a & c), 20), c)
+        a = sum32(turn32(sum32(step32(a, keys[24], x[9], c & (d ^ 0xffffffff)), d & b), 5), b)
+        d = sum32(turn32(sum32(step32(d, keys[25], x[14], b & (c ^ 0xffffffff)), c & a), 9), a)
+        c = sum32(turn32(sum32(step32(c, keys[26], x[3], a & (b ^ 0xffffffff)), b & d), 14), d)
+        b = sum32(turn32(sum32(step32(b, keys[27], x[8], d & (a ^ 0xffffffff)), a & c), 20), c)
+        a = sum32(turn32(sum32(step32(a, keys[28], x[13], c & (d ^ 0xffffffff)), d & b), 5), b)
+        d = sum32(turn32(sum32(step32(d, keys[29], x[2], b & (c ^ 0xffffffff)), c & a), 9), a)
+        c = sum32(turn32(sum32(step32(c, keys[30], x[7], a & (b ^ 0xffffffff)), b & d), 14), d)
+        b = sum32(turn32(sum32(step32(b, keys[31], x[12], d & (a ^ 0xffffffff)), a & c), 20), c)
+        a = sum32(turn32(step32(a, keys[32], x[5], (b ^ c ^ d)), 4), b)
+        d = sum32(turn32(step32(d, keys[33], x[8], (a ^ b ^ c)), 11), a)
+        c = sum32(turn32(step32(c, keys[34], x[11], (d ^ a ^ b)), 16), d)
+        b = sum32(turn32(step32(b, keys[35], x[14], (c ^ d ^ a)), 23), c)
+        a = sum32(turn32(step32(a, keys[36], x[1], (b ^ c ^ d)), 4), b)
+        d = sum32(turn32(step32(d, keys[37], x[4], (a ^ b ^ c)), 11), a)
+        c = sum32(turn32(step32(c, keys[38], x[7], (d ^ a ^ b)), 16), d)
+        b = sum32(turn32(step32(b, keys[39], x[10], (c ^ d ^ a)), 23), c)
+        a = sum32(turn32(step32(a, keys[40], x[13], (b ^ c ^ d)), 4), b)
+        d = sum32(turn32(step32(d, keys[41], x[0], (a ^ b ^ c)), 11), a)
+        c = sum32(turn32(step32(c, keys[42], x[3], (d ^ a ^ b)), 16), d)
+        b = sum32(turn32(step32(b, keys[43], x[6], (c ^ d ^ a)), 23), c)
+        a = sum32(turn32(step32(a, keys[44], x[9], (b ^ c ^ d)), 4), b)
+        d = sum32(turn32(step32(d, keys[45], x[12], (a ^ b ^ c)), 11), a)
+        c = sum32(turn32(step32(c, keys[46], x[15], (d ^ a ^ b)), 16), d)
+        b = sum32(turn32(step32(b, keys[47], x[2], (c ^ d ^ a)), 23), c)
+        a = sum32(turn32(step32(a, keys[48], x[0], (c ^ (b | (d ^ 0xffffffff)))), 6), b)
+        d = sum32(turn32(step32(d, keys[49], x[7], (b ^ (a | (c ^ 0xffffffff)))), 10), a)
+        c = sum32(turn32(step32(c, keys[50], x[14], (a ^ (d | (b ^ 0xffffffff)))), 15), d)
+        b = sum32(turn32(step32(b, keys[51], x[5], (d ^ (c | (a ^ 0xffffffff)))), 21), c)
+        a = sum32(turn32(step32(a, keys[52], x[12], (c ^ (b | (d ^ 0xffffffff)))), 6), b)
+        d = sum32(turn32(step32(d, keys[53], x[3], (b ^ (a | (c ^ 0xffffffff)))), 10), a)
+        c = sum32(turn32(step32(c, keys[54], x[10], (a ^ (d | (b ^ 0xffffffff)))), 15), d)
+        b = sum32(turn32(step32(b, keys[55], x[1], (d ^ (c | (a ^ 0xffffffff)))), 21), c)
+        a = sum32(turn32(step32(a, keys[56], x[8], (c ^ (b | (d ^ 0xffffffff)))), 6), b)
+        d = sum32(turn32(step32(d, keys[57], x[15], (b ^ (a | (c ^ 0xffffffff)))), 10), a)
+        c = sum32(turn32(step32(c, keys[58], x[6], (a ^ (d | (b ^ 0xffffffff)))), 15), d)
+        b = sum32(turn32(step32(b, keys[59], x[13], (d ^ (c | (a ^ 0xffffffff)))), 21), c)
+        a = sum32(turn32(step32(a, keys[60], x[4], (c ^ (b | (d ^ 0xffffffff)))), 6), b)
+        d = sum32(turn32(step32(d, keys[61], x[11], (b ^ (a | (c ^ 0xffffffff)))), 10), a)
+        c = sum32(turn32(step32(c, keys[62], x[2], (a ^ (d | (b ^ 0xffffffff)))), 15), d)
+        b = sum32(turn32(step32(b, keys[63], x[9], (d ^ (c | (a ^ 0xffffffff)))), 21), c)
+        a = sum32(a, oldA)
+        b = sum32(b, oldB)
+        c = sum32(c, oldC)
+        d = sum32(d, oldD)
         at += 64
     }
-    state[0] = a
-    state[1] = b
-    state[2] = c
-    state[3] = d
+    state[0] = u64.From(a)
+    state[1] = u64.From(b)
+    state[2] = u64.From(c)
+    state[3] = u64.From(d)
 }
 
-// Turns the lowest 32 bits to the left. The bits above them are dropped.
-fn turn32(value u64, by u64) u64 {
-    const low = value & 0xffffffff
-    low << by | low >> 32 - by
+// The four numbers that a step adds. The one that waits for the step before comes last.
+fn step32(old u32, key u32, word u32, mixed u32) u32 { sum32(sum32(sum32(old, key), word), mixed) }
+
+// Turns a number to the left. The bits that leave at the top are taken away first, since a shift may not lose them.
+fn turn32(value u32, by u32) u32 {
+    const all u32 = 0xffffffff
+    (value & (all >> by)) << by | value >> 32 - by
+}
+
+fn sum32(a u32, b u32) u32 { half(u64.From(a) + u64.From(b) & 0xffffffff) }
+
+fn half(value u64) u32 {
+    const low = u32.From(value & 0xffffffff) else { panic("number") }
+    low
 }

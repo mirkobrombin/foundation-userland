@@ -1,0 +1,10 @@
+package userland.program.mkfifo
+
+import userland.base
+import userland.core
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("mkfifo")
+    const code = core.Mkfifo(&call, words)
+    base.Finish(&call, code, 1)
+}

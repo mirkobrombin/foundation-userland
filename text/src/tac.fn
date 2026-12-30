@@ -75,7 +75,6 @@ fn Tac(&call base.Call, words [String]) i32 {
 // The last place where a mark ends before `to`, or `to` when there is none.
 fn lastMark(text kernel.Block, to usize, mark kernel.Block) usize {
     const size = len(mark)
-    if size == 1 return kernel.FindLast(text, 0, to, mark[0])
     if to < size return to
     var high = to - size + 1
     while high > 0 {
@@ -101,6 +100,14 @@ methods unwound {
     fn write(&self, &out base.Writer, mark kernel.Block, before bool, far usize) void {
         var to = far if far < self.limit else self.limit
         const size = len(mark)
+        if size == 1 {
+            self.limit = to
+            var shown = self.shown
+            while out.Failed == 0 && kernel.AddTurned(&out.Held, self.text, &shown, &to, mark[0], before) { out.Pass() }
+            self.shown = shown
+            self.limit = to
+            return
+        }
         while true {
             const place = lastMark(self.text, to, mark)
             if place == to return

@@ -1,0 +1,21 @@
+every: printf 'a\n' >a; printf 'hello\n' >b; printf 'x' >'c d'; printf 'y' >$'n\nl'; printf 'z' >'b\s'
+b2sum a; echo $?; b2sum -l 128 a; echo $?; b2sum -l 7 a; echo $?; b2sum -l 600 a; echo $?; b2sum --tag -l 128 a; echo $?
+every: printf 'a\n' >a; h=$(gnub2sum a | cut -d' ' -f1); g=$(gnub2sum -l 128 a | cut -d' ' -f1)
+echo "$h  a" | b2sum -c; echo $?; echo "$g  a" | b2sum -c; echo $?; echo "$g  a" | b2sum -c -l 128; echo $?; echo "$h  a" | b2sum -c -l 128; echo $?; echo "BLAKE2b (a) = $h" | b2sum -c; echo $?; echo "BLAKE2b-128 (a) = $g" | b2sum -c; echo $?
+echo "BLAKE2b (a) = $g" | b2sum -c; echo $?; echo "BLAKE2b-512 (a) = $h" | b2sum -c; echo $?; echo "BLAKE2b-120 (a) = $g" | b2sum -c; echo $?; echo "BLAKE2b-7 (a) = $g" | b2sum -c; echo $?; echo "BLAKE2b-0 (a) = $g" | b2sum -c; echo $?; echo "BLAKE2b-1024 (a) = $h$h" | b2sum -c; echo $?
+echo "$h$h  a" | b2sum -c; echo $?; echo "${g}0  a" | b2sum -c; echo $?; echo "00  a" | b2sum -c; echo $?; printf "$h  a\n$g  a\n" | b2sum -c; echo $?; b2sum -l 512 a; echo $?; b2sum -l 512 --tag a; echo $?
+b2sum -l 0 --tag a; echo $?; b2sum -l 8 a; echo $?; b2sum -l x a; echo $?; b2sum -l '' a; echo $?; b2sum -l -8 a; echo $?; b2sum -l 520 a; echo $?
+b2sum -l 521 a; echo $?; b2sum -l 99999999999999999999999 a; echo $?; b2sum -l 0x10 a; echo $?; b2sum -l 1K a; echo $?; b2sum --length a; echo $?; b2sum --length=16 a; echo $?
+b2sum -l 16 -l 7 a; echo $?; b2sum -l 16 -l 0 --tag a; echo $?
+every: printf 'a5\n' >x; printf 'df\n f0\0a5  a1\0008b  f2\0' >f; printf 'zz\nq\na5  a1\0b\n' >g; printf 'a5  a1\0bb\n' >h; printf 'zz\0a5  a1\n' >i; printf 'zz\n\0a5  a1\n' >j; printf 'zz\0\na5  a1\n' >k
+b2sum -c f; echo $?; b2sum -c g; echo $?; b2sum -c h; echo $?; b2sum -c i; echo $?; b2sum -c j; echo $?; b2sum -c k; echo $?
+b2sum -c <f; echo $?; b2sum -w -c f; echo $?; b2sum --strict -c f; printf 'f0\0a5  a1\n' | b2sum -c; echo $?; printf ' f0\0a5  a1\n' | b2sum -c; echo $?; printf 'f0 \0a5  a1\n' | b2sum -c; echo $?; printf 'f0\0a5  a1\0' | b2sum -c; echo $?
+printf 'f0 q\0a5  a1\0' | b2sum -c; echo $?; printf 'f0  q\0a5  a1\0' | b2sum -c; echo $?; printf 'x\n f0\0a5  a1' | b2sum -c; echo $?; printf 'x\n f0\0a5  a1\n' | b2sum -c; echo $?; printf 'f0\0a5  a1' | b2sum -c; echo $?; printf 'df\n f0\0a5  a1\0' | b2sum -c; echo $?
+printf 'df\n f0\0a5  a1' | b2sum -c; echo $?; printf 'df\n f0\na5  a1\0' | b2sum -c; echo $?; printf 'df\n f0  a1\0' | b2sum -c; echo $?; printf 'df\0a5  a1\0' | b2sum -c; echo $?; printf 'df\0a5  a1' | b2sum -c; echo $?; printf '\0a5  a1' | b2sum -c; echo $?
+printf 'df\nf0\0a5  a1' | b2sum -c; echo $?; printf 'df\n f0 a5  a1' | b2sum -c; echo $?; printf ' f0 a5  a1' | b2sum -c; echo $?; printf ' f0 a5  a1\n' | b2sum -c; echo $?
+every: : >a1; D=$(b2sum a1 | cut -c1-128); M=$(md5sum a1 | cut -c1-32); W='-w -c'
+printf "$D" | b2sum $W; echo $?; printf "$D " | b2sum $W; echo $?; printf "$D\t" | b2sum $W; echo $?; printf "$D  " | b2sum $W; echo $?; printf "$D *" | b2sum $W; echo $?; printf "$D a" | b2sum $W; echo $?
+printf 'f0' | b2sum $W; echo $?; printf 'f0 ' | b2sum $W; echo $?; printf 'f0\t' | b2sum $W; echo $?; printf 'f0  ' | b2sum $W; echo $?; printf 'f0 *' | b2sum $W; echo $?; printf 'f0 a' | b2sum $W; echo $?
+printf 'f0 \n' | b2sum $W; echo $?
+h=$(gnub2sum a | cut -d" " -f1); g=$(gnub2sum -l 256 a | cut -d" " -f1); for t in ")" x "" "  " ") " "é" "((" -; do echo "BLAKE2b$t(a) = $h" | b2sum -c 2>&1; echo $?; done
+g=$(gnub2sum -l 256 a | cut -d" " -f1); for t in -256 -0x100 -0400 -256k "- 256" "-+ 256" "-  +256" -520 -0 --256 -0x -08; do echo "BLAKE2b$t (a) = $g" | b2sum -c 2>&1; echo $?; done

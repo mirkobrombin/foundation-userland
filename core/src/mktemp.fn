@@ -1,0 +1,182 @@
+package userland.core
+
+import userland.base
+import userland.kernel
+
+const mktempHelp String = " [OPTION]... [TEMPLATE]\nMakes a file or a folder with a name that nothing else has, and writes the name.\nThe last three or more X of TEMPLATE become letters and digits. Without a TEMPLATE it is\ntmp.XXXXXXXXXX in $TMPDIR or /tmp. Only the owner can read and write what is made.\n\n  -d, --directory        make a folder\n  -u, --dry-run          make nothing and only write a name; another program can take it\n  -q, --quiet            say nothing when it cannot be made\n      --suffix=TEXT      add TEXT, which has no slash, after the TEMPLATE\n  -p, --tmpdir[=FOLDER]  make it in FOLDER, or in $TMPDIR or /tmp; the option -p needs a FOLDER\n  -t                     make it in $TMPDIR, the FOLDER of -p or /tmp; TEMPLATE has no slash\n      --help             show this help\n      --version          show the version\n"
+
+const keySuffix i32 = 2040
+const keyTemporary i32 = 2041
+const nameLetters String = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+// How many names are tried before giving up.
+const mostNames usize = 238328
+
+// Makes a file or a folder with a new name.
+fn Mktemp(&call base.Call, words [String]) i32 {
+    var known = base.NoOptions()
+    known.Push($base.Letter(100, "directory", base.No))
+    known.Push($base.Letter(112, "", base.Must))
+    known.Push($base.Letter(113, "quiet", base.No))
+    known.Push($base.Letter(116, "", base.No))
+    known.Push($base.Letter(117, "dry-run", base.No))
+    known.Push($base.Long(keySuffix, "suffix", base.Must))
+    known.Push($base.Long(keyTemporary, "tmpdir", base.May))
+    const opening = base.Opened(&call, words, $known, mktempHelp, 1)
+    if opening.Over return opening.Code
+    var isFolder = false
+    var isQuiet = false
+    var isDry = false
+    var isPlain = false
+    var inFolder = false
+    var folder = kernel.New()
+    var suffix = kernel.New()
+    var hasSuffix = false
+    for given in opening.Words.Options {
+        match given.Key {
+            100: { isFolder = true }
+            113: { isQuiet = true }
+            116: {
+                isPlain = true
+                inFolder = true
+            }
+            117: { isDry = true }
+            _: {
+                if given.Key == keySuffix {
+                    suffix = given.Value.Copy()
+                    hasSuffix = true
+                } else {
+                    folder = given.Value.Copy()
+                    inFolder = true
+                }
+            }
+        }
+    }
+    if len(opening.Words.Names) > 1 return misuse(&call, "too many templates")
+    var template = kernel.FromText("tmp.XXXXXXXXXX")
+    if opening.Words.Names.IsEmpty() { inFolder = true } else { template = opening.Words.Names[0].Copy() }
+    var end = len(template)
+    if hasSuffix {
+        if end == 0 || template[end - 1] != 88 {
+            return badTemplate(&call, "with --suffix, template ", template, " must end in X")
+        }
+    } else {
+        while end > 0 && template[end - 1] != 88 { end -= 1 }
+        // Without any X there is no end of a name either.
+        if end == 0 { end = len(template) }
+        suffix = template.Part(end, len(template)).Copy()
+    }
+    var start = end
+    while start > 0 && template[start - 1] == 88 { start -= 1 }
+    const isShort = end - start < 3
+    if hasFolder(suffix) return badTemplate(&call, "invalid suffix ", suffix, ", contains directory separator")
+    if isShort return badTemplate(&call, "too few X's in template ", template, "")
+    if hasSuffix { template.Add(suffix) }
+    if inFolder {
+        if isPlain && hasFolder(template) {
+            return badTemplate(&call, "invalid template, ", template, ", contains directory separator")
+        }
+        if !isPlain && template[0] == 47 {
+            return badTemplate(&call, "invalid template, ", template, "; with --tmpdir, it may not be absolute")
+        }
+        const usual = kernel.VariableBytes("TMPDIR")
+        if !usual.IsEmpty() && (isPlain || folder.IsEmpty()) { folder = usual.Copy() }
+        if folder.IsEmpty() { folder = kernel.FromText("/tmp") }
+    }
+    var name = placeInFolder(folder, inFolder)
+    const before = len(name)
+    name.Add(template)
+    const failed = makeNew(call.Folder, &name, before + start, before + end, isFolder, isDry)
+    if failed != 0 {
+        if !isQuiet {
+            var line = kernel.FromText("failed to create directory via template " if isFolder else "failed to create file via template ")
+            for at in before + start..before + end { name[at] = 88 }
+            line.Add(call.Word(name))
+            line.AddText(": ")
+            line.AddText(kernel.Message(failed))
+            call.Warn(line)
+        }
+        return 1
+    }
+    call.Text(name)
+    call.Byte(10)
+    const code = call.EndLines(0)
+    // Nobody knows the name when it cannot be written.
+    if code != 0 && !isDry { discard kernel.Remove(call.Folder, name, isFolder) }
+    code
+}
+
+fn badTemplate(&call base.Call, start String, word kernel.Block, end String) i32 {
+    var line = kernel.FromText(start)
+    line.Add(call.Word(word))
+    line.AddText(end)
+    call.Warn(line)
+    1
+}
+
+// Whether a text leads into a folder. Slashes at its end do not, except when it has nothing else.
+fn hasFolder(text kernel.Block) bool {
+    if text.IsEmpty() return false
+    var end = len(text)
+    while end > 0 && text[end - 1] == 47 { end -= 1 }
+    end == 0 || kernel.Find(text, 0, end, 47) < end
+}
+
+// The start of a name in a folder: its path with one slash at the end.
+fn placeInFolder(folder kernel.Block, isAsked bool) kernel.Block {
+    if !isAsked return kernel.New()
+    var size = len(folder)
+    while size > 0 && folder[size - 1] == 47 { size -= 1 }
+    // A path of slashes only stays as it is.
+    if size == 0 return folder.Copy()
+    var name = folder.Part(0, size).Copy()
+    name.Push(47)
+    name
+}
+
+// Puts letters in a part of a name until nothing has that name, and makes it. The code of what went wrong, or 0.
+fn makeNew(folder i32, &name kernel.Block, start usize, end usize, isFolder bool, isDry bool) i32 {
+    for _ in 0..mostNames {
+        mixName(&name, start, end)
+        if isDry {
+            match kernel.AboutName(folder, name, false) {
+                Ok(_): { continue }
+                Err(code): { return 0 if code == kernel.NoEntry else code }
+            }
+        }
+        if isFolder {
+            match kernel.MakeFolder(folder, name, kernel.OwnerRights) {
+                Ok: { return 0 }
+                Err(code): { if code != kernel.Exists return code }
+            }
+        } else {
+            match kernel.Open(folder, name, kernel.ReadWrite | kernel.Create | kernel.Exclusive, 384) {
+                Ok(file): {
+                    discard kernel.Close(file)
+                    return 0
+                }
+                Err(code): { if code != kernel.Exists return code }
+            }
+        }
+    }
+    kernel.Exists
+}
+
+// Ten letters come from one number of the system. Numbers past the last multiple of 62^10 are not used, so all
+// letters are equally likely.
+fn mixName(&name kernel.Block, start usize, end usize) void {
+    const turn u64 = 839299365868340224
+    const letters = kernel.FromText(nameLetters)
+    var value u64 = 0
+    var left i32 = 0
+    for at in start..end {
+        if left == 0 {
+            value = kernel.RandomNumber()
+            while value >= turn * 21 { value = kernel.RandomNumber() }
+            value = value % turn
+            left = 10
+        }
+        name[at] = letters[usize.From(value % 62)]
+        value = value / 62
+        left -= 1
+    }
+}

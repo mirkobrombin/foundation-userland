@@ -201,37 +201,55 @@ struct ownerGiver {
 
     // Changes the file a walk is at. False after a message.
     fn give(&self, &call base.Call, walk base.Walk) bool {
-        var facts = walk.Facts
-        var target = facts
-        if facts.IsLink() {
+        if self.follow || !self.isPlain() {
+            const other = self.meant(&call, walk) else { return false }
+            return self.change(&call, walk, other)
+        }
+        self.change(&call, walk, walk.Facts)
+    }
+
+    fn setOwner(self, folder i32, name kernel.Block) Result<void, i32> {
+        if self.follow return kernel.SetTargetOwner(folder, name, self.wanted.user, self.wanted.group)
+        kernel.SetNameOwner(folder, name, self.wanted.user, self.wanted.group)
+    }
+
+    // Whether what a file has now plays no part.
+    fn isPlain(self) bool {
+        self.rules.tell == tellNothing && self.from.user == kernel.SameOwner && self.from.group == kernel.SameOwner
+    }
+
+    // The facts of the file that changes: a link or what it leads to. None after a message.
+    fn meant(&self, &call base.Call, walk base.Walk) Option<kernel.Facts> {
+        if walk.Facts.IsLink() {
             if self.follow {
                 match kernel.AboutName(walk.Folder, walk.Name, true) {
-                    Ok(found): { target = found }
+                    Ok(found): { return .Some(found) }
                     Err(code): {
                         self.rules.lost(&call, "cannot dereference ", walk.Path, code)
-                        return self.failed(&call, walk.Path, .Some(facts))
+                        discard self.failed(&call, walk.Path, .Some(walk.Facts))
+                        return .None
                     }
                 }
             }
         } else {
             if self.rules.links == 2 {
                 match kernel.AboutName(walk.Folder, walk.Name, false) {
-                    Ok(found): { target = found }
+                    Ok(found): { return .Some(found) }
                     Err(_): {}
                 }
             }
         }
-        facts = target
+        .Some(walk.Facts)
+    }
+
+    fn change(&self, &call base.Call, walk base.Walk, facts kernel.Facts) bool {
         const user = self.wanted.user
         const group = self.wanted.group
         const fits = (self.from.user == kernel.SameOwner || self.from.user == facts.User) &&
             (self.from.group == kernel.SameOwner || self.from.group == facts.Group)
         var changed = false
         if fits {
-            const result = if self.follow {
-                kernel.SetTargetOwner(walk.Folder, walk.Name, user, group)
-            } else { kernel.SetNameOwner(walk.Folder, walk.Name, user, group) }
-            match result {
+            match self.setOwner(walk.Folder, walk.Name) {
                 Ok: {}
                 Err(code): {
                     const what = "changing group of " if user == kernel.SameOwner else "changing ownership of "
@@ -250,10 +268,11 @@ struct ownerGiver {
     }
 
     // Goes through a name on the command line. False after a message.
-    fn go(&self, &call base.Call, name kernel.Block) bool {
+    fn go(&self, &call base.Call, &walk base.Walk, name kernel.Block) bool {
         const recursive = self.rules.recursive
-        const plain = base.FollowNamed if self.follow else base.FollowNone
-        var walk = base.NewWalk(call.Folder, name, self.rules.enter if recursive else plain)
+        // One step is enough for a file whose facts play no part. When it fails the walk finds out why.
+        if !recursive && self.isPlain() && isDone(self.setOwner(call.Folder, name)) return true
+        walk.Start(name)
         var good = true
         while true {
             const found = walk.Next()
@@ -268,6 +287,11 @@ struct ownerGiver {
                     good = self.failed(&call, walk.Path, .None)
                 }
                 base.LinkLost: {
+                    if walk.Code != kernel.NoEntry && recursive {
+                        self.rules.lost(&call, "cannot access ", walk.Path, walk.Code)
+                        good = self.failed(&call, walk.Path, .None)
+                        continue
+                    }
                     if self.follow {
                         self.rules.lost(&call, "cannot dereference ", walk.Path, walk.Code)
                         good = self.failed(&call, walk.Path, .Some(kernel.NoFacts()))
@@ -371,6 +395,10 @@ fn changeOwner(&call base.Call, words [String], help String, withUser bool) i32 
         lastGroupName = kernel.New()
     }
     var code i32 = 0
-    for index in first..count { if !giver.go(&call, opening.Words.Names[index]) { code = 1 } }
+    const plain = base.FollowNamed if follow else base.FollowNone
+    const enters = giver.rules.enter if giver.rules.recursive else plain
+    var walk = base.NewWalk(call.Folder, enters)
+    walk.OnlyKinds = !follow && enters != base.FollowAll && giver.isPlain()
+    for index in first..count { if !giver.go(&call, &walk, opening.Words.Names[index]) { code = 1 } }
     call.EndLines(code)
 }

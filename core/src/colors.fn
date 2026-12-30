@@ -145,7 +145,7 @@ struct Colors {
     // The look of a file.
     fn Of(self, kind u32, rights u32, known bool, links u32, capable bool) usize {
         match kind {
-            0x4000: {
+            kernel.FolderKind: {
                 if !known return AFolder
                 const open = (rights & 2) != 0
                 const sticky = (rights & 0x200) != 0
@@ -154,7 +154,7 @@ struct Colors {
                 if sticky && self.Shows(Sticky) return Sticky
                 AFolder
             }
-            0x8000: {
+            kernel.FileKind: {
                 if !known return Plain
                 if (rights & 0x800) != 0 && self.Shows(AsUser) return AsUser
                 if (rights & 0x400) != 0 && self.Shows(AsGroup) return AsGroup
@@ -163,11 +163,11 @@ struct Colors {
                 if links > 1 && self.Shows(ManyNames) return ManyNames
                 Plain
             }
-            0xa000: ALink
-            0x1000: APipe
-            0xc000: ASocket
-            0x6000: ABlock
-            0x2000: ACharacter
+            kernel.LinkKind: ALink
+            kernel.PipeKind: APipe
+            kernel.SocketKind: ASocket
+            kernel.BlockKind: ABlock
+            kernel.CharacterKind: ACharacter
             _: Orphan
         }
     }

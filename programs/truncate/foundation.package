@@ -1,0 +1,8 @@
+format foundation.package/v1
+name userland.program.truncate
+version 0.1.0
+language 1
+target linux
+source src
+dependency userland.base 0.1.0 path ../../base
+dependency userland.core 0.1.0 path ../../core

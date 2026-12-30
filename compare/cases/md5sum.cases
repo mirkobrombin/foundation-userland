@@ -1,0 +1,31 @@
+every: printf 'a\n' >a; printf 'hello\n' >b; printf 'x' >'c d'; printf 'y' >$'n\nl'; printf 'z' >'b\s'
+md5sum a b; echo $?; md5sum <a; echo $?; md5sum - <a; echo $?; md5sum -b a; echo $?; md5sum -t a; echo $?; md5sum --tag a; echo $?
+md5sum --tag -t a; echo $?; md5sum --tag -b a; echo $?; md5sum *l; echo $?; md5sum b*; echo $?; md5sum --tag *l; echo $?; md5sum -z *l; echo $?
+md5sum none a; echo $?; md5sum .; echo $?; md5sum <&-; echo $?; md5sum -c - <a; echo $?; md5sum a b | md5sum -c; echo $?; md5sum a b >s; echo z >a; md5sum -c s; echo $?
+md5sum a b >s; echo z >a; md5sum -c --quiet s; echo $?; md5sum a b >s; echo z >a; md5sum -c --status s; echo $?; md5sum a b >s; rm a; md5sum -c s; echo $?; md5sum a b >s; rm a; md5sum -c --ignore-missing s; echo $?; md5sum a >s; rm a; md5sum -c --ignore-missing s; echo $?; (md5sum a; echo bad) >s; md5sum -c s; echo $?
+(md5sum a; echo bad) >s; md5sum -c -w s; echo $?; (md5sum a; echo bad) >s; md5sum -c --strict s; echo $?; md5sum --tag a | md5sum -c; echo $?; sha1sum --tag a | md5sum -c; echo $?; md5sum *l | md5sum -c; echo $?; md5sum -w a; echo $?
+md5sum --status a; echo $?; md5sum --quiet a; echo $?; md5sum --strict a; echo $?; md5sum --ignore-missing a; echo $?; md5sum -c --tag a; echo $?; md5sum -c -b a; echo $?
+md5sum -c -z a; echo $?; md5sum a | tr a-f A-F | md5sum -c; echo $?; md5sum a | sed 's/ /\t/' | md5sum -c; echo $?; md5sum a | sed 's/^/ /' | md5sum -c; echo $?; md5sum a | sed 's/  / /' | md5sum -c; echo $?; printf '#x\n\n' | cat - <(md5sum a) | md5sum -c; echo $?
+md5sum -c none; echo $?; md5sum -c .; echo $?; md5sum -l 5 a; echo $?; md5sum -c </dev/null; echo $?
+every: printf 'a\n' >a; printf 'a\n' >' a'; printf 'a\n' >'*a'; printf 'a\n' >'a)'; printf 'a\n' >$'n\nl'; printf 'a\n' >'b\s'; printf 'a\n' >$'c\rd'; h=60b725f10c9c85c70d97880dfe8191b3; mkdir d
+echo "$h  a" | md5sum -c; echo $?; echo "$h *a" | md5sum -c; echo $?; echo "$h a" | md5sum -c; echo $?; echo "$h   a" | md5sum -c; echo $?; printf "$h a\n$h  a\n" | md5sum -c; echo $?; printf "$h  a\n$h a\n" | md5sum -c; echo $?
+printf "$h a\n$h *a\n" | md5sum -c; echo $?; echo "$h" | md5sum -c; echo $?; echo "$h " | md5sum -c; echo $?; echo "$h  " | md5sum -c; echo $?; echo "${h}0  a" | md5sum -c; echo $?; echo "${h%3}  a" | md5sum -c; echo $?
+echo "${h^^}  a" | md5sum -c; echo $?; echo "  $h  a" | md5sum -c; echo $?; printf "\t$h  a\n" | md5sum -c; echo $?; echo "$h  a " | md5sum -c; echo $?; printf "$h  a\r\n" | md5sum -c; echo $?; printf "$h  a" | md5sum -c; echo $?
+echo "\\$h  n\\nl" | md5sum -c; echo $?; echo "\\$h  b\\\\s" | md5sum -c; echo $?; echo "\\$h  c\\rd" | md5sum -c; echo $?; echo "\\$h  b\\s" | md5sum -c; echo $?; echo "\\$h  a" | md5sum -c; echo $?; echo "\\$h  a\\" | md5sum -c; echo $?
+echo "$h  b\\s" | md5sum -c; echo $?; echo "MD5 (a) = $h" | md5sum -c; echo $?; echo "MD5(a)= $h" | md5sum -c; echo $?; echo "MD5 (a) =$h" | md5sum -c; echo $?; echo "MD5 (a)=$h" | md5sum -c; echo $?; echo "MD5  (a) = $h" | md5sum -c; echo $?
+echo "md5 (a) = $h" | md5sum -c; echo $?; echo "MD5 (a)) = $h" | md5sum -c; echo $?; echo "MD5 (a) = $h " | md5sum -c; echo $?; echo "MD5 (a) = ${h}0" | md5sum -c; echo $?; echo " MD5 (a) = $h" | md5sum -c; echo $?; echo "\\MD5 (n\\nl) = $h" | md5sum -c; echo $?
+echo "MD5 () = $h" | md5sum -c; echo $?; echo "MD5-128 (a) = $h" | md5sum -c; echo $?; echo "MD5 (a) = $(echo $h | xxd -r -p | base64)" | md5sum -c; echo $?; printf "$h  a\0$h  a\n" | md5sum -c; echo $?; printf "\n" | md5sum -c; echo $?; printf "# $h  a\n" | md5sum -c; echo $?
+printf " #\n$h  a\n" | md5sum -c; echo $?; echo "$h  d" | md5sum -c; echo $?; echo "$h  -" | md5sum -c; echo $?; echo "$h  -" >s; md5sum -c s <a; echo $?; echo "$h  none" | md5sum -c --status; echo $?; echo "$h  none" | md5sum -c --quiet; echo $?
+echo "$h  none" | md5sum -c --ignore-missing; echo $?; echo "$h  none" | md5sum -c --ignore-missing --status; echo $?; printf "$h  none\n$h  a\n" | md5sum -c --ignore-missing; echo $?; printf "x\ny\n" | md5sum -c -w; echo $?; printf "x\ny\n$h  a\n" | md5sum -c -w; echo $?; printf "x\ny\n$h  a\n" | md5sum -c --status; echo $?
+printf "x\ny\n$h  a\n" | md5sum -c --quiet; echo $?; printf "x\n$h  a\n" | md5sum -c --strict --status; echo $?; printf "$h  none\n$h  none2\n" | md5sum -c; echo $?; printf "0${h#6}  a\n0${h#6}  a\n" | md5sum -c; echo $?; echo "$h  n" >s; echo "$h  a" >t; md5sum -c s t; echo $?; echo x >s; echo "$h  a" >t; md5sum -c s t; echo $?
+md5sum -c none a; echo $?; echo "$h  'a b" | md5sum -c; echo $?; echo "$h  x y" | md5sum -c; echo $?; printf "\\\\$h  x\\\\ny\n" | md5sum -c; echo $?; printf "$h  é\n" | md5sum -c; echo $?; md5sum -cw --status s; echo $?
+md5sum --status -cw s; echo $?; md5sum --quiet --status -c a; echo $?; md5sum --tag --tag a; echo $?; md5sum --tag -b -t a; echo $?; md5sum -t --tag a; echo $?; md5sum -t -b --tag a; echo $?
+md5sum -c -t a; echo $?; md5sum -z -c a; echo $?; md5sum --strict -b a; echo $?; md5sum --strict -c --tag a; echo $?; md5sum -w --quiet a; echo $?; md5sum --tag -z *l; echo $?
+md5sum $'c\rd'; echo $?; md5sum - - <a; echo $?; md5sum a - <a; echo $?; md5sum -b <a; echo $?; md5sum --tag <a; echo $?; md5sum a >/dev/full; echo $?
+echo "$h  a" | md5sum -c >/dev/full; echo $?; md5sum d a; echo $?; md5sum --bin a; echo $?; md5sum --ch a; echo $?; md5sum --st a; echo $?; md5sum <&- a; echo $?
+every: printf 'a5\n' >x; printf 'df\n f0\0a5  a1\0008b  f2\0' >f; printf 'zz\nq\na5  a1\0b\n' >g; printf 'a5  a1\0bb\n' >h; printf 'zz\0a5  a1\n' >i; printf 'zz\n\0a5  a1\n' >j; printf 'zz\0\na5  a1\n' >k
+md5sum -c h; echo $?
+every: : >a1; D=$(b2sum a1 | cut -c1-128); M=$(md5sum a1 | cut -c1-32); W='-w -c'
+printf "$M" | md5sum $W; echo $?; printf "$M " | md5sum $W; echo $?; printf "$M\t" | md5sum $W; echo $?; printf "$M  " | md5sum $W; echo $?; printf "$M\0" | md5sum $W; echo $?; printf "$M a" | md5sum $W; echo $?
+printf "$M *" | md5sum $W; echo $?; printf "$M \n" | md5sum $W; echo $?; printf "$M \n$M  a1\n" | md5sum $W; echo $?; printf "$M  a1\n$M \n" | md5sum $W; echo $?; printf "$M a1\n$M \n" | md5sum $W; echo $?; printf "$M\0\n$M a1\n" | md5sum $W; echo $?
+printf "$M\0\n$M  a1\n" | md5sum $W; echo $?; printf "$M a1\n$M\0\n" | md5sum $W; echo $?

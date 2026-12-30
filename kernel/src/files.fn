@@ -2,9 +2,19 @@ package userland.kernel
 
 import std.cstring
 
-// The folder a program was started in.
+// What a file is, as its mode tells it.
+const FileKind u32 = 0x8000
+const FolderKind u32 = 0x4000
+const LinkKind u32 = 0xa000
 const PipeKind u32 = 0x1000
+const SocketKind u32 = 0xc000
+const BlockKind u32 = 0x6000
+const CharacterKind u32 = 0x2000
 
+// A file that is always empty and takes everything.
+const NullFile String = "/dev/null"
+
+// The folder a program was started in.
 const Here i32 = -100
 
 // No byte at all. Its opposite is more than any file holds.
@@ -35,9 +45,13 @@ const IsFolder i32 = 21
 const Invalid i32 = 22
 const NoSpace i32 = 28
 const Pipe i32 = 32
+const NameTooLong i32 = 36
+const NotEmpty i32 = 39
 const Loop i32 = 40
+const TooFar i32 = 75
 const Unsupported i32 = 95
 
+extern c fn systemFact(what u64) *const u8 as getauxval
 extern c fn messageOf(code i32) *const u8 as strerror
 extern c fn variable(name *const u8) *const u8 as getenv
 
@@ -153,12 +167,46 @@ fn writeOnce(file i32, from Block, start usize, end usize) Result<usize, i32> {
     unsafe { return outcome(syscall("write", file, from.items + start, end - start)) }
 }
 
+// The kind in a mode.
+fn KindOf(mode u32) u32 { mode & 0xf000 }
+
+// The mode that has only the kind of a name in a folder.
+fn ModeOfEntry(kind u8) u16 { u16.From(kind) * 0x1000 }
+
+// Both numbers of a device as the call that makes one takes them.
+fn DeviceOf(major u64, minor u64) u64 {
+    (major & 0xfffff000) << 32 | (major & 0xfff) << 8 | (minor & 0xffffff00) << 12 | minor & 0xff
+}
+
+// The name under which an open file can be opened again.
+fn NameOfOpen(file i32) Block {
+    var name = FromText("/proc/self/fd/")
+    const number = u64.From(file) else 0
+    name.AddNumber(number, 1)
+    name
+}
+
+// Four flags have other numbers on ARM64. The ones of this package are those of x86-64.
+fn flagsHere(flags u32) u32 {
+    if (flags & 0x3c000) == 0 || !IsArm() return flags
+    (flags & 0xfffc3fff) | (flags & 0x10000) >> 2 | (flags & 0x20000) >> 2 | (flags & 0x4000) << 2 | (flags & 0x8000) << 2
+}
+
+// Whether the processor is an ARM64.
+fn IsArm() bool {
+    // SAFETY: abi: 15 asks for the name of the processor, a text that the system gives to each program, or null.
+    unsafe {
+        const name = systemFact(15)
+        return !isNull(name) && *name == 97
+    }
+}
+
 // Opens a file by its name. The name is read from a folder that is open, or from `Here`.
 fn Open(folder i32, name Block, flags u32, rights u32) Result<i32, i32> {
     const path = ended(name)
     // SAFETY: abi: the name ends in a zero.
     unsafe {
-        const size = outcome(syscall("openat", folder, path.items, flags | CloseOnRun, rights)) else code {
+        const size = outcome(syscall("openat", folder, path.items, flagsHere(flags) | CloseOnRun, rights)) else code {
             return .Err(code)
         }
         const file = i32.From(size) else { return .Err(Invalid) }
@@ -182,12 +230,26 @@ fn quiet(result Result<usize, i32>) Result<void, i32> {
     }
 }
 
-// The name with a zero after it, as the system wants it.
-fn ended(name Block) Block {
-    var path = WithRoom(name.count + 1)
-    path.Add(name)
-    path.Push(0)
-    path
+// A name with a zero after it, as the system wants it. It lasts as long as the block it was made from.
+struct Ended {
+    items *u8
+    // A copy of the name when its own block had no room for the zero.
+    copy Block
+}
+
+fn ended(name Block) Ended {
+    // SAFETY: bounds: the byte after the name belongs to its block, or to its place in a loan, and nothing reads it there.
+    unsafe {
+        if name.count < name.room || name.room == 0 && name.count > 0 {
+            *(name.items + name.count) = 0
+            return Ended { items = name.items copy = New() }
+        }
+    }
+    var copy = New()
+    copy.Add(name)
+    copy.Push(0)
+    const items = copy.items
+    Ended { items = items copy = $copy }
 }
 
 @layout(c)
@@ -195,6 +257,8 @@ struct Moment {
     Seconds i64
     Nanos u32
     Spare i32
+
+    fn Same(self, other Moment) bool { self.Seconds == other.Seconds && self.Nanos == other.Nanos }
 }
 
 // What the system knows of a file, as statx gives it.
@@ -222,13 +286,13 @@ struct Facts {
     HomeMinor u32
     Rest [14]u64
 
-    fn Kind(self) u32 { u32.From(self.Mode) & 0xf000 }
+    fn Kind(self) u32 { KindOf(u32.From(self.Mode)) }
 
-    fn IsFile(self) bool { self.Kind() == 0x8000 }
+    fn IsFile(self) bool { self.Kind() == FileKind }
 
-    fn IsFolder(self) bool { self.Kind() == 0x4000 }
+    fn IsFolder(self) bool { self.Kind() == FolderKind }
 
-    fn IsLink(self) bool { self.Kind() == 0xa000 }
+    fn IsLink(self) bool { self.Kind() == LinkKind }
 
     fn IsPipe(self) bool { self.Kind() == PipeKind }
 
@@ -238,11 +302,7 @@ struct Facts {
     fn Device(self) u64 { u64.From(self.HomeMajor) << 32 | u64.From(self.HomeMinor) }
 
     // The device this file stands for, as a call that makes one takes it.
-    fn Stands(self) u64 {
-        const major = u64.From(self.DeviceMajor)
-        const minor = u64.From(self.DeviceMinor)
-        (major & 0xfffff000) << 32 | (major & 0xfff) << 8 | (minor & 0xffffff00) << 12 | minor & 0xff
-    }
+    fn Stands(self) u64 { DeviceOf(u64.From(self.DeviceMajor), u64.From(self.DeviceMinor)) }
 
     fn SameFile(self, other Facts) bool {
         self.Number == other.Number && self.HomeMajor == other.HomeMajor && self.HomeMinor == other.HomeMinor
@@ -260,7 +320,17 @@ fn NoFacts() Facts {
 }
 
 // The facts of an open file.
-fn About(file i32) Result<Facts, i32> { facts(file, New(), 0x1000) }
+fn About(file i32) Result<Facts, i32> {
+    var nothing u8 = 0
+    var found = NoFacts()
+    // SAFETY: abi: the name is a single zero and Facts has the layout and size of struct statx.
+    unsafe {
+        match outcome(syscall("statx", file, addressOf(nothing), 0x1000, 0x17ff, addressOf(found))) {
+            Ok(_): { return .Ok(found) }
+            Err(code): { return .Err(code) }
+        }
+    }
+}
 
 // The facts of a file by its name. With `follow` a link stands for what it leads to.
 fn AboutName(folder i32, name Block, follow bool) Result<Facts, i32> {

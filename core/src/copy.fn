@@ -53,6 +53,14 @@ struct CopyRules {
     Holes i32 = 0
     OneSystem bool = false
     KeepFolderLinks bool = false
+    // Files are moved, and copied only to another file system.
+    Moves bool = false
+    // Do not copy when a file cannot be renamed.
+    OnlyRename bool = false
+    // Both names change places.
+    Exchange bool = false
+    // Somebody sits at the input and is asked before a file that may not be written is replaced.
+    IsWatched bool = false
     // Writes through a link that leads nowhere, as POSIX asks.
     ThroughLinks bool = false
 
@@ -229,7 +237,8 @@ methods Copier {
             return false
         }
         const isFile = !step.facts.IsFolder()
-        if step.top && self.many && isFile && self.Rules.Backup == 0 && self.wasGiven(&call, from, step.facts) {
+        const counts = step.top && self.many && isFile && self.Rules.Backup == 0 && !self.Rules.Moves
+        if counts && self.wasGiven(&call, from, step.facts) {
             return true
         }
         if !step.fresh {
@@ -240,18 +249,23 @@ methods Copier {
         }
         const good = self.make(&call, from, to, &step, device, follow)
         if !good && !step.saved.IsEmpty() {
-            var path = to.Name.Part(0, folderEnd(to.Name))
-            path.Add(baseOf(step.saved))
-            kernel.Rename(to.Folder, path, to.Folder, to.Name) else { return false }
-            if self.Rules.Verbose {
-                var line = call.Quoted(path)
-                line.AddText(" -> ")
-                line.Add(call.Quoted(self.to))
-                line.AddText(" (unbackup)")
-                call.Line(line)
-            }
+            self.putBack(&call, to, step.saved)
         }
         good
+    }
+
+    // Gives a file that was saved its name again, since nothing took it.
+    fn putBack(&self, &call base.Call, to Place, saved kernel.Block) void {
+        var path = to.Name.Part(0, folderEnd(to.Name))
+        path.Add(baseOf(saved))
+        kernel.Rename(to.Folder, path, to.Folder, to.Name) else { return }
+        if self.Rules.Verbose {
+            var line = call.Quoted(path)
+            line.AddText(" -> ")
+            line.Add(call.Quoted(self.to))
+            line.AddText(" (unbackup)")
+            call.Line(line)
+        }
     }
 
     // Whether the same name was given before for the same file.
@@ -456,7 +470,8 @@ methods Copier {
             const old = kernel.AboutName(to.Folder, name, true) else { kernel.NoFacts() }
             if old.Number != 0 && old.SameFile(step.facts) && sameEnd(from.Name, step.there, name, self.Rules.Suffix) {
                 tellBoth(
-                    &call, "backing up ", self.to, " might destroy source;  ", self.from, " not copied", 0
+                    &call, "backing up ", self.to, " might destroy source;  ", self.from,
+                    " not moved" if self.Rules.Moves else " not copied", 0
                 )
                 return .Some(false)
             }
@@ -485,7 +500,7 @@ methods Copier {
             text.Add(call.Quoted(self.to))
             return call.Ask(text)
         }
-        const changes = self.Rules.Force || self.Rules.RemoveFirst
+        const changes = self.Rules.Force || self.Rules.RemoveFirst || self.Rules.Moves
         text.AddText("replace " if changes else "unwritable ")
         text.Add(call.Quoted(self.to))
         text.AddText(", overriding mode " if changes else " (mode ")
@@ -532,10 +547,14 @@ methods Copier {
         .Some(false)
     }
 
-    fn sayCopy(&self, &call base.Call, saved kernel.Block) void {
+    fn sayCopy(&self, &call base.Call, saved kernel.Block, isFolder bool) void {
         if !self.Rules.Verbose return
-        var line = call.Quoted(self.from)
-        line.AddText(" -> ")
+        var line = kernel.New()
+        if isFolder && self.Rules.Moves { line.AddText("created directory ") } else {
+            if self.Rules.Moves { line.AddText("copied ") }
+            line.Add(call.Quoted(self.from))
+            line.AddText(" -> ")
+        }
         line.Add(call.Quoted(self.to))
         if !saved.IsEmpty() {
             line.AddText(" (backup: ")
@@ -547,13 +566,16 @@ methods Copier {
 
     fn make(&self, &call base.Call, from Place, to Place, &step Step, device u64, follow bool) bool {
         if step.facts.IsFolder() return self.copyFolder(&call, from, to, step, device)
-        self.sayCopy(&call, step.saved)
+        if !self.Rules.Moves { self.sayCopy(&call, step.saved, false) }
         const several = self.Rules.KeepNames && self.Rules.Way == AsData &&
             (step.facts.Links > 1 || step.top && self.many || self.Rules.Follow != FollowNever)
-        if several {
+        // Of a file that is moved the other names are gone by now, so nothing tells that it had some.
+        if several || self.Rules.Moves && len(self.linked.entries) > 0 {
             const at = self.linked.find(step.facts)
             if at < len(self.linked.entries) return self.linkAgain(&call, to, self.linked.entries[at].name.Copy())
         }
+        // Nothing is told about one more name of a file that was moved before.
+        if self.Rules.Moves { self.sayCopy(&call, step.saved, false) }
         const good = self.makeOne(&call, from, to, &step, follow)
         const name = self.to.Copy()
         if good && several { self.linked.add(step.facts, name) }

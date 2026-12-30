@@ -54,7 +54,7 @@ methods Lister {
             var folders = array.New<usize>()
             var others = array.New<usize>()
             for index in files.Order {
-                if files.Items[index].Kind == 0x4000 || (files.Items[index].TargetMode & 0xf000) == 0x4000 {
+                if files.Items[index].Kind == kernel.FolderKind || kernel.KindOf(files.Items[index].TargetMode) == kernel.FolderKind {
                     folders.Push(index)
                 } else {
                     others.Push(index)

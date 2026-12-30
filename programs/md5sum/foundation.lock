@@ -1,0 +1,17 @@
+format foundation.lock/v1
+root userland.program.md5sum 0.1.0
+target linux
+package userland.base 0.1.0 sha256:84b939047a7bfc50697ac44308a744ddbaee2bff70230a7a490895264b50614b path ../../base
+package userland.kernel 0.1.0 sha256:70bee14ebafd19a0361af97f44a094e59a1e04221eb4583cb04cafffb20e7202 path ../../kernel
+package userland.numbers 0.1.0 sha256:647f44224908360a5c02f560c512d6bf21d6f1a3bb552f6af7cb82974d165716 path ../../numbers
+package userland.regex 0.1.0 sha256:5eaaec41308b821a2550b70fb889593bf28b4c4246d768e19eda3b2938e44732 path ../../regex
+package userland.text 0.1.0 sha256:fbebcee47e671be2803dfadba9771356eb10c34b63f3b341a981d40f21f0cc88 path ../../text
+edge userland.base userland.kernel
+edge userland.numbers userland.kernel
+edge userland.program.md5sum userland.base
+edge userland.program.md5sum userland.text
+edge userland.regex userland.kernel
+edge userland.text userland.base
+edge userland.text userland.kernel
+edge userland.text userland.numbers
+edge userland.text userland.regex

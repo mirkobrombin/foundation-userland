@@ -1,0 +1,10 @@
+package userland.program.expand
+
+import userland.base
+import userland.text
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("expand")
+    const code = text.Expand(&call, words)
+    base.Finish(&call, code, 1)
+}

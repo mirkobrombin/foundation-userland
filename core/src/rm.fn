@@ -29,15 +29,14 @@ struct remover {
     // How many of the folders that the walk is in must stay, counted from the outermost one.
     kept usize = 0
 
-    fn go(&self, &call base.Call, name kernel.Block) bool {
-        if self.recursive && isUpward(name) {
+    fn go(&self, &call base.Call, &walk base.Walk, name kernel.Block) bool {
+        if self.recursive && isUpward(name) && isThere(call.Folder, name) {
             var line = kernel.FromText("refusing to remove '.' or '..' directory: skipping ")
             line.Add(call.Quoted(name))
             call.Warn(line)
             return false
         }
-        var walk = base.NewWalk(call.Folder, name, base.FollowNone)
-        walk.OnlyKinds = true
+        walk.Start(name)
         var good = true
         var device u64 = 0
         self.kept = 0
@@ -97,8 +96,10 @@ struct remover {
                 }
                 base.NameLost: {
                     var code = walk.Code
-                    // Nothing is removed under a name that ends in a slash, but the system says what is wrong.
-                    if !walk.Name.IsEmpty() && walk.Name[len(walk.Name) - 1] == 47 {
+                    // Nothing is removed under a name that ends in a slash, but the system says what is wrong. When rm
+                    // may ask, the message is that of the look before.
+                    const looks = self.ask == askAlways || self.ask != askNever && self.isWatched && !kernel.IsRoot()
+                    if !looks && !walk.Name.IsEmpty() && walk.Name[len(walk.Name) - 1] == 47 {
                         match kernel.Remove(walk.Folder, walk.Name, false) {
                             Ok: {}
                             Err(other): { code = other }
@@ -136,7 +137,7 @@ struct remover {
             Ok: {}
             Err(code): {
                 if self.isMissing(code) return true
-                const isFull = code == notEmpty || code == kernel.Exists
+                const isFull = code == kernel.NotEmpty || code == kernel.Exists
                 self.cannotRemove(&call, walk.Path, shut if shut != 0 && isFull else code)
                 return false
             }
@@ -251,13 +252,13 @@ fn kindOf(walk base.Walk) kernel.Block {
 
 fn kindText(facts kernel.Facts) String {
     match facts.Kind() {
-        0x8000: "regular empty file" if facts.Size == 0 else "regular file"
-        0x4000: "directory"
-        0xa000: "symbolic link"
-        0x1000: "fifo"
-        0xc000: "socket"
-        0x6000: "block special file"
-        0x2000: "character special file"
+        kernel.FileKind: "regular empty file" if facts.Size == 0 else "regular file"
+        kernel.FolderKind: "directory"
+        kernel.LinkKind: "symbolic link"
+        kernel.PipeKind: "fifo"
+        kernel.SocketKind: "socket"
+        kernel.BlockKind: "block special file"
+        kernel.CharacterKind: "character special file"
         _: "weird file"
     }
 }
@@ -294,6 +295,13 @@ fn helpWithDash(&call base.Call, words [String], message kernel.Block) i32 {
     1
 }
 
+fn newRemover() remover {
+    remover {
+        recursive = false emptyFolders = false ask = askSometimes ignoreMissing = false oneSystem = false keepRoot = true
+        keepMounts = false verbose = false isWatched = false
+    }
+}
+
 // Removes files.
 fn Rm(&call base.Call, words [String]) i32 {
     var known = base.NoOptions()
@@ -310,10 +318,7 @@ fn Rm(&call base.Call, words [String]) i32 {
     known.Push($base.Long(keyAnyRoot, "no-preserve-root", base.No))
     known.Push($base.Long(keyPresume, "-presume-input-tty", base.No))
     const read = base.ReadUsual(words, $known)
-    var job = remover {
-        recursive = false emptyFolders = false ask = askSometimes ignoreMissing = false oneSystem = false keepRoot = true
-        keepMounts = false verbose = false isWatched = false
-    }
+    var job = newRemover()
     var once = false
     var watched = false
     for given in read.Options {
@@ -394,6 +399,15 @@ fn Rm(&call base.Call, words [String]) i32 {
         if !call.Ask(line) return 0
     }
     var code i32 = 0
-    for name in read.Names { if !job.go(&call, name) { code = 1 } }
+    var walk = base.NewWalk(call.Folder, base.FollowNone)
+    walk.OnlyKinds = true
+    for name in read.Names { if !job.go(&call, &walk, name) { code = 1 } }
     call.EndLines(code)
+}
+
+fn isThere(folder i32, name kernel.Block) bool {
+    match kernel.AboutName(folder, name, false) {
+        Ok(_): true
+        Err(_): false
+    }
 }
