@@ -82,3 +82,25 @@ methods Collation {
         }
     }
 }
+
+// Waits for some time. A signal does not end it.
+fn Sleep(nanos u64) void {
+    var now = Moment { Seconds = 0 Nanos = 0 Spare = 0 }
+    // SAFETY: abi: struct timespec is two numbers of eight bytes.
+    unsafe { discard syscall("clock_gettime", 1, addressOf(now)) }
+    const second u64 = 1000000000
+    const start = u64.From(now.Seconds) else { return }
+    const nanosecond = u64.From(now.Nanos) + nanos % second
+    const until [2]u64 = [start + nanos / second + nanosecond / second, nanosecond % second]
+    while true {
+        match sleptUntil(until) {
+            Ok(_): { return }
+            Err(code): { if code != Interrupted return }
+        }
+    }
+}
+
+fn sleptUntil(moment [2]u64) Result<usize, i32> {
+    // SAFETY: abi: 1 is the clock that never goes back, and the other 1 says that the time is a moment.
+    unsafe { return outcome(syscall("clock_nanosleep", 1, 1, addressOf(moment[0]), null<*void>())) }
+}

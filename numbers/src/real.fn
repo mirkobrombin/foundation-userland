@@ -1,0 +1,325 @@
+package userland.numbers
+
+import userland.kernel
+
+const lowest i64 = -16445
+const plainNumber i32 = 0
+const endless i32 = 1
+const noNumber i32 = 2
+
+// A number with 64 bits of digits, as the processors of a PC have it. The GNU commands count with
+// these, so a smaller kind would print other digits. Its value is Digits times two to the Power, and
+// the highest bit of Digits is one unless the number is zero or very small.
+struct Real {
+    Minus bool
+    kind i32
+    Digits u64
+    Power i64
+
+    fn Copy(self) Real { Real { Minus = self.Minus kind = self.kind Digits = self.Digits Power = self.Power } }
+
+    fn IsNumber(self) bool { self.kind != noNumber }
+
+    fn IsEndless(self) bool { self.kind == endless }
+
+    fn IsZero(self) bool { self.kind == plainNumber && self.Digits == 0 }
+
+    fn Negated(self) Real {
+        Real { Minus = !self.Minus kind = self.kind Digits = self.Digits Power = self.Power }
+    }
+
+    // Whether both have the same value. A value that is no number equals nothing.
+    fn Same(self, other Real) bool {
+        self.kind != noNumber && other.kind != noNumber && !self.Below(other) && !other.Below(self.Copy())
+    }
+
+    // Whether this one is below another. A value that is no number is below nothing.
+    fn Below(self, other Real) bool {
+        if self.kind == noNumber || other.kind == noNumber return false
+        if self.IsZero() && other.IsZero() return false
+        if self.Minus != other.Minus {
+            if self.IsZero() return !other.Minus
+            return self.Minus
+        }
+        const order = self.size(other)
+        order > 0 if self.Minus else order < 0
+    }
+
+    fn size(self, other Real) i32 {
+        if self.kind != other.kind return 1 if self.kind == endless else -1
+        if self.kind == endless return 0
+        if self.Digits == 0 || other.Digits == 0 {
+            if self.Digits == other.Digits return 0
+            return -1 if self.Digits == 0 else 1
+        }
+        if self.Power != other.Power return -1 if self.Power < other.Power else 1
+        if self.Digits == other.Digits return 0
+        - 1 if self.Digits < other.Digits else 1
+    }
+
+    fn Times(self, other Real) Real {
+        const minus = self.Minus != other.Minus
+        if self.kind == noNumber || other.kind == noNumber return nothing(minus)
+        if self.kind == endless || other.kind == endless {
+            if self.IsZero() || other.IsZero() return nothing(true)
+            return without(minus)
+        }
+        const product = FromNumber(self.Digits).Times(FromNumber(other.Digits))
+        near(product, self.Power + other.Power, false, minus).Value
+    }
+
+    fn Plus(self, other Real) Real {
+        if self.kind == noNumber || other.kind == noNumber return nothing(self.Minus)
+        if self.kind == endless {
+            if other.kind == endless && self.Minus != other.Minus return nothing(true)
+            return without(self.Minus)
+        }
+        if other.kind == endless return without(other.Minus)
+        if self.IsZero() && other.IsZero() return zeroReal(self.Minus && other.Minus)
+        if self.IsZero() return other.Copy()
+        if other.IsZero() return self.Copy()
+        // A number that is far smaller only has a say when the other one is in the middle.
+        if self.Power > other.Power + 200 return self.Copy()
+        if other.Power > self.Power + 200 return other.Copy()
+        const power = self.Power if self.Power < other.Power else other.Power
+        const mine = FromNumber(self.Digits).Raised(count(self.Power - power))
+        const theirs = FromNumber(other.Digits).Raised(count(other.Power - power))
+        if self.Minus == other.Minus return near(mine.Add(theirs), power, false, self.Minus).Value
+        const order = mine.Compare(theirs)
+        if order == 0 return zeroReal(false)
+        if order > 0 return near(mine.Less(theirs), power, false, self.Minus).Value
+        near(theirs.Less(mine), power, false, other.Minus).Value
+    }
+
+    // The nearest whole number that is not below this one, or nothing when it takes more than 63 bits.
+    fn Above(self) Option<u64> {
+        if self.kind != plainNumber || self.Minus && self.Digits != 0 return .None
+        if self.Digits == 0 return .Some(0)
+        if self.Power >= 0 return .None
+        if self.Power <= -64 return .Some(1)
+        const drop = places(count(0 - self.Power))
+        const whole = self.Digits >> drop
+        const one u64 = 1
+        .Some(whole + 1 if (self.Digits & ((one << drop) - 1)) != 0 else whole)
+    }
+
+    // The value with 53 bits, for what does not need more.
+    fn Short(self) f64 {
+        if self.kind == noNumber return 0.0
+        var value f64 = 0.0
+        const high = f64.From(self.Digits >> 32) else { return 0.0 }
+        const low = f64.From(self.Digits & half) else { return 0.0 }
+        value = high * 4294967296.0 + low
+        if self.kind == endless { value = 1.0e308 }
+        var power = self.Power
+        while self.kind == plainNumber && power > 0 && value < 1.0e300 {
+            value = value * 2.0
+            power -= 1
+        }
+        while self.kind == plainNumber && power < 0 && value > 0.0 {
+            value = value / 2.0
+            power += 1
+        }
+        0.0 - value if self.Minus else value
+    }
+}
+
+fn zeroReal(minus bool) Real { Real { Minus = minus kind = plainNumber Digits = 0 Power = 0 } }
+
+fn without(minus bool) Real { Real { Minus = minus kind = endless Digits = 0 Power = 0 } }
+
+fn nothing(minus bool) Real { Real { Minus = minus kind = noNumber Digits = 0 Power = 0 } }
+
+fn RealOf(value u64) Real { near(FromNumber(value), 0, false, false).Value }
+
+// What was read from a text.
+struct Reading {
+    Value Real
+    // Where the number ends. It is where the reading started when there was no number.
+    End usize
+    // Whether the number was too large or too small to be kept.
+    Far bool
+}
+
+// The nearest number to a whole one times two to the power. `more` says that there is a little more.
+fn near(whole Natural, power i64, more bool, minus bool) Reading {
+    const bits = wide(whole.Bits())
+    if bits == 0 return Reading { Value = zeroReal(minus) End = 0 Far = more }
+    var drop = bits - 64
+    if power + drop < lowest { drop = lowest - power }
+    if drop <= 0 {
+        const raised = whole.Raised(count(0 - drop)).Small() else 0
+        return sized(raised, power + drop, minus, false)
+    }
+    const cut = count(drop)
+    const kept = whole.Lowered(cut).Small() else 0
+    const rest = more || whole.AnyBelow(cut - 1)
+    const up = whole.Bit(cut - 1) && (rest || (kept & 1) == 1)
+    const exact = !rest && !whole.Bit(cut - 1)
+    if !up return sized(kept, power + drop, minus, !exact)
+    if kept == 0xffffffffffffffff return sized(0x8000000000000000, power + drop + 1, minus, !exact)
+    sized(kept + 1, power + drop, minus, !exact)
+}
+
+fn sized(digits u64, power i64, minus bool, rounded bool) Reading {
+    if power + 64 > 16384 && digits != 0 return Reading { Value = without(minus) End = 0 Far = true }
+    const small = digits < 0x8000000000000000
+    Reading {
+        Value = Real { Minus = minus kind = plainNumber Digits = digits Power = power if digits != 0 else 0 }
+        End = 0 Far = small && rounded
+    }
+}
+
+// The nearest number to digits times ten to the power.
+fn FromDecimal(digits Natural, power i64, minus bool) Reading {
+    if digits.IsZero() return Reading { Value = zeroReal(minus) End = 0 Far = false }
+    const long = wide(digits.Bits() * 3 / 10)
+    if long + power > 5000 return Reading { Value = without(minus) End = 0 Far = true }
+    if long + power < -5000 return Reading { Value = zeroReal(minus) End = 0 Far = true }
+    if power >= 0 {
+        const times = count(power)
+        return near(digits.Times(Power(5, times)), power, false, minus)
+    }
+    const times = count(0 - power)
+    const by = Power(5, times)
+    const guard usize = 66
+    const wanted = guard + by.Bits()
+    const have = digits.Bits()
+    const shift = wanted - have if wanted > have else 0
+    const share = digits.Raised(shift).Over(by)
+    const moved = wide(shift)
+    near(share.Count, power - moved, !share.Rest.IsZero(), minus)
+}
+
+fn isDigit(byte u8) bool { byte >= 48 && byte <= 57 }
+
+fn small(byte u8) u8 { byte + 32 if byte >= 65 && byte <= 90 else byte }
+
+fn hexadecimal(byte u8) u64 {
+    if isDigit(byte) return u64.From(byte - 48)
+    const letter = small(byte)
+    u64.From(letter - 87) if letter >= 97 && letter <= 102 else 16
+}
+
+fn startsWith(text kernel.Block, from usize, to usize, word String) bool {
+    const wanted = kernel.FromText(word)
+    if to - from < len(wanted) return false
+    for index in 0..len(wanted) { if small(text[from + index]) != wanted[index] return false }
+    true
+}
+
+fn standsAt(text kernel.Block, at usize, to usize, sign kernel.Block) bool {
+    to - at >= len(sign) && !sign.IsEmpty() && kernel.Compare(text, at, at + len(sign), sign, 0, len(sign)) == 0
+}
+
+// Reads a number as strtold does: with an exponent, in hexadecimal, endless, or as `nan`. `point`
+// stands before the parts of one.
+fn ReadReal(text kernel.Block, from usize, to usize, point kernel.Block) Reading {
+    var at = from
+    while at < to && (text[at] == 32 || text[at] >= 9 && text[at] <= 13) { at += 1 }
+    var minus = false
+    if at < to && (text[at] == 45 || text[at] == 43) {
+        minus = text[at] == 45
+        at += 1
+    }
+    if startsWith(text, at, to, "inf") {
+        const end = at + 8 if startsWith(text, at, to, "infinity") else at + 3
+        return Reading { Value = without(minus) End = end Far = false }
+    }
+    if startsWith(text, at, to, "nan") {
+        at += 3
+        if at < to && text[at] == 40 {
+            var end = at + 1
+            while end < to && (isDigit(text[end]) || text[end] == 95 || small(text[end]) >= 97 && small(text[end]) <= 122) {
+                end += 1
+            }
+            if end < to && text[end] == 41 { at = end + 1 }
+        }
+        return Reading { Value = nothing(minus) End = at Far = false }
+    }
+    if startsWith(text, at, to, "0x") {
+        const next = at + 2
+        const afterPoint = next + len(point)
+        const starts = next < to && hexadecimal(text[next]) < 16 ||
+            standsAt(text, next, to, point) && afterPoint < to && hexadecimal(text[afterPoint]) < 16
+        if starts return readHexadecimal(text, next, to, point, minus)
+        return Reading { Value = zeroReal(minus) End = at + 1 Far = false }
+    }
+    var digits = kernel.New()
+    var power i64 = 0
+    var any = false
+    while at < to && isDigit(text[at]) {
+        any = true
+        if !digits.IsEmpty() || text[at] != 48 { digits.Push(text[at]) }
+        at += 1
+    }
+    if standsAt(text, at, to, point) && (any || at + len(point) < to && isDigit(text[at + len(point)])) {
+        at += len(point)
+        while at < to && isDigit(text[at]) {
+            any = true
+            power -= 1
+            if !digits.IsEmpty() || text[at] != 48 { digits.Push(text[at]) }
+            at += 1
+        }
+    }
+    if !any return Reading { Value = zeroReal(false) End = from Far = false }
+    const exponent = readExponent(text, at, to, 101)
+    var last = len(digits)
+    while last > 0 && digits[last - 1] == 48 {
+        last -= 1
+        power += 1
+    }
+    const found = FromDecimal(FromDigits(digits, 0, last), power + exponent.Value, minus)
+    Reading { Value = found.Value.Copy() End = exponent.End Far = found.Far }
+}
+
+struct exponentRead {
+    Value i64
+    End usize
+}
+
+fn readExponent(text kernel.Block, from usize, to usize, letter u8) exponentRead {
+    if from >= to || small(text[from]) != letter return exponentRead { Value = 0 End = from }
+    var at = from + 1
+    var less = false
+    if at < to && (text[at] == 45 || text[at] == 43) {
+        less = text[at] == 45
+        at += 1
+    }
+    if at >= to || !isDigit(text[at]) return exponentRead { Value = 0 End = from }
+    var value i64 = 0
+    while at < to && isDigit(text[at]) {
+        if value < 1000000000000 { value = value * 10 + i64.From(text[at] - 48) }
+        at += 1
+    }
+    exponentRead { Value = 0 - value if less else value End = at }
+}
+
+fn readHexadecimal(text kernel.Block, from usize, to usize, point kernel.Block, minus bool) Reading {
+    var at = from
+    var digits = Zero()
+    var power i64 = 0
+    while at < to && hexadecimal(text[at]) < 16 {
+        digits.Grow(16, hexadecimal(text[at]))
+        at += 1
+    }
+    if standsAt(text, at, to, point) {
+        at += len(point)
+        while at < to && hexadecimal(text[at]) < 16 {
+            digits.Grow(16, hexadecimal(text[at]))
+            power -= 4
+            at += 1
+        }
+    }
+    const exponent = readExponent(text, at, to, 112)
+    power += exponent.Value
+    const long = wide(digits.Bits())
+    if !digits.IsZero() && long + power > 17000 {
+        return Reading { Value = without(minus) End = exponent.End Far = true }
+    }
+    if !digits.IsZero() && long + power < -17000 {
+        return Reading { Value = zeroReal(minus) End = exponent.End Far = true }
+    }
+    const found = near(digits, power, false, minus)
+    Reading { Value = found.Value.Copy() End = exponent.End Far = found.Far }
+}

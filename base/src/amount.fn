@@ -1,0 +1,84 @@
+package userland.base
+
+import userland.kernel
+
+// How reading an amount such as 10K ended.
+const Fine i32 = 0
+const WrongAmount i32 = 1
+const TooLarge i32 = 2
+
+struct Amount {
+    // The largest number there is when the amount is too large.
+    Value u64
+    State i32
+}
+
+// Reads a number with a unit behind it: b is 512, K and KiB are 1024, kB is 1000, and so on up to Q. Only the
+// letters in `units` count, and a unit alone means one of it.
+fn ReadAmount(text kernel.Block, units String) Amount {
+    const wrong = Amount { Value = 0 State = WrongAmount }
+    const most u64 = 0xffffffffffffffff
+    var at usize = 0
+    while at < len(text) && (text[at] == 32 || text[at] >= 9 && text[at] <= 13) { at += 1 }
+    if at < len(text) && text[at] == 43 { at += 1 }
+    const from = at
+    var value u64 = 0
+    var far = false
+    while at < len(text) && text[at] >= 48 && text[at] <= 57 {
+        const digit = u64.From(text[at] - 48)
+        if value > (most - digit) / 10 { far = true } else { value = value * 10 + digit }
+        at += 1
+    }
+    if at == from {
+        if at == len(text) || from > 0 && text[from - 1] == 43 return wrong
+        value = 1
+    }
+    if at < len(text) {
+        const all = kernel.FromText(units)
+        const letter = text[at]
+        if kernel.Find(all, 0, len(all), letter) == len(all) return wrong
+        at += 1
+        var unit u64 = 1024
+        const power = powerOf(letter)
+        if power > 0 && at < len(text) {
+            const rest = kernel.FromText("iB")
+            if kernel.Compare(text, at, len(text), rest, 0, 2) == 0 { at += 2 } else {
+                if text[at] == 66 || text[at] == 68 {
+                    unit = 1000
+                    at += 1
+                }
+            }
+        }
+        if at < len(text) return wrong
+        var factor u64 = 1
+        for step in 0..power {
+            if factor > most / unit { far = true } else { factor = factor * unit }
+        }
+        if letter == 98 { factor = 512 }
+        if letter == 119 { factor = 2 }
+        if value > 0 && factor > most / value { far = true } else { value = value * factor }
+    }
+    if far return Amount { Value = most State = TooLarge }
+    Amount { Value = value State = Fine }
+}
+
+// How often a unit is multiplied by itself.
+fn powerOf(letter u8) i32 {
+    match letter {
+        107: 1
+        75: 1
+        109: 2
+        77: 2
+        103: 3
+        71: 3
+        116: 4
+        84: 4
+        80: 5
+        69: 6
+        90: 7
+        89: 8
+        82: 9
+        81: 10
+        _: 0
+    }
+}

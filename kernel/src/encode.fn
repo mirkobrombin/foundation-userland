@@ -1,0 +1,165 @@
+package userland.kernel
+
+// The letters that stand for bytes, made ready so that two letters are found at once.
+struct Letters {
+    // How many bits a letter stands for: 4, 5 or 6.
+    bits usize
+    // For each number of twice as many bits, the two letters as they lie in memory.
+    pairs Block
+}
+
+// Makes the table for 16, 32 or 64 letters.
+fn NewLetters(all String, bits usize) Letters {
+    const letters = FromText(all)
+    const count = len(letters)
+    if bits != 4 && bits != 5 && bits != 6 || count != power(bits) { panic("wrong number of letters") }
+    var pairs = WithRoom(count * count * 2)
+    for first in 0..count {
+        for second in 0..count {
+            pairs.Push(letters[first])
+            pairs.Push(letters[second])
+        }
+    }
+    Letters { bits = bits pairs = $pairs }
+}
+
+fn power(bits usize) usize {
+    var value usize = 1
+    for step in 0..bits { value = value * 2 }
+    value
+}
+
+// What each letter stands for, and its bits in each of the four places of a group, as the three bytes lie in
+// memory. A byte that is no letter has the highest bit set.
+struct Meanings {
+    Of [256]u8
+    first [256]u32
+    second [256]u32
+    third [256]u32
+    fourth [256]u32
+}
+
+const noLetter u32 = 0x80000000
+
+// Makes the table back from letters to numbers.
+fn NewMeanings(all String) Meanings {
+    var made = Meanings {
+        Of = [255; 256] first = [noLetter; 256] second = [noLetter; 256] third = [noLetter; 256] fourth = [noLetter; 256]
+    }
+    const letters = FromText(all)
+    var value u32 = 0
+    for letter in letters {
+        const place = usize.From(letter)
+        const small = u8.From(value) else 255
+        made.Of[place] = small
+        if value < 64 {
+            made.first[place] = value << 2
+            made.second[place] = value >> 4 | (value & 15) << 12
+            made.third[place] = value >> 2 << 8 | (value & 3) << 22
+            made.fourth[place] = value << 16
+        }
+        value += 1
+    }
+    made
+}
+
+methods Block {
+    // Adds the letters for a part of another block. Its length is a multiple of the group: 3 bytes for 6 bits,
+    // 5 bytes for 5 bits and one byte for 4 bits.
+    fn AddLetters(&self, from Block, start usize, end usize, letters Letters) void {
+        if start > end || end > from.count { panic("range outside the block") }
+        const size = end - start
+        match letters.bits {
+            6: { self.addLetters64(from, start, size, letters.pairs) }
+            5: { self.addLetters32(from, start, size, letters.pairs) }
+            _: { self.addLetters16(from, start, size, letters.pairs) }
+        }
+    }
+
+    fn addLetters64(&self, from Block, start usize, size usize, table Block) void {
+        if size % 3 != 0 || table.count != 8192 { panic("wrong group") }
+        const groups = size / 3
+        self.Reserve(groups * 4)
+        const none usize = 0
+        // SAFETY: bounds: each group reads 3 bytes of the range and writes 4 into the room made for it. The
+        // table has a pair for every number of 12 bits.
+        unsafe {
+            const pairs = pointerCast<*const u16>(table.items)
+            const source = from.items + start
+            const target = self.items + self.count
+            for group in none..groups {
+                const at = source + group * 3
+                const value = u32.From(*at) << 16 | u32.From(*(at + 1)) << 8 | u32.From(*(at + 2))
+                const to = pointerCast<*u16>(target + group * 4)
+                *to = *(pairs + usize.From(value >> 12))
+                *(to + 1) = *(pairs + usize.From(value & 0xfff))
+            }
+        }
+        self.count += groups * 4
+    }
+
+    fn addLetters32(&self, from Block, start usize, size usize, table Block) void {
+        if size % 5 != 0 || table.count != 2048 { panic("wrong group") }
+        const groups = size / 5
+        self.Reserve(groups * 8)
+        const none usize = 0
+        // SAFETY: bounds: each group reads 5 bytes of the range and writes 8 into the room made for it. The
+        // table has a pair for every number of 10 bits.
+        unsafe {
+            const pairs = pointerCast<*const u16>(table.items)
+            const source = from.items + start
+            const target = self.items + self.count
+            for group in none..groups {
+                const at = source + group * 5
+                const middle = u32.From(*(at + 2))
+                const high = u32.From(*at) << 12 | u32.From(*(at + 1)) << 4 | middle >> 4
+                const other = (middle & 15) << 16 | u32.From(*(at + 3)) << 8 | u32.From(*(at + 4))
+                const to = pointerCast<*u16>(target + group * 8)
+                *to = *(pairs + usize.From(high >> 10))
+                *(to + 1) = *(pairs + usize.From(high & 0x3ff))
+                *(to + 2) = *(pairs + usize.From(other >> 10))
+                *(to + 3) = *(pairs + usize.From(other & 0x3ff))
+            }
+        }
+        self.count += groups * 8
+    }
+
+    fn addLetters16(&self, from Block, start usize, size usize, table Block) void {
+        if table.count != 512 { panic("wrong group") }
+        self.Reserve(size * 2)
+        const none usize = 0
+        // SAFETY: bounds: each byte of the range writes 2 into the room made for it. The table has a pair for
+        // every byte.
+        unsafe {
+            const pairs = pointerCast<*const u16>(table.items)
+            const target = pointerCast<*u16>(self.items + self.count)
+            for index in none..size { *(target + index) = *(pairs + usize.From(*(from.items + start + index))) }
+        }
+        self.count += size * 2
+    }
+
+    // Adds the bytes that whole groups of 4 letters stand for. It stops at the first group with a byte that is
+    // no letter, and returns how many letters it read.
+    fn AddMeanings(&self, from Block, start usize, end usize, meanings Meanings) usize {
+        if start > end || end > from.count { panic("range outside the block") }
+        const groups = (end - start) / 4
+        self.Reserve(groups * 3 + 1)
+        var done usize = 0
+        // SAFETY: bounds: each group reads 4 bytes of the range. It writes 4 and keeps 3, and there is room for
+        // one more.
+        unsafe {
+            const source = from.items + start
+            const target = self.items + self.count
+            while done < groups {
+                const at = source + done * 4
+                const value = meanings.first[usize.From(*at)] | meanings.second[usize.From(*(at + 1))] |
+                    meanings.third[usize.From(*(at + 2))] | meanings.fourth[usize.From(*(at + 3))]
+                if value >= noLetter { break }
+                *pointerCast<*u32>(target + done * 3) = value
+                done += 1
+            }
+        }
+        self.count += done * 3
+        done * 4
+    }
+}

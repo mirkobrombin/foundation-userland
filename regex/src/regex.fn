@@ -163,7 +163,7 @@ methods Regex {
         var todo = array.New<usize>()
         todo.Push(self.plan.start)
         var all = false
-        self.atEdge = true
+        self.atEdge = !self.rules.Rows
         while true {
             const at = todo.Pop() else { break }
             if seen[at] { continue }
@@ -223,7 +223,8 @@ methods Regex {
     }
 
     fn sideOf(self, letter u32) usize {
-        if letter == u32.From(self.rules.End) return edgeSide
+        if letter == textEnd || !self.rules.Whole && letter == u32.From(self.rules.End) return edgeSide
+        if letter == 10 && self.rules.Rows return rowSide
         if letter >= 0xffffff00 return oddSide if self.language.IsKind(letter & 255, 2) else otherSide
         if letter == 95 || self.language.IsKind(letter, 2) return wordSide
         otherSide
@@ -375,7 +376,7 @@ methods Regex {
         var place = at
         var best = nowhere
         while true {
-            var letter = u32.From(self.rules.End)
+            var letter = textEnd if self.rules.Whole else u32.From(self.rules.End)
             var size usize = 0
             var next u32 = kernel.Unknown
             if place < end {

@@ -1,6 +1,7 @@
 package userland.kernel
 
-extern c fn userOf(number u32) *const *const u8 as getpwuid
+import std.array
+
 extern c fn groupOf(number u32) *const *const u8 as getgrgid
 
 // The name of a user, or nothing when the system knows none for the number.
@@ -8,9 +9,9 @@ fn UserName(number u32) Block {
     // SAFETY: abi: the first field of struct passwd is the name, a text that ends in a zero and stays
     // until the next call.
     unsafe {
-        const found = userOf(number)
+        const found = personOf(number)
         if isNull(found) return New()
-        return textAt(*found)
+        return textAt((*found).Name)
     }
 }
 
@@ -33,4 +34,188 @@ fn HostName() Block {
         if syscall("uname", addressOf(names[0])) < 0 return New()
         return textAt(addressOf(names[65]))
     }
+}
+
+// What the system says of itself: its name, the name of the computer, release, version, machine.
+fn SystemNames() array.Array<Block> {
+    var all = array.New<Block>()
+    var names [390]u8 = [0; 390]
+    // SAFETY: bounds: struct utsname has six texts of 65 bytes, and each ends in a zero.
+    unsafe {
+        if syscall("uname", addressOf(names[0])) < 0 return all
+        const none usize = 0
+        for index in none..5 { all.Push($textAt(addressOf(names[index * 65]))) }
+    }
+    all
+}
+
+extern c fn loginName() *const u8 as getlogin
+extern c fn hostNumber() i64 as gethostid
+extern c fn terminalName(file i32, into *u8, size usize) i32 as ttyname_r
+extern c fn userNamed(name *const u8) *const Person as getpwnam
+extern c fn personOf(number u32) *const Person as getpwuid
+extern c fn groupsNamed(name *const u8, group u32, into *u32, count *i32) i32 as getgrouplist
+extern c fn configured(what i32) i64 as sysconf
+
+@layout(c)
+struct Person {
+    Name *const u8
+    Secret *const u8
+    User u32
+    Group u32
+}
+
+// A user as the lists of the system know them.
+struct User {
+    Name Block
+    Number u32
+    Group u32
+}
+
+fn known(found *const Person) Option<User> {
+    // SAFETY: abi: this is how struct passwd starts. Its texts stay until the next call.
+    unsafe {
+        if isNull(found) return .None
+        return .Some(User { Name = $textAt((*found).Name) Number = (*found).User Group = (*found).Group })
+    }
+}
+
+fn FindUser(name Block) Option<User> {
+    const named = ended(name)
+    // SAFETY: abi: the name ends in a zero.
+    unsafe { return known(userNamed(named.items)) }
+}
+
+fn UserOf(number u32) Option<User> {
+    // SAFETY: abi: only a number crosses.
+    unsafe { return known(personOf(number)) }
+}
+
+// The groups of a user: the one that is given and those that list the name.
+fn GroupsOf(name Block, group u32) array.Array<u32> {
+    const named = ended(name)
+    var many i32 = 64
+    while true {
+        var all = array.New<u32>()
+        const none usize = 0
+        const size = usize.From(many) else 64
+        const zero u32 = 0
+        for index in none..size { all.Push(zero) }
+        var count = many
+        const result = fillGroups(named, group, &all, &count)
+        const found = usize.From(count) else 0
+        if result >= 0 || count <= many {
+            while len(all) > found { discard all.Pop() }
+            return all
+        }
+        many = count
+    }
+    array.New<u32>()
+}
+
+// The groups of this process besides its own.
+fn MyGroups() array.Array<u32> {
+    var all = array.New<u32>()
+    const none usize = 0
+    const count = groupCount() else { return all }
+    const zero u32 = 0
+    for index in none..count { all.Push(zero) }
+    if count == 0 return all
+    const got = readGroups(&all) else { return array.New<u32>() }
+    while len(all) > got { discard all.Pop() }
+    all
+}
+
+// Who started this process, without the rights that its program adds.
+fn RealMe() u32 {
+    const got = realUser() else { return 0 }
+    const number = u32.From(got) else { return 0 }
+    number
+}
+
+fn MyRealGroup() u32 {
+    const got = realGroup() else { return 0 }
+    const number = u32.From(got) else { return 0 }
+    number
+}
+
+// The name that was used to log in, or nothing.
+fn LoginName() Block {
+    // SAFETY: abi: the result is null or ends in a zero.
+    unsafe {
+        const found = loginName()
+        if isNull(found) return New()
+        return textAt(found)
+    }
+}
+
+fn HostNumber() u32 {
+    var got i64 = 0
+    // SAFETY: abi: only a number crosses.
+    unsafe { got = hostNumber() }
+    const number = u32.From(got & 0xffffffff) else { return 0 }
+    number
+}
+
+// The path of the terminal behind a file.
+fn TerminalName(file i32) Result<Block, i32> {
+    var room = Zeros(4096)
+    var code i32 = 0
+    // SAFETY: bounds: the C library gets the size of the room, and ends the name in a zero.
+    unsafe { code = terminalName(file, room.items, len(room)) }
+    if code != 0 return .Err(code)
+    const end = Find(room, 0, len(room), 0)
+    room.Truncate(end)
+    .Ok(room)
+}
+
+// How many processors the computer has, also those that this process may not use.
+fn AllCores() usize {
+    var got i64 = 0
+    // SAFETY: abi: only a number crosses. 83 asks for all processors.
+    unsafe { got = configured(83) }
+    const count = usize.From(got) else { return 1 }
+    count if count > 0 else 1
+}
+
+// Waits until everything that was written is on the disks.
+fn SyncAll() void {
+    // SAFETY: abi: nothing crosses.
+    unsafe { discard syscall("sync") }
+}
+
+// Waits until a file is on the disk: with all that is known of it, only what it holds, or everything on
+// its file system.
+fn Sync(file i32, what i32) Result<void, i32> {
+    // SAFETY: abi: only a number crosses.
+    unsafe {
+        if what == 1 return quiet(outcome(syscall("fdatasync", file)))
+        if what == 2 return quiet(outcome(syscall("syncfs", file)))
+        return quiet(outcome(syscall("fsync", file)))
+    }
+}
+
+fn fillGroups(name Block, group u32, &into array.Array<u32>, &count i32) i32 {
+    // SAFETY: bounds: the C library writes at most `count` numbers and gives back how many there are.
+    unsafe { return groupsNamed(name.items, group, addressOf(into[0]), addressOf(count)) }
+}
+
+fn groupCount() Result<usize, i32> {
+    // SAFETY: abi: without room the system only counts.
+    unsafe { return outcome(syscall("getgroups", 0, null<*void>())) }
+}
+
+fn readGroups(&into array.Array<u32>) Result<usize, i32> {
+    // SAFETY: bounds: there is room for as many groups as the call names.
+    unsafe { return outcome(syscall("getgroups", len(into), addressOf(into[0]))) }
+}
+
+fn realUser() Result<usize, i32> {
+    // SAFETY: abi: only a number crosses.
+    unsafe { return outcome(syscall("getuid")) }
+}
+
+fn realGroup() Result<usize, i32> {
+    // SAFETY: abi: only a number crosses.
+    unsafe { return outcome(syscall("getgid")) }
 }

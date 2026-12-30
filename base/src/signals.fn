@@ -1,0 +1,23 @@
+package userland.base
+
+import userland.kernel
+
+// The names of the signals of Linux, from 1 on.
+const signalNames String = "HUP INT QUIT ILL TRAP ABRT BUS FPE KILL USR1 SEGV USR2 PIPE ALRM TERM STKFLT CHLD CONT STOP TSTP TTIN TTOU URG XCPU XFSZ VTALRM PROF WINCH POLL PWR SYS"
+
+// The name of a signal without SIG, or its number.
+fn SignalName(number i32) kernel.Block {
+    const names = kernel.FromText(signalNames)
+    var at usize = 0
+    var left = number
+    while at < len(names) {
+        const end = kernel.Find(names, at, len(names), 32)
+        left -= 1
+        if left == 0 return names.Part(at, end)
+        at = end + 1
+    }
+    var text = kernel.New()
+    const wide = u64.From(number) else 0
+    text.AddNumber(wide, 0)
+    text
+}

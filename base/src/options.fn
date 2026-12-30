@@ -32,13 +32,25 @@ struct Given {
     Key i32
     Value kernel.Block
     HasValue bool
-    // Which of the words held it. Letters behind one minus share a word.
+    // How many words were read up to its end. Letters behind one minus share a word.
     Word usize = 0
+    // Whether it was given by its long name.
+    IsLong bool = false
 }
 
 struct Words {
     Options array.Array<Given>
     Names array.Array<kernel.Block>
+    // How many words stood before each name.
+    Places array.Array<usize>
+    // How many of the names stood before the word that ends the options.
+    Before usize = 0
+
+    fn push(&self, $given Given, word usize) void {
+        var one = $given
+        one.Word = word
+        self.Options.Push($one)
+    }
 }
 
 fn plain(key i32) Given { Given { Key = key Value = kernel.New() HasValue = false } }
@@ -55,21 +67,38 @@ fn wrong(start String, word kernel.Block, end String) Given {
 // Reads the words of a command as getopt_long does: options may stand after names, long ones may
 // be cut short while they stay clear, and `--` ends them. The first wrong one ends the reading.
 fn Read(words [String], known [Known]) Words {
-    var read = Words { Options = array.New<Given>() Names = array.New<kernel.Block>() }
-    const strict = kernel.HasVariable("POSIXLY_CORRECT")
+    ReadBlocks(blocksOf(words), known, kernel.HasVariable("POSIXLY_CORRECT"))
+}
+
+// Like Read, but the first name ends the options, for a command that starts another one.
+fn ReadFirst(words [String], known [Known]) Words { ReadBlocks(blocksOf(words), known, true) }
+
+fn blocksOf(words [String]) array.Array<kernel.Block> {
+    var all = array.New<kernel.Block>()
+    for word in words { all.Push($kernel.FromText(word)) }
+    all
+}
+
+// Reads words of any bytes. With `strict` the first name ends the options.
+fn ReadBlocks(words array.Array<kernel.Block>, known [Known], strict bool) Words {
+    var read = Words { Options = array.New<Given>() Names = array.New<kernel.Block>() Places = array.New<usize>() }
     var ended = false
+    var parted = false
     var at usize = 0
     while at < len(words) {
-        const word = kernel.FromText(words[at])
+        const word = words[at].Copy()
         at += 1
         if ended || len(word) < 2 || word[0] != 45 {
             if strict { ended = true }
             read.Names.Push($word)
+            read.Places.Push(at - 1)
             continue
         }
         if word[1] == 45 {
             if len(word) == 2 {
                 ended = true
+                read.Before = len(read.Names)
+                parted = true
                 continue
             }
             var given = longOption(word, known)
@@ -78,11 +107,13 @@ fn Read(words [String], known [Known]) Words {
                 if at == len(words) {
                     given = wrong("option '", fullName(known, given.Key), "' requires an argument")
                 } else {
-                    given = valued(given.Key, $kernel.FromText(words[at]))
+                    given = valued(given.Key, $words[at].Copy())
                     at += 1
                 }
             }
             const stop = given.Key == Wrong
+            given.Word = at
+            given.IsLong = true
             read.Options.Push($given)
             if stop return read
             continue
@@ -102,21 +133,22 @@ fn Read(words [String], known [Known]) Words {
                 continue
             }
             if place < len(word) {
-                read.Options.Push($valued(key, $word.Part(place, len(word))))
+                read.push($valued(key, $word.Part(place, len(word))), at)
                 break
             }
             if known[index].Value == May {
-                read.Options.Push($plain(key))
+                read.push($plain(key), at)
                 continue
             }
             if at == len(words) {
                 read.Options.Push($wrong("option requires an argument -- '", word.Part(place - 1, place), "'"))
                 return read
             }
-            read.Options.Push($valued(key, $kernel.FromText(words[at])))
             at += 1
+            read.push($valued(key, $words[at - 1].Copy()), at)
         }
     }
+    if !parted { read.Before = len(read.Names) }
     read
 }
 

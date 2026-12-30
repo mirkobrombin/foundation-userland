@@ -162,7 +162,11 @@ fn Open(folder i32, name Block, flags u32, rights u32) Result<i32, i32> {
             return .Err(code)
         }
         const file = i32.From(size) else { return .Err(Invalid) }
-        return .Ok(file)
+        if file > 2 return .Ok(file)
+        // A command can start with a closed input. Its place must not go to another file.
+        const apart = Aside(file)
+        discard Close(file)
+        return apart
     }
 }
 
@@ -411,6 +415,20 @@ fn RandomNumber() u64 {
     // SAFETY: bounds: eight bytes are written to a number of eight bytes.
     unsafe { discard syscall("getrandom", addressOf(value), 8, 0) }
     value
+}
+
+// Adds random bytes of the system.
+fn AddRandom(&into Block, size usize) void {
+    into.Reserve(size)
+    var left = size
+    while left > 0 {
+        // SAFETY: bounds: there is room for `left` bytes after the count.
+        unsafe {
+            const count = usize.From(syscall("getrandom", into.items + into.count, left, 0)) else 0
+            into.count += count
+            left -= count
+        }
+    }
 }
 
 // Whether this user may read a file by its name.

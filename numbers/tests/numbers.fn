@@ -1,0 +1,74 @@
+package userland.numbers.tests
+
+import userland.kernel
+import userland.numbers
+
+fn writes(value String, kind u8, shape numbers.Shape, wanted String) bool {
+    const text = kernel.FromText(value)
+    var out = kernel.New()
+    const read = numbers.ReadReal(text, 0, len(text), kernel.FromText("."))
+    numbers.AddReal(&out, read.Value, kind, shape)
+    out.Same(kernel.FromText(wanted))
+}
+
+fn plain() numbers.Shape { numbers.Shape { Signs = kernel.PlainSigns() } }
+
+fn precise(digits usize) numbers.Shape {
+    numbers.Shape { Precision = digits HasPrecision = true Signs = kernel.PlainSigns() }
+}
+
+
+test "whole numbers of any size" {
+    const one = numbers.FromDigits(kernel.FromText("99999999999999999999999"), 0, 23)
+    const other = numbers.FromDigits(kernel.FromText("99999999999999999999"), 0, 20)
+    const product = one.Times(other)
+    var text = kernel.New()
+    product.AddDigits(&text)
+    expect(text.Same(kernel.FromText("9999999999999999999899900000000000000000001")))
+    const share = product.Add(numbers.FromNumber(7)).Over(other)
+    expect(share.Count.Compare(one) == 0)
+    expect(share.Rest.Compare(numbers.FromNumber(7)) == 0)
+    expect(product.Raised(77).Lowered(77).Compare(product) == 0)
+}
+
+test "numbers as printf writes them" {
+    expect(writes("0.1", 102, precise(40), "0.1000000000000000000013552527156068805425"))
+    expect(writes("2.5", 102, precise(0), "2"))
+    expect(writes("12345.678", 101, plain(), "1.234568e+04"))
+    expect(writes("1e6", 103, plain(), "1e+06"))
+    expect(writes("1e-4940", 97, plain(), "0x0.000000663278e62p-16385"))
+    expect(writes("0.1", 97, plain(), "0xc.ccccccccccccccdp-7"))
+    expect(writes("1.999999999999", 97, precise(0), "0x1p+1"))
+    expect(writes("0", 101, plain(), "0.000000e+00"))
+}
+
+fn shows(&shower numbers.Shower, low u64, high u64, wanted String) bool {
+    var out = kernel.New()
+    shower.Add(&out, low, high, numbers.Extended)
+    out.Same(kernel.FromText(wanted))
+}
+
+test "long numbers with the fewest digits" {
+    var shower = numbers.NewShower()
+    for turn in 0..2 {
+        expect(shows(&shower, 0x8000000000000000, 0x3fff, "1"))
+        expect(shows(&shower, 0xcccccccccccccccd, 0x3ffb, "0.1"))
+        expect(shows(&shower, 0xffffffffffffffff, 0x7ffe, "1.189731495357231765e+4932"))
+        expect(shows(&shower, 0x8000000000000000, 1, "3.3621031431120935063e-4932"))
+        expect(shows(&shower, 1, 0, "4e-4951"))
+        expect(shows(&shower, 0x8000000000000000, 0xc000, "-2"))
+    }
+}
+
+test "quick counting gives the nearest number" {
+    const third = numbers.Whole(1, false).OverQuick(numbers.Whole(3, false))
+    expect(third.Digits == 0xaaaaaaaaaaaaaaab && third.Power == 0 - 65)
+    expect(third.TimesQuick(numbers.Whole(3, false)).Same(numbers.Whole(1, false)))
+    expect(third.PlusQuick(numbers.Whole(1, false)).Digits == 0xaaaaaaaaaaaaaaab)
+    const large = numbers.Whole(0xffffffffffffffff, false).PlusQuick(numbers.Whole(1, false))
+    expect(large.Digits == 0x8000000000000000 && large.Power == 1)
+    const half = numbers.Whole(5, true).OverQuick(numbers.Whole(2, false))
+    expect(half.Rounded(numbers.RoundNearest).Same(numbers.Whole(3, true)))
+    expect(half.Rounded(numbers.RoundUp).Same(numbers.Whole(2, true)))
+    expect(half.Rounded(numbers.RoundDown).Same(numbers.Whole(3, true)))
+}

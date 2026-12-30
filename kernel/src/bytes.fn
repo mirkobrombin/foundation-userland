@@ -282,3 +282,32 @@ fn FindBytes(values Block, from usize, to usize, wanted Block) usize {
         return pointerAddress(found) - pointerAddress(values.items)
     }
 }
+
+fn IsDigit(value u8) bool { value >= 48 && value <= 57 }
+
+// Eight bytes as one number, the lowest byte first.
+fn WordAt(values [u8], at usize) u64 {
+    requireRange(len(values), at, at + 8)
+    // SAFETY: bounds: eight bytes are left in the block.
+    unsafe { return *pointerCast<*const u64>(values.pointer + at) }
+}
+
+// The sum of the bytes between two positions.
+fn SumOf(values Block, from usize, to usize) u64 {
+    requireRange(values.count, from, to)
+    const none usize = 0
+    var sum u64 = 0
+    var at = from
+    // SAFETY: bounds: only places of the range are read. 4096 bytes together fit a number of 32 bits.
+    unsafe {
+        while at < to {
+            const size = to - at if to - at < 4096 else 4096
+            const start = values.items + at
+            var part u32 = 0
+            for index in none..size { part += u32.From(*(start + index)) }
+            sum += u64.From(part)
+            at += size
+        }
+    }
+    sum
+}

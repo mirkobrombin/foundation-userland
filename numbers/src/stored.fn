@@ -1,0 +1,306 @@
+package userland.numbers
+
+import std.array
+import std.format
+import std.math
+import userland.kernel
+
+// The kinds of numbers with a point that files hold.
+const Half i32 = 0
+const Brain i32 = 1
+const Single i32 = 2
+const Double i32 = 3
+const Extended i32 = 4
+
+// The first and the last power of ten in the table.
+const tenFirst i64 = -60
+const tenLast i64 = 60
+
+// Writes numbers as they lie in memory, each with the fewest digits that read back as the same number. One is
+// kept for many numbers, because it holds a table.
+struct Shower {
+    tens array.Array<f64>
+    long longTens
+}
+
+fn NewShower() Shower {
+    var tens = array.New<f64>()
+    for index in 0..121 {
+        const power = i64.From(index) + tenFirst
+        const size = count(power if power >= 0 else 0 - power)
+        var value f64 = 1.0
+        for step in 0..size { value = value * 10.0 }
+        tens.Push(value if power >= 0 else 1.0 / value)
+    }
+    Shower { tens = $tens long = newLongTens() }
+}
+
+// A number apart: digits times two to the power.
+struct apart {
+    minus bool
+    digits u64
+    power i64
+    // How many bits the digits have when the number is not very small.
+    bits usize
+}
+
+methods Shower {
+    // Adds a number whose bytes were read into `low`, and those behind the first eight into `high`.
+    fn Add(&self, &out kernel.Block, low u64, high u64, kind i32) void {
+        var one = apart { minus = false digits = 0 power = 0 bits = 24 }
+        var top u64 = 0
+        var most u64 = 0
+        match kind {
+            Half: {
+                one.minus = (low >> 15 & 1) == 1
+                top = low >> 10 & 31
+                most = 31
+                one.digits = low & 1023
+                one.power = signed(top) - 25 if top > 0 else -24
+                if top > 0 { one.digits = one.digits | 1024 }
+            }
+            Brain: {
+                one.minus = (low >> 15 & 1) == 1
+                top = low >> 7 & 255
+                most = 255
+                one.digits = (low & 127) << 16
+                one.power = signed(top) - 150 if top > 0 else -149
+                if top > 0 { one.digits = one.digits | 0x800000 }
+            }
+            Single: {
+                one.minus = (low >> 31 & 1) == 1
+                top = low >> 23 & 255
+                most = 255
+                one.digits = low & 0x7fffff
+                one.power = signed(top) - 150 if top > 0 else -149
+                if top > 0 { one.digits = one.digits | 0x800000 }
+            }
+            Double: {
+                one.bits = 53
+                one.minus = low >> 63 == 1
+                top = low >> 52 & 2047
+                most = 2047
+                one.digits = low & 0xfffffffffffff
+                one.power = signed(top) - 1075 if top > 0 else -1074
+                if top > 0 { one.digits = one.digits | 0x10000000000000 }
+            }
+            _: {
+                one.bits = 64
+                one.minus = (high >> 15 & 1) == 1
+                top = high & 32767
+                most = 32767
+                one.digits = low
+                one.power = signed(top) - 16446 if top > 0 else lowest
+            }
+        }
+        if one.minus { out.Push(45) }
+        const hidden u64 = 0x8000000000000000
+        if top == most {
+            const all = one.digits == hidden if kind == Extended else isPowerOfTwo(one.digits)
+            out.AddText("inf" if all else "nan")
+            return
+        }
+        if kind == Extended && top > 0 && one.digits < hidden {
+            // The processor takes no number without its highest bit.
+            out.AddText("nan")
+            return
+        }
+        // The C library leaves the highest bit out when a number is marked as very small.
+        const odd = kind == Extended && top == 0 && one.digits > hidden
+        if odd { one.digits = one.digits - hidden }
+        if one.digits == 0 {
+            out.Push(48)
+            return
+        }
+        if kind == Half {
+            while one.digits < 0x800000 {
+                one.digits = one.digits << 1
+                one.power -= 1
+            }
+        }
+        match kind {
+            Double: { if addDouble(&out, low, one) return }
+            Extended: { if self.addLong(&out, one, odd) return }
+            _: { if self.addSingle(&out, one) return }
+        }
+        addExactly(&out, one, odd)
+    }
+
+    // The way with short numbers. False when it cannot tell what is right.
+    fn addSingle(self, &out kernel.Block, one apart) bool {
+        if one.digits < 0x800000 return false
+        const scale = math.FromBits(places(count(one.power + 1023)) << 52)
+        const value = math.FromU64(one.digits) * scale
+        var place = floorOfTen(one.power + 23)
+        while value >= self.ten(place + 1) { place += 1 }
+        while value < self.ten(place) { place -= 1 }
+        // Half of the way to the next number, and to the one before.
+        const above = scale * 0.5
+        const below = scale * 0.25 if one.digits == 0x800000 && one.power > -149 else above
+        const doubt = value * 0.00000000000001
+        var size i64 = 6
+        while size <= 9 {
+            const moved = value * self.ten(size - 1 - place)
+            const floor = math.FromU64(unsigned(moved))
+            const rest = moved - floor
+            if rest > 0.49999 && rest < 0.50001 return false
+            const whole = floor + 1.0 if rest > 0.5 else floor
+            const again = whole * self.ten(place + 1 - size)
+            const away = again - value
+            const room = above if away >= 0.0 else below
+            const far = math.Abs(away)
+            if math.Abs(far - room) < doubt return false
+            if far < room {
+                var digits = kernel.New()
+                digits.AddNumber(unsigned(whole), 0)
+                const before = place + 1 + wide(digits.Len()) - size
+                addShown(&out, &digits, before, size)
+                return true
+            }
+            size += 1
+        }
+        false
+    }
+
+    fn ten(self, power i64) f64 { self.tens[count(power - tenFirst)] }
+}
+
+// The largest power of ten that is not above two to this power, or one less.
+fn floorOfTen(power i64) i64 {
+    const moved = (power + 200) * 1233 / 4096
+    moved - 61
+}
+
+fn signed(value u64) i64 {
+    const size = i64.From(value) else { return 0 }
+    size
+}
+
+fn unsigned(value f64) u64 {
+    const size = u64.From(math.ToI64(value)) else { return 0 }
+    size
+}
+
+fn isPowerOfTwo(value u64) bool { value != 0 && (value & (value - 1)) == 0 }
+
+// The way with 53 bits. False when the number is one where the fewest digits are not the nearest ones.
+fn addDouble(&out kernel.Block, low u64, one apart) bool {
+    const small = one.digits < 0x10000000000000
+    const text = kernel.FromText(format.Shortest(math.FromBits(low & 0x7fffffffffffffff)))
+    var digits = kernel.New()
+    var place i64 = 0
+    var pointed = false
+    var at usize = 0
+    while at < len(text) && (text[at] == 46 || isDigit(text[at])) {
+        if text[at] == 46 { pointed = true } else {
+            if digits.IsEmpty() && text[at] == 48 {
+                if pointed { place -= 1 }
+            } else {
+                digits.Push(text[at])
+                if !pointed { place += 1 }
+            }
+        }
+        at += 1
+    }
+    if at < len(text) {
+        var power i64 = 0
+        const minus = text[at + 1] == 45
+        for index in at + 1..len(text) { if isDigit(text[index]) { power = power * 10 + i64.From(text[index] - 48) } }
+        place += 0 - power if minus else power
+    }
+    while digits.Len() > 1 && digits[digits.Len() - 1] == 48 { digits.Truncate(digits.Len() - 1) }
+    const size = wide(digits.Len())
+    if size > 15 && one.digits == 0x10000000000000 return false
+    const least i64 = 1 if small else 15
+    addShown(&out, &digits, place, size if size > least else least)
+    true
+}
+
+// Adds digits as printf does it for the letter g with a precision. `place` digits stand before the point.
+fn addShown(&out kernel.Block, &digits kernel.Block, place i64, size i64) void {
+    while digits.Len() > 1 && digits[digits.Len() - 1] == 48 { digits.Truncate(digits.Len() - 1) }
+    const all = digits.Len()
+    const power = place - 1
+    if power < -4 || power >= size {
+        out.Push(digits[0])
+        if all > 1 {
+            out.Push(46)
+            out.AddPart(digits, 1, all)
+        }
+        out.Push(101)
+        addPower(&out, power, 2)
+        return
+    }
+    if place <= 0 {
+        out.AddText("0.")
+        AddMany(&out, 48, count(0 - place))
+        out.Add(digits)
+        return
+    }
+    const before = count(place)
+    if all <= before {
+        out.Add(digits)
+        AddMany(&out, 48, before - all)
+        return
+    }
+    out.AddPart(digits, 0, before)
+    out.Push(46)
+    out.AddPart(digits, before, all)
+}
+
+// The exact way, for all numbers.
+fn addExactly(&out kernel.Block, one apart, longest bool) void {
+    const whole = decimalOf(sized(one.digits, one.power, false, false).Value)
+    const full = places(one.bits - 1)
+    const unit u64 = 1
+    const small = one.digits < unit << full
+    var size i64 = 1
+    if !small {
+        size = 6
+        if one.bits == 53 { size = 15 }
+        if one.bits == 64 { size = 18 }
+    }
+    if longest { size = 21 }
+    const even = (one.digits & 1) == 0
+    var last i64 = 21
+    if one.bits == 24 { last = 9 }
+    if one.bits == 53 { last = 17 }
+    while true {
+        var near = decimal { digits = whole.digits.Copy() place = whole.place }
+        near.round(size)
+        var good = size >= last
+        if !good {
+            if one.bits == 64 {
+                const back = FromDecimal(FromDigits(near.digits, 0, near.digits.Len()), near.place - wide(near.digits.Len()), false)
+                good = back.Value.Digits == one.digits && back.Value.Power == one.power
+            } else {
+                // A number reads back when it lies between the middles to its two neighbours.
+                const above = decimalOf(sized(one.digits * 2 + 1, one.power - 1, false, false).Value)
+                const narrow = one.digits == unit << full && one.power > (0 - 149 if one.bits == 24 else 0 - 1074)
+                const below = decimalOf(
+                    sized(one.digits * 4 - 1, one.power - 2, false, false).Value if narrow else sized(one.digits * 2 - 1, one.power - 1, false, false).Value
+                )
+                const high = compareDecimals(near, above)
+                const low = compareDecimals(near, below)
+                good = low > 0 && high < 0 || even && low >= 0 && high <= 0
+            }
+        }
+        if good {
+            const place = near.place
+            addShown(&out, &near.digits, place, size)
+            return
+        }
+        size += 1
+    }
+}
+
+fn compareDecimals(a decimal, b decimal) i32 {
+    if a.place != b.place return -1 if a.place < b.place else 1
+    const most = a.digits.Len() if a.digits.Len() > b.digits.Len() else b.digits.Len()
+    for index in 0..most {
+        const left = a.at(wide(index))
+        const right = b.at(wide(index))
+        if left != right return -1 if left < right else 1
+    }
+    0
+}

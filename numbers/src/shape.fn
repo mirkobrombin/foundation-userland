@@ -1,0 +1,266 @@
+package userland.numbers
+
+import userland.kernel
+
+// How a number is written: the signs of the C function printf.
+struct Shape {
+    // Stands at the left of its place.
+    Left bool = false
+    // Has a plus when it is not below zero, or a space.
+    Plus bool = false
+    Space bool = false
+    // Keeps what would be left out.
+    Whole bool = false
+    // Fills its place with zeros.
+    Zeros bool = false
+    // Has a sign between the thousands.
+    Grouped bool = false
+    Width usize = 0
+    // Digits after the point, or in all. Nothing was said when HasPrecision is false.
+    Precision usize = 0
+    HasPrecision bool = false
+    Signs kernel.Signs
+}
+
+// Digits without a point, and how many of them stand before it.
+struct decimal {
+    digits kernel.Block
+    place i64
+
+    // Keeps so many digits, and takes the nearest number or, in the middle, the even one.
+    fn round(&self, keep i64) void {
+        const have = wide(len(self.digits))
+        if keep >= have return
+        if keep < 0 {
+            self.digits.Clear()
+            return
+        }
+        const cut = count(keep)
+        var up = self.digits[cut] > 53
+        if self.digits[cut] == 53 {
+            up = cut > 0 && (self.digits[cut - 1] & 1) == 1
+            for index in cut + 1..len(self.digits) { if self.digits[index] != 48 { up = true } }
+        }
+        self.digits.Truncate(cut)
+        if !up return
+        var at = cut
+        while at > 0 && self.digits[at - 1] == 57 { at -= 1 }
+        if at == 0 {
+            self.digits.Clear()
+            self.digits.Push(49)
+            self.place += 1
+            return
+        }
+        self.digits[at - 1] = self.digits[at - 1] + 1
+        self.digits.Truncate(at)
+    }
+
+    // The digit at a place, counted from the first one. Outside of them all are zero.
+    fn at(self, index i64) u8 {
+        const place = usize.From(index) else { return 48 }
+        self.digits[place] if place < len(self.digits) else 48
+    }
+}
+
+fn decimalOf(value Real) decimal {
+    var text = kernel.New()
+    if value.Digits == 0 return decimal { digits = $text place = 1 }
+    var digits = value.Digits
+    var power = value.Power
+    while (digits & 1) == 0 && power < 0 {
+        digits = digits >> 1
+        power += 1
+    }
+    if power >= 0 {
+        FromNumber(digits).Raised(count(power)).AddDigits(&text)
+        const place = wide(len(text))
+        return decimal { digits = $text place = place }
+    }
+    const times = count(0 - power)
+    FromNumber(digits).Times(Power(5, times)).AddDigits(&text)
+    const place = wide(len(text))
+    decimal { digits = $text place = place + power }
+}
+
+// Adds a number as printf writes it. The kind is one of the letters a, e, f, g and A, E, F, G.
+fn AddReal(&out kernel.Block, value Real, kind u8, shape Shape) void {
+    const large = kind < 97
+    const letter = small(kind)
+    var sign = kernel.New()
+    if value.Minus { sign.Push(45) } else {
+        if shape.Plus { sign.Push(43) } else { if shape.Space { sign.Push(32) } }
+    }
+    var body = kernel.New()
+    if value.kind != plainNumber {
+        const word = "inf" if value.kind == endless else "nan"
+        body.AddText(word)
+        if large { raise(&body) }
+        AddPlaced(&out, sign, body, shape, false)
+        return
+    }
+    if letter == 97 {
+        sign.AddText("0x")
+        addHexadecimal(&body, value, shape)
+    } else {
+        addDecimalKind(&body, value, letter, shape)
+    }
+    if large {
+        raise(&sign)
+        raise(&body)
+    }
+    AddPlaced(&out, sign, body, shape, shape.Zeros)
+}
+
+fn raise(&text kernel.Block) void {
+    for index in 0..len(text) { if text[index] >= 97 && text[index] <= 122 { text[index] = text[index] - 32 } }
+}
+
+// Adds a sign and digits in the place they were given.
+fn AddPlaced(&out kernel.Block, sign kernel.Block, body kernel.Block, shape Shape, zeros bool) void {
+    const size = len(sign) + len(body)
+    const free = shape.Width - size if shape.Width > size else 0
+    if shape.Left || zeros {
+        out.Add(sign)
+        if !shape.Left { AddMany(&out, 48, free) }
+        out.Add(body)
+        if shape.Left { AddMany(&out, 32, free) }
+        return
+    }
+    AddMany(&out, 32, free)
+    out.Add(sign)
+    out.Add(body)
+}
+
+fn AddMany(&out kernel.Block, byte u8, times usize) void {
+    out.Reserve(times)
+    for index in 0..times { out.Push(byte) }
+}
+
+fn addDecimalKind(&out kernel.Block, value Real, letter u8, shape Shape) void {
+    const wanted = wide(shape.Precision)
+    var precision = wanted if shape.HasPrecision else 6
+    var number = decimalOf(value)
+    if letter == 102 {
+        number.round(number.place + precision)
+        addFixed(&out, number, precision, shape, shape.Whole)
+        return
+    }
+    if letter == 101 {
+        number.round(precision + 1)
+        addScientific(&out, number, precision, shape, shape.Whole)
+        return
+    }
+    if precision == 0 { precision = 1 }
+    number.round(precision)
+    const power = number.place - 1 if !number.digits.IsEmpty() else 0
+    if number.digits.IsEmpty() { number.place = 1 }
+    var last = precision
+    if !shape.Whole {
+        // Zeros at the end say nothing.
+        last = wide(len(number.digits))
+        while last > 0 && number.at(last - 1) == 48 { last -= 1 }
+        if last == 0 { last = 1 }
+    }
+    if power < -4 || power >= precision {
+        addScientific(&out, number, last - 1, shape, shape.Whole)
+        return
+    }
+    const after = last - 1 - power
+    addFixed(&out, number, after if after > 0 else 0, shape, shape.Whole)
+}
+
+fn addFixed(&out kernel.Block, number decimal, precision i64, shape Shape, point bool) void {
+    var head = kernel.New()
+    if number.place <= 0 || number.digits.IsEmpty() { head.Push(48) } else {
+        for index in 0..number.place { head.Push(number.at(index)) }
+    }
+    if shape.Grouped { AddGrouped(&out, head, shape.Signs) } else { out.Add(head) }
+    if precision > 0 || point { out.Add(shape.Signs.Point) }
+    const none i64 = 0
+    for index in none..precision {
+        // Without digits the number is zero, wherever its point stood.
+        out.Push(48 if number.digits.IsEmpty() else number.at(number.place + index))
+    }
+}
+
+fn addScientific(&out kernel.Block, number decimal, precision i64, shape Shape, point bool) void {
+    const none = number.digits.IsEmpty()
+    out.Push(number.at(0))
+    if precision > 0 || point { out.Add(shape.Signs.Point) }
+    const first i64 = 0
+    for index in first..precision { out.Push(number.at(index + 1)) }
+    out.Push(101)
+    addPower(&out, 0 if none else number.place - 1, 2)
+}
+
+fn addPower(&out kernel.Block, power i64, least usize) void {
+    out.Push(45 if power < 0 else 43)
+    const size = places(count(0 - power if power < 0 else power))
+    if size < 10 && least == 2 { out.Push(48) }
+    out.AddNumber(size, 1)
+}
+
+fn addHexadecimal(&out kernel.Block, value Real, shape Shape) void {
+    var head = value.Digits >> 60
+    var tail = value.Digits & 0xfffffffffffffff
+    var power = value.Power + 60 if value.Digits != 0 else 0
+    var size usize = 15
+    if shape.HasPrecision {
+        if shape.Precision < 15 {
+            const drop = places((15 - shape.Precision) * 4)
+            const one u64 = 1
+            var all = head << (60 - drop) | tail >> drop if drop < 60 else head
+            const rest = tail & ((one << drop) - 1)
+            const middle = one << (drop - 1)
+            if rest > middle || rest == middle && (all & 1) == 1 { all += 1 }
+            const full u64 = 60
+            const kept = full - drop
+            head = all >> kept if kept > 0 else all
+            tail = (all & ((one << kept) - 1)) << drop if kept > 0 else 0
+            if head == 16 {
+                head = 1
+                power += 4
+            }
+        }
+        size = shape.Precision
+    } else {
+        while size > 0 && (tail >> places((15 - size) * 4) & 15) == 0 { size -= 1 }
+    }
+    addHexadecimalDigit(&out, head)
+    if size > 0 || shape.Whole { out.Add(shape.Signs.Point) }
+    for index in 0..size {
+        if index >= 15 { out.Push(48) } else {
+            addHexadecimalDigit(&out, tail >> (places((14 - index) * 4)) & 15)
+        }
+    }
+    out.Push(112)
+    addPower(&out, power, 1)
+}
+
+fn addHexadecimalDigit(&out kernel.Block, value u64) void {
+    const digit = lowByte(value)
+    out.Push(48 + digit if digit < 10 else 87 + digit)
+}
+
+// Adds digits with the sign of the language between the groups.
+fn AddGrouped(&out kernel.Block, digits kernel.Block, signs kernel.Signs) void {
+    if signs.Separator.IsEmpty() || signs.Groups.IsEmpty() {
+        out.Add(digits)
+        return
+    }
+    var breaks = kernel.Zeros(len(digits) + 1)
+    var left = len(digits)
+    var index usize = 0
+    while true {
+        const size = usize.From(signs.Groups[index])
+        // 127 and 255 end the groups.
+        if size == 0 || size >= 127 || left <= size { break }
+        left -= size
+        breaks[left] = 1
+        if index + 1 < len(signs.Groups) { index += 1 }
+    }
+    for at in 0..len(digits) {
+        if breaks[at] == 1 { out.Add(signs.Separator) }
+        out.Push(digits[at])
+    }
+}

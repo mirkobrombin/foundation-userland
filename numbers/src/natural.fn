@@ -1,0 +1,369 @@
+package userland.numbers
+
+import std.array
+import userland.kernel
+
+const half u64 = 0xffffffff
+const billion u64 = 1000000000
+
+// A whole number of any size that is not below zero. The parts have 32 bits each, the lowest comes
+// first and the last is not zero.
+struct Natural {
+    parts array.Array<u64>
+
+    fn IsZero(self) bool { self.parts.IsEmpty() }
+
+    fn Copy(self) Natural {
+        var out = array.New<u64>()
+        for part in self.parts { out.Push(part) }
+        Natural { parts = $out }
+    }
+
+    // How many bits it takes.
+    fn Bits(self) usize {
+        const count = len(self.parts)
+        if count == 0 return 0
+        (count - 1) * 32 + widthOf(self.parts[count - 1])
+    }
+
+    // Whether a bit is one.
+    fn Bit(self, at usize) bool {
+        const index = at / 32
+        if index >= len(self.parts) return false
+        const shift = u64.From(at % 32)
+        (self.parts[index] >> shift & 1) == 1
+    }
+
+    // Whether any bit below a place is one.
+    fn AnyBelow(self, place usize) bool {
+        const whole = place / 32
+        for index in 0..len(self.parts) {
+            if index >= whole {
+                const shift = u64.From(place % 32)
+                const one u64 = 1
+                return index == whole && (self.parts[index] & ((one << shift) - 1)) != 0
+            }
+            if self.parts[index] != 0 return true
+        }
+        false
+    }
+
+    // The value, or nothing when it takes more than 64 bits.
+    fn Small(self) Option<u64> {
+        const count = len(self.parts)
+        if count == 0 return .Some(0)
+        if count == 1 return .Some(self.parts[0])
+        if count == 2 return .Some(self.parts[1] << 32 | self.parts[0])
+        .None
+    }
+
+    // Below zero when this one is smaller, 0 when both are equal.
+    fn Compare(self, other Natural) i32 {
+        const mine = len(self.parts)
+        const theirs = len(other.parts)
+        if mine != theirs return -1 if mine < theirs else 1
+        var at = mine
+        while at > 0 {
+            at -= 1
+            if self.parts[at] != other.parts[at] return -1 if self.parts[at] < other.parts[at] else 1
+        }
+        0
+    }
+
+    // Multiplies by a number of 32 bits and adds another one.
+    fn Grow(&self, by u64, more u64) void {
+        var carry = more
+        for index in 0..len(self.parts) {
+            const value = self.parts[index] * by + carry
+            self.parts[index] = value & half
+            carry = value >> 32
+        }
+        if carry != 0 { self.parts.Push(carry) }
+    }
+
+    // Divides by a number of 32 bits and gives what is left.
+    fn Shrink(&self, by u64) u64 {
+        var rest u64 = 0
+        var at = len(self.parts)
+        while at > 0 {
+            at -= 1
+            const value = rest << 32 | self.parts[at]
+            self.parts[at] = value / by
+            rest = value % by
+        }
+        self.trim()
+        rest
+    }
+
+    fn trim(&self) void {
+        while !self.parts.IsEmpty() && self.parts[len(self.parts) - 1] == 0 { discard self.parts.Pop() }
+    }
+
+    fn Add(self, other Natural) Natural {
+        var out = array.New<u64>()
+        const most = len(self.parts) if len(self.parts) > len(other.parts) else len(other.parts)
+        var carry u64 = 0
+        for index in 0..most {
+            var value = carry
+            if index < len(self.parts) { value += self.parts[index] }
+            if index < len(other.parts) { value += other.parts[index] }
+            out.Push(value & half)
+            carry = value >> 32
+        }
+        if carry != 0 { out.Push(carry) }
+        Natural { parts = $out }
+    }
+
+    // Takes away a number that is not larger than this one.
+    fn Less(self, other Natural) Natural {
+        var out = array.New<u64>()
+        var lent u64 = 0
+        for index in 0..len(self.parts) {
+            var taken = lent
+            if index < len(other.parts) { taken += other.parts[index] }
+            const have = self.parts[index]
+            if have >= taken {
+                out.Push(have - taken)
+                lent = 0
+            } else {
+                out.Push(have + half + 1 - taken)
+                lent = 1
+            }
+        }
+        var result = Natural { parts = $out }
+        result.trim()
+        result
+    }
+
+    fn Times(self, other Natural) Natural {
+        if self.IsZero() || other.IsZero() return Zero()
+        const zero u64 = 0
+        var out = array.New<u64>()
+        for index in 0..len(self.parts) + len(other.parts) { out.Push(zero) }
+        for index in 0..len(self.parts) {
+            var carry u64 = 0
+            const mine = self.parts[index]
+            for place in 0..len(other.parts) {
+                const value = mine * other.parts[place] + out[index + place] + carry
+                out[index + place] = value & half
+                carry = value >> 32
+            }
+            out[index + len(other.parts)] = carry
+        }
+        var result = Natural { parts = $out }
+        result.trim()
+        result
+    }
+
+    // The number times two, as often as it is told.
+    fn Raised(self, bits usize) Natural {
+        if self.IsZero() return Zero()
+        const zero u64 = 0
+        var out = array.New<u64>()
+        for index in 0..bits / 32 { out.Push(zero) }
+        const shift = u64.From(bits % 32)
+        var carry u64 = 0
+        for part in self.parts {
+            const value = part << shift | carry
+            out.Push(value & half)
+            carry = value >> 32
+        }
+        if carry != 0 { out.Push(carry) }
+        Natural { parts = $out }
+    }
+
+    // The number divided by two, as often as it is told, without what is left.
+    fn Lowered(self, bits usize) Natural {
+        const whole = bits / 32
+        const shift = u64.From(bits % 32)
+        const full u64 = 32
+        var out = array.New<u64>()
+        for index in whole..len(self.parts) {
+            var value = self.parts[index] >> shift
+            if shift > 0 && index + 1 < len(self.parts) {
+                value = value | self.parts[index + 1] << (full - shift) & half
+            }
+            out.Push(value)
+        }
+        var result = Natural { parts = $out }
+        result.trim()
+        result
+    }
+
+    // Divides by a number that is not zero.
+    fn Over(self, other Natural) Share {
+        if self.Compare(other) < 0 return Share { Count = Zero() Rest = self.Copy() }
+        const size = len(other.parts)
+        if size == 1 {
+            var count = self.Copy()
+            const rest = count.Shrink(other.parts[0])
+            return Share { Count = $count Rest = FromNumber(rest) }
+        }
+        // Both grow until the highest bit of the divisor is one. Then a guess from the first two parts
+        // is at most two too large.
+        const full usize = 32
+        const shift = full - widthOf(other.parts[size - 1])
+        const by = other.Raised(shift)
+        var rest = self.Raised(shift)
+        const zero u64 = 0
+        while len(rest.parts) <= len(self.parts) { rest.parts.Push(zero) }
+        const top = by.parts[size - 1]
+        const next = by.parts[size - 2]
+        const steps = len(rest.parts) - size
+        var count = array.New<u64>()
+        for index in 0..steps { count.Push(zero) }
+        var at = steps
+        while at > 0 {
+            at -= 1
+            const head = rest.parts[at + size] << 32 | rest.parts[at + size - 1]
+            var guess = head / top
+            var left = head % top
+            while guess > half || guess * next > (left << 32 | rest.parts[at + size - 2]) {
+                guess -= 1
+                left += top
+                if left > half { break }
+            }
+            if rest.takeAway(by, guess, at) {
+                guess -= 1
+                rest.giveBack(by, at)
+            }
+            count[at] = guess
+        }
+        var whole = Natural { parts = $count }
+        whole.trim()
+        rest.trim()
+        Share { Count = $whole Rest = rest.Lowered(shift) }
+    }
+
+    // Takes another number away several times, from one part on. It is true when that was too much.
+    fn takeAway(&self, by Natural, times u64, from usize) bool {
+        var carry u64 = 0
+        var lent u64 = 0
+        for index in 0..len(by.parts) + 1 {
+            var taken = carry
+            if index < len(by.parts) { taken += by.parts[index] * times }
+            carry = taken >> 32
+            const low = (taken & half) + lent
+            const have = self.parts[from + index]
+            if have >= low {
+                self.parts[from + index] = have - low
+                lent = 0
+            } else {
+                self.parts[from + index] = have + half + 1 - low
+                lent = 1
+            }
+        }
+        lent == 1
+    }
+
+    fn giveBack(&self, by Natural, from usize) void {
+        var carry u64 = 0
+        for index in 0..len(by.parts) + 1 {
+            var value = self.parts[from + index] + carry
+            if index < len(by.parts) { value += by.parts[index] }
+            self.parts[from + index] = value & half
+            carry = value >> 32
+        }
+    }
+
+    // Adds the decimal digits to a text.
+    fn AddDigits(self, &out kernel.Block) void {
+        if self.IsZero() {
+            out.Push(48)
+            return
+        }
+        var left = self.Copy()
+        var groups = array.New<u64>()
+        while !left.IsZero() { groups.Push(left.Shrink(billion)) }
+        var at = len(groups)
+        const first = at
+        while at > 0 {
+            at -= 1
+            if at + 1 == first { out.AddNumber(groups[at], 1) } else { addNine(&out, groups[at]) }
+        }
+    }
+}
+
+// The result of a division.
+struct Share {
+    Count Natural
+    Rest Natural
+}
+
+fn widthOf(value u64) usize {
+    var bits usize = 0
+    var left = value
+    while left != 0 {
+        left = left >> 1
+        bits += 1
+    }
+    bits
+}
+
+fn lowByte(value u64) u8 {
+    const byte = u8.From(value & 255) else { return 0 }
+    byte
+}
+
+fn count(value i64) usize {
+    const size = usize.From(value) else { return 0 }
+    size
+}
+
+fn wide(value usize) i64 {
+    const size = i64.From(value) else { return 0 }
+    size
+}
+
+fn places(value usize) u64 { u64.From(value) }
+
+fn addNine(&out kernel.Block, value u64) void {
+    var unit = billion / 10
+    var left = value
+    while unit > 0 {
+        out.Push(48 + lowByte(left / unit))
+        left = left % unit
+        unit = unit / 10
+    }
+}
+
+fn Zero() Natural { Natural { parts = array.New<u64>() } }
+
+fn FromNumber(value u64) Natural {
+    var parts = array.New<u64>()
+    if value != 0 { parts.Push(value & half) }
+    if value > half { parts.Push(value >> 32) }
+    Natural { parts = $parts }
+}
+
+// Reads decimal digits, and nothing else may be there.
+fn FromDigits(text kernel.Block, from usize, to usize) Natural {
+    var out = Zero()
+    var at = from
+    while at < to {
+        const end = at + 9 if to - at > 9 else to
+        var unit u64 = 1
+        var value u64 = 0
+        while at < end {
+            value = value * 10 + u64.From(text[at] - 48)
+            unit = unit * 10
+            at += 1
+        }
+        out.Grow(unit, value)
+    }
+    out.trim()
+    out
+}
+
+// A number times itself, as often as it is told.
+fn Power(value u64, times usize) Natural {
+    var out = FromNumber(1)
+    var base = FromNumber(value)
+    var left = times
+    while left > 0 {
+        if left % 2 == 1 { out = out.Times(base) }
+        left = left / 2
+        if left > 0 { base = base.Times(base) }
+    }
+    out
+}

@@ -1,0 +1,237 @@
+package userland.kernel
+
+import std.array
+
+extern c var environment **const u8 as environ
+extern c fn divide() i32 as fork
+
+// All variables of the environment, each as NAME=VALUE.
+fn Environment() array.Array<Block> {
+    var all = array.New<Block>()
+    // SAFETY: abi: the list ends in a null, and each of its texts in a zero.
+    unsafe {
+        var at = environment
+        if isNull(at) return all
+        while !isNull(*at) {
+            all.Push($textAt(*at))
+            at = at + 1
+        }
+    }
+    all
+}
+
+// Makes a copy of this process. It is 0 in the copy, and the number of the copy in this one.
+fn Fork() Result<i32, i32> {
+    // SAFETY: abi: only numbers cross. The copy has this thread and no other, and the C library keeps
+    // its memory in order for it.
+    unsafe {
+        const process = divide()
+        if process < 0 return .Err(Again)
+        return .Ok(process)
+    }
+}
+
+// Ends the process at once.
+fn Exit(code i32) void {
+    // SAFETY: abi: only a number crosses.
+    unsafe { discard syscall("exit_group", code) }
+    panic("the process did not end")
+}
+
+// Waits for the end of a process. The code is the one a shell shows: 128 and more for a signal.
+fn Wait(process i32) i32 {
+    var state i32 = 0
+    while true {
+        // SAFETY: abi: the number of the state is written before the call returns.
+        const result = waited(process, &state)
+        match result {
+            Ok(_): { return state >> 8 & 255 if (state & 127) == 0 else 128 + (state & 127) }
+            Err(code): { if code != Interrupted return 127 }
+        }
+    }
+    127
+}
+
+// Waits for the end of a process. Without a signal that ended it the second number is 0.
+fn WaitFor(process i32) Ending {
+    var state i32 = 0
+    while true {
+        match waited(process, &state) {
+            Ok(_): { return Ending { Code = state >> 8 & 255 Signal = state & 127 } }
+            Err(code): { if code != Interrupted return Ending { Code = 127 Signal = 0 } }
+        }
+    }
+    Ending { Code = 127 Signal = 0 }
+}
+
+struct Ending {
+    Code i32
+    Signal i32
+}
+
+// The two ends of a pipe: what is written to one comes out of the other.
+struct Ends {
+    From i32
+    To i32
+}
+
+// Makes a pipe that programs started later do not see.
+fn MakePipe() Result<Ends, i32> {
+    var both u64 = 0
+    // SAFETY: bounds: two numbers of four bytes are written.
+    unsafe { const done = outcome(syscall("pipe2", addressOf(both), CloseOnRun)) else code { return .Err(code) } }
+    const from = i32.From(both & 0xffffffff) else 0
+    const to = i32.From(both >> 32) else 0
+    .Ok(Ends { From = from To = to })
+}
+
+// Puts a program in the place of this process. It comes back only with the number of an error.
+fn Execute(path Block, words array.Array<Block>, variables array.Array<Block>) i32 {
+    const named = ended(path)
+    const first = joinEnded(words)
+    const second = joinEnded(variables)
+    // SAFETY: abi: every text ends in a zero, both lists end in a null, and all of them stay until the
+    // call fails.
+    unsafe {
+        const one = pointersTo(first, len(words))
+        const other = pointersTo(second, len(variables))
+        match outcome(syscall("execve", named.items, addressOf(one[0]), addressOf(other[0]))) {
+            Ok(_): { return 0 }
+            Err(code): { return code }
+        }
+    }
+}
+
+fn joinEnded(texts array.Array<Block>) Block {
+    var out = New()
+    for one in texts {
+        out.Add(one)
+        out.Push(0)
+    }
+    out
+}
+
+// The places where texts that follow each other start, and a null.
+fn pointersTo(texts Block, count usize) array.Array<*const u8> {
+    var all = array.New<*const u8>()
+    var at usize = 0
+    for index in 0..count {
+        // SAFETY: bounds: there are as many zeros in the block as texts.
+        unsafe { all.Push(texts.items + at) }
+        at = Find(texts, at, len(texts), 0) + 1
+    }
+    // SAFETY: abi: a null ends the list.
+    unsafe { all.Push(null<*const u8>()) }
+    all
+}
+
+// Gives a file another number, such as 0 for the input.
+fn Duplicate(file i32, to i32) Result<void, i32> {
+    if file == to return .Ok
+    // SAFETY: abi: only numbers cross.
+    unsafe { return quiet(outcome(syscall("dup3", file, to, 0))) }
+}
+
+// Gives an open file a second number, from 3 on, that programs started later do not see.
+fn Aside(file i32) Result<i32, i32> {
+    // SAFETY: abi: only numbers cross. 1030 copies the number and closes the copy when a program starts.
+    unsafe {
+        const got = outcome(syscall("fcntl", file, 1030, 3)) else code { return .Err(code) }
+        const number = i32.From(got) else { return .Err(Invalid) }
+        return .Ok(number)
+    }
+}
+
+// Makes a folder the one that names start from in this process.
+fn GoTo(name Block) Result<void, i32> {
+    const path = ended(name)
+    // SAFETY: abi: the name ends in a zero.
+    unsafe { return quiet(outcome(syscall("chdir", path.items))) }
+}
+
+fn GoToFile(folder i32) Result<void, i32> {
+    // SAFETY: abi: only a number crosses.
+    unsafe { return quiet(outcome(syscall("fchdir", folder))) }
+}
+
+// The path of an open folder, or of the one that names start from.
+fn FolderPath(folder i32) Result<Block, i32> {
+    if folder != Here return linkOf(folder)
+    var room = Zeros(4096)
+    // SAFETY: bounds: the system writes at most as many bytes as it is told.
+    unsafe {
+        const size = outcome(syscall("getcwd", room.items, len(room))) else code { return .Err(code) }
+        room.Truncate(size - 1)
+    }
+    // A folder that this process cannot reach has a path that starts with a note.
+    if len(room) == 0 || room[0] != 47 return .Err(NoEntry)
+    .Ok(room)
+}
+
+// How nice this process is, from -20 to 19.
+fn Niceness() i32 {
+    // SAFETY: abi: only numbers cross. The system gives 20 minus the value.
+    const got = priority() else { return 0 }
+    const value = i32.From(got) else { return 0 }
+    20 - value
+}
+
+fn SetNiceness(value i32) Result<void, i32> {
+    // SAFETY: abi: only numbers cross.
+    unsafe { return quiet(outcome(syscall("setpriority", 0, 0, value))) }
+}
+
+// What a signal does.
+const UsualSignal usize = 0
+const IgnoreSignal usize = 1
+
+const HangUp i32 = 1
+const Interrupt i32 = 2
+const BrokenPipe i32 = 13
+
+// The rule for a signal is four numbers of eight bytes: what it does, how, where it goes back to and which
+// signals wait meanwhile.
+// Lets a signal do what it usually does, or nothing.
+fn SetSignal(number i32, does usize) Result<void, i32> {
+    const now [4]usize = [does, 0, 0, 0]
+    // SAFETY: abi: this is the form of the system, whose set of signals has 8 bytes.
+    unsafe { return quiet(outcome(syscall("rt_sigaction", number, addressOf(now[0]), null<*void>(), 8))) }
+}
+
+fn IsIgnored(number i32) bool {
+    var now [4]usize = [0; 4]
+    // SAFETY: abi: this is the form of the system, whose set of signals has 8 bytes.
+    unsafe { if syscall("rt_sigaction", number, null<*void>(), addressOf(now[0]), 8) < 0 return false }
+    now[0] == IgnoreSignal
+}
+
+// The signals that wait, one bit for each. The first bit is signal 1.
+fn Blocked() u64 {
+    var set u64 = 0
+    // SAFETY: abi: a set of signals has 8 bytes.
+    unsafe { discard syscall("rt_sigprocmask", 0, null<*void>(), addressOf(set), 8) }
+    set
+}
+
+fn SetBlocked(set u64) void {
+    // SAFETY: abi: a set of signals has 8 bytes, and 2 puts it in the place of the old one.
+    unsafe { discard syscall("rt_sigprocmask", 2, addressOf(set), null<*void>(), 8) }
+}
+
+// Where an open file is, as the system knows it.
+fn linkOf(file i32) Result<Block, i32> {
+    const number = u64.From(file) else { return .Err(BadFile) }
+    var name = FromText("/proc/self/fd/")
+    name.AddNumber(number, 1)
+    LinkTarget(Here, name)
+}
+
+fn waited(process i32, &state i32) Result<usize, i32> {
+    // SAFETY: abi: the state is one number of four bytes, and nobody asks for the use of the machine.
+    unsafe { return outcome(syscall("wait4", process, addressOf(state), 0, null<*void>())) }
+}
+
+fn priority() Result<usize, i32> {
+    // SAFETY: abi: only numbers cross.
+    unsafe { return outcome(syscall("getpriority", 0, 0)) }
+}

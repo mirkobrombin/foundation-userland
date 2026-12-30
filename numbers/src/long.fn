@@ -1,0 +1,282 @@
+package userland.numbers
+
+import std.array
+import std.bits
+import userland.kernel
+
+// Numbers with 64 bits of digits reach from about ten to the -4951 to ten to the 4932. To count their digits one
+// by one is slow, so that this way multiplies them with a power of ten of 192 bits. What is cut off is far smaller
+// than the last digit, and where it could matter the caller is told to take the exact way.
+
+// Three words, the high one first. What they count is said by who uses them.
+struct triple {
+    high u64
+    middle u64
+    low u64
+}
+
+// Digits with the highest bit set, times two to the power.
+struct longTen {
+    digits triple
+    power i64
+}
+
+const longFirst i64 = -4925
+const longBits i64 = 64
+const longLast i64 = 4980
+const longSteps usize = 13
+// The digits before the point after a number was moved.
+const longDigits i64 = 21
+const highest u64 = 0x8000000000000000
+
+// Powers of ten, each made when it is asked for the first time.
+struct longTens {
+    // Five to the powers 1, 2, 4 and so on, and the same powers of a fifth.
+    up array.Array<longTen>
+    down array.Array<longTen>
+    words array.Array<u64>
+    powers array.Array<i64>
+}
+
+fn newLongTens() longTens {
+    longTens { up = array.New<longTen>() down = array.New<longTen>() words = array.New<u64>() powers = array.New<i64>() }
+}
+
+methods longTens {
+    fn prepare(&self) void {
+        var five = longTen { digits = triple { high = 0xa000000000000000 middle = 0 low = 0 } power = -189 }
+        const part u64 = 0xcccccccccccccccc
+        var fifth = longTen { digits = triple { high = part middle = part low = part + 1 } power = -194 }
+        for step in 0..longSteps {
+            self.up.Push(five)
+            self.down.Push(fifth)
+            five = five.times(five)
+            fifth = fifth.times(fifth)
+        }
+        const all = count(longLast - longFirst + 1)
+        for index in 0..all * 3 { self.words.Push(0) }
+        for index in 0..all { self.powers.Push(0) }
+    }
+
+    fn at(&self, power i64) longTen {
+        if self.powers.IsEmpty() { self.prepare() }
+        const index = count(power - longFirst)
+        if self.words[index * 3] != 0 {
+            const digits = triple { high = self.words[index * 3] middle = self.words[index * 3 + 1] low = self.words[index * 3 + 2] }
+            return longTen { digits = digits power = self.powers[index] }
+        }
+        var made = longTen { digits = triple { high = highest middle = 0 low = 0 } power = -191 }
+        var left = count(power if power >= 0 else 0 - power)
+        var step usize = 0
+        while left > 0 {
+            if (left & 1) == 1 { made = made.times(self.up[step] if power >= 0 else self.down[step]) }
+            left = left >> 1
+            step += 1
+        }
+        made.power += power
+        self.words[index * 3] = made.digits.high
+        self.words[index * 3 + 1] = made.digits.middle
+        self.words[index * 3 + 2] = made.digits.low
+        self.powers[index] = made.power
+        made
+    }
+}
+
+// Adds a product to three words of which the high one takes what is carried.
+fn addWide(&to triple, value bits.Wide) void {
+    to.low = bits.Add(to.low, value.Low)
+    const first u64 = 1 if to.low < value.Low else 0
+    // A high part is never all ones, so this fits.
+    const high = value.High + first
+    to.middle = bits.Add(to.middle, high)
+    if to.middle < high { to.high += 1 }
+}
+
+// The next word of a sum, which is moved down by one.
+fn nextWord(&sum triple) u64 {
+    const word = sum.low
+    sum.low = sum.middle
+    sum.middle = sum.high
+    sum.high = 0
+    word
+}
+
+methods longTen {
+    fn times(self, other longTen) longTen {
+        const a = self.digits
+        const b = other.digits
+        var sum = triple { high = 0 middle = 0 low = 0 }
+        addWide(&sum, bits.MulWide(a.low, b.low))
+        discard nextWord(&sum)
+        addWide(&sum, bits.MulWide(a.low, b.middle))
+        addWide(&sum, bits.MulWide(a.middle, b.low))
+        discard nextWord(&sum)
+        addWide(&sum, bits.MulWide(a.low, b.high))
+        addWide(&sum, bits.MulWide(a.middle, b.middle))
+        addWide(&sum, bits.MulWide(a.high, b.low))
+        const under = nextWord(&sum)
+        addWide(&sum, bits.MulWide(a.middle, b.high))
+        addWide(&sum, bits.MulWide(a.high, b.middle))
+        const low = nextWord(&sum)
+        addWide(&sum, bits.MulWide(a.high, b.high))
+        const middle = nextWord(&sum)
+        const high = nextWord(&sum)
+        const power = self.power + other.power + 192
+        if high >= highest return longTen { digits = triple { high = high middle = middle low = low } power = power }
+        const digits = triple { high = leftOf(high, 1) | middle >> 63 middle = leftOf(middle, 1) | low >> 63 low = leftOf(low, 1) | under >> 63 }
+        longTen { digits = digits power = power - 1 }
+    }
+}
+
+// Four words moved to the right by some bits, where the highest of the four has to become empty.
+fn moved(top u64, digits triple, by i64) triple {
+    var a = top
+    var b = digits.high
+    var c = digits.middle
+    var d = digits.low
+    var left = by
+    while left >= 64 {
+        d = c
+        c = b
+        b = a
+        a = 0
+        left -= 64
+    }
+    if left <= 0 return triple { high = b middle = c low = d }
+    const down = places(count(left))
+    const all u64 = 64
+    const back = all - down
+    triple { high = b >> down | leftOf(a, back) middle = c >> down | leftOf(b, back) low = d >> down | leftOf(c, back) }
+}
+
+methods triple {
+    fn copy(self) triple { triple { high = self.high middle = self.middle low = self.low } }
+
+    fn below(self, other triple) bool {
+        if self.high != other.high return self.high < other.high
+        if self.middle != other.middle return self.middle < other.middle
+        self.low < other.low
+    }
+
+    fn less(self, other triple) triple {
+        const low = bits.Sub(self.low, other.low)
+        const first u64 = 1 if self.low < other.low else 0
+        const half = bits.Sub(self.middle, other.middle)
+        const second u64 = 1 if self.middle < other.middle || half < first else 0
+        triple { high = bits.Sub(bits.Sub(self.high, other.high), second) middle = bits.Sub(half, first) low = low }
+    }
+
+    fn halved(self) triple {
+        triple { high = self.high >> 1 middle = self.middle >> 1 | leftOf(self.high, 63) low = self.low >> 1 | leftOf(self.middle, 63) }
+    }
+
+    // Whether two numbers are so close that what was cut off could change their order.
+    fn near(self, other triple) bool {
+        const away = other.less(self.copy()) if self.below(other) else self.less(other)
+        away.high == 0 && away.middle == 0 && away.low < 64
+    }
+}
+
+// Ten to a small power, as whole number behind which 64 bits stand for parts.
+fn tenTriple(power usize) triple {
+    var low u64 = 1
+    var high u64 = 0
+    for step in 0..power {
+        const grown = bits.MulWide(low, 10)
+        high = high * 10 + grown.High
+        low = grown.Low
+    }
+    triple { high = high middle = low low = 0 }
+}
+
+methods Shower {
+    // Adds a number with 64 bits of digits. False when only the exact way can tell its digits.
+    fn addLong(&self, &out kernel.Block, one apart, longest bool) bool {
+        const small = one.digits < highest
+        const size = longBits - signed(bits.LeadingZeros(one.digits))
+        // The number of digits before the point, or one less.
+        const scaled = (one.power + size - 1) * 78913
+        var place = scaled / 262144 + 1 if scaled >= 0 else 1 - (262143 - scaled) / 262144
+        var whole = triple { high = 0 middle = 0 low = 0 }
+        var half = whole
+        const most = tenTriple(21)
+        while true {
+            const ten = self.long.at(longDigits - place)
+            const nothing i64 = 0
+            const move = nothing - one.power - ten.power - longBits
+            var sum = triple { high = 0 middle = 0 low = 0 }
+            addWide(&sum, bits.MulWide(one.digits, ten.digits.low))
+            const last = nextWord(&sum)
+            addWide(&sum, bits.MulWide(one.digits, ten.digits.middle))
+            const next = nextWord(&sum)
+            addWide(&sum, bits.MulWide(one.digits, ten.digits.high))
+            const upper = nextWord(&sum)
+            whole = moved(sum.low, triple { high = upper middle = next low = last }, move)
+            half = moved(0, ten.digits, move + 1)
+            if whole.below(most) { break }
+            place += 1
+        }
+        const share = bits.DivWide(whole.high, whole.middle, 1000000000000000000)
+        var digits = kernel.New()
+        addFilled(&digits, share.Quotient, 3)
+        addFilled(&digits, share.Rest, 18)
+        var wanted usize = 1 if small else 18
+        if longest { wanted = 21 }
+        while wanted <= 21 {
+            // What is left when only so many digits are kept, and what is missing to the next number above.
+            const unit = tenTriple(21 - wanted)
+            var rest = triple { high = 0 middle = 0 low = whole.low }
+            for index in wanted..21 {
+                const grown = bits.MulWide(rest.middle, 10)
+                rest.high = rest.high * 10 + grown.High
+                rest.middle = bits.Add(grown.Low, u64.From(digits[index] - 48))
+                if rest.middle < grown.Low { rest.high += 1 }
+            }
+            const other = unit.less(rest)
+            if rest.near(other) return false
+            const up = other.below(rest)
+            const away = other if up else rest
+            // The number below a power of two is nearer than the one above.
+            const room = half.halved() if !up && one.digits == highest && one.power > lowest else half
+            if wanted < 21 {
+                if away.near(room) return false
+                if !away.below(room) {
+                    wanted += 1
+                    continue
+                }
+            }
+            digits.Truncate(wanted)
+            if up { place += raised(&digits) }
+            addShown(&out, &digits, place, wide(wanted))
+            return true
+        }
+        false
+    }
+}
+
+// Adds one to the last digit. The result is 1 when there is a digit more before the point.
+fn raised(&digits kernel.Block) i64 {
+    var at = len(digits)
+    while at > 0 && digits[at - 1] == 57 {
+        at -= 1
+        digits[at] = 48
+    }
+    if at > 0 {
+        digits[at - 1] = digits[at - 1] + 1
+        return 0
+    }
+    digits[0] = 49
+    1
+}
+
+fn addFilled(&out kernel.Block, value u64, size usize) void {
+    const from = len(out)
+    AddMany(&out, 48, size)
+    var left = value
+    var at = from + size
+    while at > from {
+        at -= 1
+        out[at] = 48 + lowByte(left % 10)
+        left = left / 10
+    }
+}

@@ -180,3 +180,44 @@ fn OpenCollation() Collation {
         }
     }
 }
+
+// The signs of a language inside numbers.
+struct Signs {
+    Point Block
+    Separator Block
+    // How many digits stand between two separators, from the right. The last count goes on.
+    Groups Block
+
+    fn Copy(self) Signs {
+        Signs { Point = self.Point.Copy() Separator = self.Separator.Copy() Groups = self.Groups.Copy() }
+    }
+}
+
+fn PlainSigns() Signs { Signs { Point = FromText(".") Separator = New() Groups = New() } }
+
+// The signs that the environment asks for.
+fn NumberSigns() Signs {
+    if isBare(["LC_ALL", "LC_NUMERIC", "LANG"]) return PlainSigns()
+    // SAFETY: abi: 2 is the mask of numbers. The texts end in a zero, and are copied before the language
+    // is closed.
+    unsafe {
+        const handle = openLanguage(2, cString(""), null<*void>())
+        if isNull(handle) return PlainSigns()
+        const signs = Signs {
+            Point = textAt(languageItem(65536, handle)) Separator = textAt(languageItem(65537, handle))
+            Groups = textAt(languageItem(65538, handle))
+        }
+        closeLanguage(handle)
+        return signs
+    }
+}
+
+methods Collation {
+    // Compares two whole words.
+    fn Order(self, a Block, b Block) i32 {
+        if self.Plain return Compare(a, 0, len(a), b, 0, len(b))
+        var left = New()
+        var right = New()
+        self.Compare(a, 0, len(a), b, 0, len(b), &left, &right)
+    }
+}

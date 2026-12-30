@@ -25,6 +25,17 @@ struct Writer {
         }
         self.Held.Clear()
     }
+
+    // Writes something large at once, after what is held.
+    fn Send(&self, block kernel.Block) void {
+        self.Flush()
+        self.Total += u64.From(len(block))
+        if self.Failed != 0 return
+        match kernel.Write(self.file, block, 0, len(block)) {
+            Ok: {}
+            Err(code): { self.Failed = code }
+        }
+    }
 }
 
 fn NewWriter(file i32) Writer { Writer { file = file Held = kernel.New() Failed = 0 Total = 0 } }

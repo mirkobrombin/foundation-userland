@@ -124,10 +124,13 @@ fn Clone(to i32, from i32) Result<void, i32> {
 }
 
 // Whether this user may write a file by its name, with the rights the process has now.
-fn MayWrite(folder i32, name Block) bool {
+fn MayWrite(folder i32, name Block) bool { May(folder, name, 2) }
+
+// Whether this process may read (4), write (2) or run (1) a file.
+fn May(folder i32, name Block, what i32) bool {
     const path = ended(name)
-    // SAFETY: abi: the name ends in a zero.
-    unsafe { return syscall("faccessat2", folder, path.items, 2, 0x200) == 0 }
+    // SAFETY: abi: the name ends in a zero. 0x200 asks for the rights the process has now.
+    unsafe { return syscall("faccessat2", folder, path.items, what, 0x200) == 0 }
 }
 
 fn IsRoot() bool { Me() == 0 }

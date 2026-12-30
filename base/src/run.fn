@@ -1,0 +1,89 @@
+package userland.base
+
+import std.array
+import userland.kernel
+
+const notFolder i32 = 20
+const noProgramForm i32 = 8
+const missingDevice i32 = 19
+const staleFile i32 = 116
+const tooLate i32 = 110
+
+methods Call {
+    // Leaves this process alone when it belongs to somebody else, such as a shell: a copy of the process
+    // goes on, and this one gets the exit code of the copy. Without a value the caller goes on.
+    fn Apart(&self) Option<i32> {
+        if self.Alone return .None
+        self.FlushLines()
+        const process = kernel.Fork() else {
+            self.WarnText("cannot start a process")
+            return .Some(125)
+        }
+        if process > 0 return .Some(kernel.Wait(process))
+        self.copied = true
+        // The copy is a process like any other, with its files in their places.
+        const input = self.In
+        const output = self.Out
+        const errors = self.Err
+        discard kernel.Duplicate(input, 0)
+        discard kernel.Duplicate(output, 1)
+        discard kernel.Duplicate(errors, 2)
+        if self.Folder != kernel.Here { discard kernel.GoToFile(self.Folder) }
+        self.In = 0
+        self.Out = 1
+        self.Err = 2
+        self.Folder = kernel.Here
+        .None
+    }
+
+    // Ends what Apart began, for a command that could not start its program.
+    fn Leave(&self, code i32) i32 {
+        self.FlushLines()
+        if self.copied { kernel.Exit(code) }
+        code
+    }
+}
+
+// Puts a program in the place of this process, and looks for it as a shell does. It comes back only when
+// that failed, with the number of the error. The first word is the name that the program sees.
+fn Launch(name kernel.Block, words array.Array<kernel.Block>, variables array.Array<kernel.Block>) i32 {
+    if name.IsEmpty() return kernel.NoEntry
+    if kernel.Find(name, 0, len(name), 47) < len(name) return launched(name, words, variables)
+    var folders = kernel.FromText("/bin:/usr/bin")
+    const path = kernel.FromText("PATH=")
+    for variable in variables {
+        if len(variable) >= 5 && kernel.Compare(variable, 0, 5, path, 0, 5) == 0 {
+            folders = variable.Part(5, len(variable))
+            break
+        }
+    }
+    var denied = false
+    var last = kernel.NoEntry
+    var at usize = 0
+    while at <= len(folders) {
+        const end = kernel.Find(folders, at, len(folders), 58)
+        var file = folders.Part(at, end)
+        if !file.IsEmpty() { file.Push(47) }
+        file.Add(name)
+        const code = launched(file, words, variables)
+        const next = code == kernel.NoEntry || code == notFolder || code == missingDevice || code == staleFile ||
+            code == tooLate
+        if code == kernel.Denied { denied = true } else {
+            if !next return code
+            last = code
+        }
+        at = end + 1
+    }
+    kernel.Denied if denied else last
+}
+
+fn launched(file kernel.Block, words array.Array<kernel.Block>, variables array.Array<kernel.Block>) i32 {
+    const code = kernel.Execute(file, words, variables)
+    if code != noProgramForm return code
+    // A script without a first line that names its shell.
+    var script = array.New<kernel.Block>()
+    script.Push($kernel.FromText("/bin/sh"))
+    script.Push($file.Copy())
+    for index in 1..len(words) { script.Push($words[index].Copy()) }
+    kernel.Execute(kernel.FromText("/bin/sh"), script, variables)
+}

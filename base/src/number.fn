@@ -1,0 +1,33 @@
+package userland.base
+
+import userland.kernel
+
+// A whole number as people write it. Its sign is apart, and a number that is too large becomes the largest
+// one.
+struct Whole {
+    Value u64
+    Below bool
+    Large bool
+}
+
+// Reads a whole number that fills the text. Spaces may stand before it.
+fn WholeNumber(text kernel.Block) Option<Whole> {
+    var at usize = 0
+    while at < len(text) && (text[at] == 32 || text[at] >= 9 && text[at] <= 13) { at += 1 }
+    var below = false
+    if at < len(text) && (text[at] == 43 || text[at] == 45) {
+        below = text[at] == 45
+        at += 1
+    }
+    if at == len(text) return .None
+    var value u64 = 0
+    var large = false
+    while at < len(text) {
+        if text[at] < 48 || text[at] > 57 return .None
+        const digit = u64.From(text[at] - 48)
+        if value > 1844674407370955161 || value == 1844674407370955161 && digit > 5 { large = true }
+        if !large { value = value * 10 + digit }
+        at += 1
+    }
+    .Some(Whole { Value = 0xffffffffffffffff if large else value Below = below Large = large })
+}

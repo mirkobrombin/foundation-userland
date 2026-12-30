@@ -1,0 +1,117 @@
+package userland.kernel
+
+// Fields of the same width for each byte, made ready so that a file is shown fast.
+struct ByteFields {
+    // How many bytes a field has, 8 at most.
+    width usize
+    // For each byte its field, in eight bytes.
+    cells Block
+}
+
+// Takes a block with 256 fields of this width, one behind the other.
+fn NewByteFields(all Block, width usize) ByteFields {
+    if width == 0 || width > 8 || len(all) != width * 256 { panic("wrong fields") }
+    var cells = WithRoom(2048)
+    const last usize = 256
+    for byte in 0..last {
+        cells.AddPart(all, byte * width, byte * width + width)
+        for step in width..8 { cells.Push(32) }
+    }
+    ByteFields { width = width cells = $cells }
+}
+
+fn NoFields() ByteFields { ByteFields { width = 1 cells = New() } }
+
+methods Block {
+    // Adds the fields of a range of bytes.
+    fn AddFields(&self, from Block, start usize, end usize, fields ByteFields) void {
+        if start > end || end > from.count || fields.cells.count != 2048 { panic("range outside the block") }
+        const count = end - start
+        self.Reserve(count * fields.width + 8)
+        // SAFETY: bounds: a byte finds its eight bytes in the 2048 of the table. Each write puts down eight and
+        // keeps the width, and there is room for eight more.
+        unsafe {
+            const source = from.items + start
+            const target = self.items + self.count
+            for index in 0..count {
+                const cell = pointerCast<*const u64>(fields.cells.items + usize.From(*(source + index)) * 8)
+                *pointerCast<*u64>(target + index * fields.width) = *cell
+            }
+        }
+        self.count += count * fields.width
+    }
+
+    // Adds the lowest digits of a number whose base is two to the power of `bits`.
+    fn AddLowDigits(&self, value u64, digits usize, bits u32) void {
+        self.Reserve(digits)
+        var left = value
+        const by = u64.From(bits)
+        const unit u64 = 1
+        const mask = (unit << by) - 1
+        // SAFETY: bounds: there is room for the digits, and each place is behind the count.
+        unsafe {
+            const target = self.items + self.count
+            var at = digits
+            while at > 0 {
+                at -= 1
+                const digit = u8.From(left & mask) else 0
+                *(target + at) = digit + 48 if digit < 10 else digit + 87
+                left = left >> by
+            }
+        }
+        self.count += digits
+    }
+
+    // Adds a number at the right end of a place of `width` bytes. It takes more when it has more digits.
+    fn AddRight(&self, value u64, minus bool, width usize) void {
+        const most = width if width > 21 else 21
+        self.Reserve(most)
+        var digits usize = 1
+        var over = value / 10
+        while over > 0 {
+            digits += 1
+            over = over / 10
+        }
+        if minus { digits += 1 }
+        const size = digits if digits > width else width
+        // SAFETY: bounds: the size is 21 or the width at most, and there is room for both.
+        unsafe {
+            const target = self.items + self.count
+            var at = size
+            var left = value
+            while true {
+                at -= 1
+                const digit = u8.From(left % 10) else 0
+                *(target + at) = digit + 48
+                left = left / 10
+                if left == 0 { break }
+            }
+            if minus {
+                at -= 1
+                *(target + at) = 45
+            }
+            while at > 0 {
+                at -= 1
+                *(target + at) = 32
+            }
+        }
+        self.count += size
+    }
+
+    // Adds the same byte again and again.
+    fn AddRun(&self, byte u8, times usize) void {
+        self.Reserve(times)
+        for step in 0..times { self.Push(byte) }
+    }
+}
+
+// Up to eight bytes of a block as a number whose first byte is the lowest, or the highest when `large` is set.
+fn NumberAt(values Block, at usize, size usize, large bool) u64 {
+    if size > 8 || at + size > len(values) { panic("range outside the block") }
+    var value u64 = 0
+    for step in 0..size {
+        const place = at + step if large else at + size - 1 - step
+        value = value << 8 | u64.From(values[place])
+    }
+    value
+}

@@ -1,0 +1,31 @@
+package userland.numbers
+
+import userland.kernel
+
+// The seconds that a word like 1.5 or 2m stands for, or nothing when it is no time.
+fn ReadTime(word kernel.Block) Option<Real> {
+    const read = ReadNumber(word, 0)
+    if read.End == 0 || !read.Value.IsNumber() || read.Value.Minus && !read.Value.IsZero() return .None
+    var unit u64 = 1
+    if read.End < len(word) {
+        if read.End + 1 != len(word) return .None
+        match word[read.End] {
+            115: {}
+            109: { unit = 60 }
+            104: { unit = 3600 }
+            100: { unit = 86400 }
+            _: { return .None }
+        }
+    }
+    .Some(read.Value.Times(RealOf(unit)))
+}
+
+// Reads a number with the point of the language or, when that reads more, with a plain one.
+fn ReadNumber(word kernel.Block, from usize) Reading {
+    const signs = kernel.NumberSigns()
+    const first = ReadReal(word, from, len(word), signs.Point)
+    if first.End == len(word) return first
+    const second = ReadReal(word, from, len(word), kernel.FromText("."))
+    if second.End > first.End return second
+    first
+}

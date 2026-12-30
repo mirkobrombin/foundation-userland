@@ -10,6 +10,11 @@ const otherSide usize = 2
 // A byte that is no character, but would be a letter in Latin-1. GNU sees the edge of a word there, and
 // no word when only whole words count.
 const oddSide usize = 3
+// A new line that is a character of the text.
+const rowSide usize = 4
+
+// Stands for the end of a text that no byte ends. It is above all characters.
+const textEnd u32 = 0xfffffe00
 
 const nowhere usize = 0xffffffffffffffff
 // More rows than this take too much memory. The machine forgets them all and starts again.
@@ -53,7 +58,7 @@ struct machine {
     // A match may start at any place, not only at the first.
     free bool
     // The rows for a start after each side, or 0.
-    starts [4]u32
+    starts [5]u32
 }
 
 struct reached {
@@ -67,7 +72,7 @@ fn newMachine(any bool, steps usize) machine {
     var one = machine {
         table = kernel.NewTable() rows = array.New<held>() kept = array.New<usize>() heads = array.New<usize>()
         broad = array.New<broadCell>() seen = array.New<usize>() added = array.New<usize>() turn = 0
-        todo = array.New<usize>() next = array.New<usize>() free = any starts = [zero; 4]
+        todo = array.New<usize>() next = array.New<usize>() free = any starts = [zero; 5]
     }
     one.prepare(steps)
     one
@@ -79,8 +84,8 @@ fn placeHolds(what usize, before usize, after usize) bool {
     const left = before == wordSide || before == oddSide
     const right = after == wordSide || after == oddSide
     match what {
-        LineStart: before == edgeSide
-        LineEnd: after == edgeSide
+        LineStart: before == edgeSide || before == rowSide
+        LineEnd: after == edgeSide || after == rowSide
         WordStart: !left && right
         WordEnd: left && !right
         WordEdge: left != right
@@ -106,7 +111,7 @@ methods machine {
         self.kept.Clear()
         for index in none..len(self.heads) { self.heads[index] = 0 }
         for index in none..len(self.broad) { self.broad[index].row = nothing }
-        self.starts = [nothing; 4]
+        self.starts = [nothing; 5]
         // The rows that the table keeps for itself.
         for row in none..4 { self.rows.Push(held { first = 0 count = 0 side = otherSide ends = false chain = 0 }) }
     }
@@ -205,7 +210,7 @@ methods program {
 methods Regex {
     // What stands before a place, as far as the pattern asks for it. Fewer rows are needed that way.
     fn plain(self, side usize) usize {
-        if side == edgeSide && self.plan.asksEdge || (side == wordSide || side == oddSide) && self.plan.asksWord {
+        if (side == edgeSide || side == rowSide) && self.plan.asksEdge || (side == wordSide || side == oddSide) && self.plan.asksWord {
             return side
         }
         otherSide

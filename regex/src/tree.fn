@@ -56,6 +56,10 @@ struct Rules {
     Groups bool = false
     // The byte that ends a line.
     End u8 = 10
+    // New lines inside of the text are ends of lines too, for the places that ^ and $ ask for.
+    Rows bool = false
+    // No byte ends the text, so a zero byte is one like the others. Only for Locate and Capture.
+    Whole bool = false
 }
 
 const kindNames String = "alpha digit alnum upper lower space blank punct print graph cntrl xdigit "

@@ -1,0 +1,44 @@
+package userland.kernel
+
+methods Block {
+    // Gives each byte the value that stands at its place in a table.
+    fn Replace(&self, table [256]u8) void {
+        for index in 0..self.count {
+            // SAFETY: bounds: index is below count.
+            unsafe { *(self.items + index) = table[usize.From(*(self.items + index))] }
+        }
+    }
+
+    // Leaves out the bytes that a table marks.
+    fn Drop(&self, gone [256]bool) void {
+        var kept usize = 0
+        for index in 0..self.count {
+            // SAFETY: bounds: kept is never above index, and index is below count.
+            unsafe {
+                const byte = *(self.items + index)
+                *(self.items + kept) = byte
+                kept += 0 if gone[usize.From(byte)] else 1
+            }
+        }
+        self.count = kept
+    }
+
+    // Leaves one of several equal bytes in a row, for the bytes that a table marks. `last` is the marked byte that
+    // came before, or 256. Returns the one for the next text.
+    fn Join(&self, joined [256]bool, last usize) usize {
+        var before = last
+        var kept usize = 0
+        for index in 0..self.count {
+            // SAFETY: bounds: kept is never above index, and index is below count.
+            unsafe {
+                const byte = *(self.items + index)
+                const place = usize.From(byte)
+                *(self.items + kept) = byte
+                kept += 0 if place == before else 1
+                before = place if joined[place] else 256
+            }
+        }
+        self.count = kept
+        before
+    }
+}

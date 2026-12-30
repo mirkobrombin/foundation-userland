@@ -1,0 +1,106 @@
+package userland.base
+
+import userland.kernel
+
+// Adds a time in a format of strftime. Parts of a second, zones with colons and quarters are known here,
+// since the C library lacks them.
+fn AddDate(&out kernel.Block, format kernel.Block, day kernel.Day, nanos u32, language kernel.Collation) void {
+    var at usize = 0
+    // What the C library does goes to it in one piece.
+    var piece = kernel.New()
+    while at < len(format) {
+        const start = at
+        if format[at] != 37 || at + 1 == len(format) {
+            piece.Push(format[at])
+            if format[at] == 37 { piece.Push(37) }
+            at += 1
+            continue
+        }
+        at += 1
+        var flag u8 = 0
+        while at < len(format) && isFlag(format[at]) {
+            flag = format[at]
+            at += 1
+        }
+        var width usize = 0
+        while at < len(format) && kernel.IsDigit(format[at]) {
+            if width < 10000 { width = width * 10 + usize.From(format[at] - 48) }
+            at += 1
+        }
+        var colons usize = 0
+        while at < len(format) && format[at] == 58 {
+            colons += 1
+            at += 1
+        }
+        const letter = format[at] if at < len(format) else 0
+        if at < len(format) { at += 1 }
+        const known = letter == 78 || letter == 113 || colons > 0 && colons < 4 && letter == 122
+        if !known {
+            piece.AddPart(format, start, at)
+            continue
+        }
+        language.AddTime(&out, day, piece)
+        piece.Clear()
+        if letter == 78 { addNanos(&out, nanos, width, flag) }
+        if letter == 113 { AddTwo(&out, day.Month / 3 + 1, 0) }
+        if letter == 122 { addZone(&out, day.Ahead, colons) }
+    }
+    language.AddTime(&out, day, piece)
+}
+
+fn isFlag(byte u8) bool { byte == 45 || byte == 95 || byte == 48 || byte == 94 || byte == 35 || byte == 43 }
+
+// The first digits of the nanoseconds, nine when no number is given.
+fn addNanos(&out kernel.Block, nanos u32, width usize, flag u8) void {
+    var digits = kernel.New()
+    digits.AddNumber(u64.From(nanos) + 1000000000, 0)
+    const most usize = 9 if width == 0 || width > 9 else width
+    var last = most + 1
+    if flag == 45 { while last > 2 && digits[last - 1] == 48 { last -= 1 } }
+    out.AddPart(digits, 1, last)
+    const wanted = width if width > most else most
+    if flag != 45 { for _ in last..wanted + 1 { out.Push(32 if flag == 95 else 48) } }
+}
+
+// A zone such as +01:00, with seconds for two colons, and only what is not zero for three.
+fn addZone(&out kernel.Block, ahead i64, colons usize) void {
+    out.Push(45 if ahead < 0 else 43)
+    const back i64 = 0 - ahead
+    const size = u64.From(back if ahead < 0 else ahead) else { 0 }
+    addPair(&out, size / 3600)
+    const minutes = size / 60 % 60
+    const seconds = size % 60
+    if colons < 3 || minutes != 0 || seconds != 0 {
+        out.Push(58)
+        addPair(&out, minutes)
+    }
+    if colons == 2 || colons == 3 && seconds != 0 {
+        out.Push(58)
+        addPair(&out, seconds)
+    }
+}
+
+fn addPair(&out kernel.Block, value u64) void {
+    if value < 10 { out.Push(48) }
+    out.AddNumber(value, 0)
+}
+
+// Adds a number below 100. A blank of 0 leaves out a first digit that is zero.
+fn AddTwo(&out kernel.Block, value i32, blank u8) void {
+    const number = u8.From(value) else { return }
+    if number >= 10 || blank != 0 { out.Push(48 + number / 10 if number >= 10 else blank) }
+    out.Push(48 + number % 10)
+}
+
+// Adds a time that no calendar holds, as the seconds since 1970.
+fn AddSeconds(&out kernel.Block, value i64) void {
+    if value >= 0 {
+        const seconds = u64.From(value) else { return }
+        out.AddNumber(seconds, 0)
+        return
+    }
+    out.Push(45)
+    const back i64 = 0 - value
+    const seconds = u64.From(back) else { return }
+    out.AddNumber(seconds, 0)
+}

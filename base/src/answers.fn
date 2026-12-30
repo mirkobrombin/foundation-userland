@@ -1,0 +1,90 @@
+package userland.base
+
+import std.array
+import userland.kernel
+
+// The words of a command once its options were read. When it is over, the command has said why.
+struct Opening {
+    Over bool
+    Code i32
+    Words Words
+}
+
+// The options with the two that every command has.
+fn withUsual($known array.Array<Known>) array.Array<Known> {
+    var all = $known
+    all.Push($Long(HelpKey, "help", No))
+    all.Push($Long(VersionKey, "version", No))
+    all
+}
+
+// Reads the options and answers for those that every command has.
+fn Opened(&call Call, words [String], $known array.Array<Known>, help String, failed i32) Opening {
+    answered(&call, $Read(words, withUsual($known)), help, failed)
+}
+
+// Reads the options together with those that every command has. Whoever goes through them asks AnswerTo.
+fn ReadUsual(words [String], $known array.Array<Known>) Words { Read(words, withUsual($known)) }
+
+// Like opened, for commands that start another one: what stands behind the first name is not theirs.
+fn OpenedFirst(&call Call, words [String], $known array.Array<Known>, help String, failed i32) Opening {
+    answered(&call, $ReadFirst(words, withUsual($known)), help, failed)
+}
+
+fn answered(&call Call, $read Words, help String, failed i32) Opening {
+    var code i32 = -1
+    for given in read.Options {
+        code = AnswerTo(&call, given, help, failed)
+        if code >= 0 { break }
+    }
+    Opening { Over = code >= 0 Code = code Words = $read }
+}
+
+// Answers for an option that every command has, or for a wrong one. Below zero it is another option.
+fn AnswerTo(&call Call, given Given, help String, failed i32) i32 {
+    if given.Key == Wrong {
+        call.Misused(given.Value)
+        return failed
+    }
+    if given.Key == HelpKey return call.Help(help, "", failed)
+    if given.Key == VersionKey return call.SayVersion(failed)
+    - 1
+}
+
+fn NoOptions() array.Array<Known> { array.New<Known>() }
+
+fn MissingWord(&call Call) void { call.Misused(kernel.FromText("missing operand")) }
+
+fn MissingAfter(&call Call, word kernel.Block) void {
+    var text = kernel.FromText("missing operand after ")
+    text.Add(call.Word(word))
+    call.Misused(text)
+}
+
+fn ExtraWord(&call Call, word kernel.Block) void {
+    var text = kernel.FromText("extra operand ")
+    text.Add(call.Word(word))
+    call.Misused(text)
+}
+
+// Prints a message about a word that is wrong, such as a number.
+fn WrongWord(&call Call, what String, word kernel.Block) void {
+    var text = kernel.FromText(what)
+    text.Add(call.Word(word))
+    call.Warn(text)
+}
+
+fn MisusedWord(&call Call, what String, word kernel.Block) void {
+    var text = kernel.FromText(what)
+    text.Add(call.Word(word))
+    call.Misused(text)
+}
+
+// Writes what is left and tells when something could not be written.
+fn Ended(&call Call, &out Writer) i32 {
+    out.Flush()
+    if out.Failed == 0 return 0
+    call.WarnCode("write error", out.Failed)
+    1
+}
+
