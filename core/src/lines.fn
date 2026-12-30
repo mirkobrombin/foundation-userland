@@ -586,11 +586,15 @@ fn addMode(&out kernel.Block, item Item, anyMark bool) void {
         if anyMark { out.Push(32) }
         return
     }
-    const rights = item.Rights
+    addRights(&out, item.Rights)
+    if anyMark { out.Push(item.Mark if item.Mark != 0 else 32) }
+}
+
+// Rights in nine letters, such as rwxr-xr-x.
+fn addRights(&out kernel.Block, rights u32) void {
     addThree(&out, rights >> 6, (rights & 0x800) != 0, 115)
     addThree(&out, rights >> 3, (rights & 0x400) != 0, 115)
     addThree(&out, rights, (rights & 0x200) != 0, 116)
-    if anyMark { out.Push(item.Mark if item.Mark != 0 else 32) }
 }
 
 fn addThree(&out kernel.Block, rights u32, special bool, letter u8) void {

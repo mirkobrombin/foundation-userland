@@ -53,6 +53,7 @@ extern c fn loginName() *const u8 as getlogin
 extern c fn hostNumber() i64 as gethostid
 extern c fn terminalName(file i32, into *u8, size usize) i32 as ttyname_r
 extern c fn userNamed(name *const u8) *const Person as getpwnam
+extern c fn groupNamed(name *const u8) *const Crowd as getgrnam
 extern c fn personOf(number u32) *const Person as getpwuid
 extern c fn groupsNamed(name *const u8, group u32, into *u32, count *i32) i32 as getgrouplist
 extern c fn configured(what i32) i64 as sysconf
@@ -63,6 +64,13 @@ struct Person {
     Secret *const u8
     User u32
     Group u32
+}
+
+@layout(c)
+struct Crowd {
+    Name *const u8
+    Secret *const u8
+    Number u32
 }
 
 // A user as the lists of the system know them.
@@ -84,6 +92,17 @@ fn FindUser(name Block) Option<User> {
     const named = ended(name)
     // SAFETY: abi: the name ends in a zero.
     unsafe { return known(userNamed(named.items)) }
+}
+
+// The number of a group.
+fn FindGroup(name Block) Option<u32> {
+    const named = ended(name)
+    // SAFETY: abi: the name ends in a zero, and this is how struct group starts.
+    unsafe {
+        const found = groupNamed(named.items)
+        if isNull(found) return .None
+        return .Some((*found).Number)
+    }
 }
 
 fn UserOf(number u32) Option<User> {

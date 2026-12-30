@@ -1,0 +1,9 @@
+every: printf 'a\n' >a; printf 'a\nb\n' >b
+tee -p -a <a x; cat x; echo $?; tee --output-error=warn <a /dev/full /dev/full; echo $?; tee --output-error=exit-nopipe <a /dev/full /dev/full; echo $?; tee >&- <a z; cat z; echo $?; tee >&- <a; echo $?; tee 'a b' . none/x <a; echo $?
+tee --output-error=exit . z <a; cat z; echo $?; tee --output-error=exit z . <a; cat z; echo $?; tee --output-error= z <a; echo $?; tee --output-error=exit <a .; echo $?; tee -ai z - <a; cat z ./-; echo $?; tee '' <a; echo $?
+tee --out <a; echo $?; tee z z <b; cat z; echo $?; tee -i <.; echo $?; tee --output-error=warn x <&-; echo $?
+every: true
+echo a | tee x y; echo $?; echo b | tee -a x; echo $?; echo c | tee none/x x; echo $?; echo d | tee .; echo $?; echo e | tee -; echo $?; echo f | tee >/dev/full; echo $?
+echo f | tee x >/dev/full; echo $?; echo g | tee /dev/full; echo $?; echo h | tee -p x; echo $?; echo h | tee --output-error x; echo $?; echo h | tee --output-error=foo x; echo $?; echo h | tee --output-error=warn x; echo $?
+echo h | tee --output-error=exit /dev/full x; echo $?; echo h | tee --output-error=exit-nopipe /dev/full x; echo $?; tee <&-; echo $?; tee x <.; echo $?; tee --append x </dev/null; echo $?; tee -i x </dev/null; echo $?
+tee -z; echo $?; echo k | tee --output-error=w x; echo $?; echo k | tee --output-error=warn-nopipe x >/dev/null; echo $?

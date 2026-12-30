@@ -1,5 +1,6 @@
 package userland.numbers
 
+import std.bits
 import userland.kernel
 
 // How a number is written: the signs of the C function printf.
@@ -55,11 +56,108 @@ struct decimal {
         self.digits.Truncate(at)
     }
 
+    // Adds digits from a place on, counted from the first one. Outside of them all are zero.
+    fn show(self, &out kernel.Block, from i64, size i64) void {
+        if size <= 0 return
+        const have = wide(len(self.digits))
+        var at = from
+        const end = from + size
+        if at < 0 {
+            const before i64 = 0 - at if end > 0 else size
+            AddMany(&out, 48, count(before))
+            at += before
+        }
+        const stop = end if end < have else have
+        if at < stop {
+            out.AddPart(self.digits, count(at), count(stop))
+            at = stop
+        }
+        if at < end { AddMany(&out, 48, count(end - at)) }
+    }
+
     // The digit at a place, counted from the first one. Outside of them all are zero.
     fn at(self, index i64) u8 {
         const place = usize.From(index) else { return 48 }
         self.digits[place] if place < len(self.digits) else 48
     }
+}
+
+// The digits of a number of usual size, rounded to `wanted` digits behind the point or, when it is not fixed,
+// in all. None when they do not fit in 64 bits.
+fn quickDecimal(value Real, fixed bool, wanted i64) Option<decimal> {
+    if value.Digits == 0 return .Some($decimal { digits = kernel.New() place = 1 })
+    if value.Power > 0 || value.Power < -127 || wanted > 19 return .None
+    // The bits behind the point, the whole number before it and the rest.
+    const behind = places(count(0 - value.Power))
+    const whole = value.Digits >> behind if behind < 64 else 0
+    const rest = value.Digits - (whole << behind) if behind < 64 else value.Digits
+    const size = digitsOf(whole)
+    var after = wanted
+    if !fixed {
+        after = wanted - wide(size)
+        if size == 0 {
+            const lead = upperBits(bits.MulWide(rest, 10000000000000000000), behind)
+            if lead == 0 return .None
+            after = wanted + 19 - wide(digitsOf(lead))
+        }
+        if after < 0 {
+            const by = tenOf(count(0 - after))
+            var kept = whole / by
+            const cut = whole % by
+            const middle = by / 2
+            if cut > middle || cut == middle && (rest != 0 || (kept & 1) == 1) { kept += 1 }
+            var text = kernel.New()
+            text.AddNumber(kept, 1)
+            // One digit more came when all were nines.
+            const grown = digitsOf(kept) > count(wanted)
+            return .Some($decimal { digits = $text place = wide(size) + (1 if grown else 0) })
+        }
+    }
+    if after > 19 return .None
+    const ten = tenOf(count(after))
+    const product = bits.MulWide(rest, ten)
+    var last = upperBits(product, behind)
+    var above = whole
+    if behind > 0 {
+        const half = upperBits(product, behind - 1) & 1
+        const odd = (above if after == 0 else last) & 1
+        if half == 1 && (odd == 1 || hasBelow(product, behind - 1)) { last += 1 }
+        if last == ten {
+            last = 0
+            above += 1
+        }
+    }
+    var text = kernel.New()
+    var place = wide(digitsOf(above))
+    if above > 0 {
+        text.AddNumber(above, 1)
+        addFilled(&text, last, count(after))
+    } else {
+        place = wide(digitsOf(last)) - after
+        if last > 0 { text.AddNumber(last, 1) }
+    }
+    .Some($decimal { digits = $text place = place })
+}
+
+fn roundedDecimal(value Real, fixed bool, wanted i64) decimal {
+    match quickDecimal(value, fixed, wanted) {
+        Some(found): found
+        None: decimalOf(value)
+    }
+}
+
+// The part of 128 bits from a bit up, of which only 64 bits are in use.
+fn upperBits(value bits.Wide, from u64) u64 {
+    if from == 0 return value.Low
+    if from >= 64 return value.High >> (from - 64)
+    leftOf(value.High, 64 - from) | value.Low >> from
+}
+
+// Whether any bit below one is set.
+fn hasBelow(value bits.Wide, at u64) bool {
+    if at == 0 return false
+    if at <= 64 return leftOf(value.Low, 64 - at) != 0 if at < 64 else value.Low != 0
+    value.Low != 0 || leftOf(value.High, 128 - at) != 0
 }
 
 fn decimalOf(value Real) decimal {
@@ -86,49 +184,28 @@ fn decimalOf(value Real) decimal {
 fn AddReal(&out kernel.Block, value Real, kind u8, shape Shape) void {
     const large = kind < 97
     const letter = small(kind)
-    var sign = kernel.New()
-    if value.Minus { sign.Push(45) } else {
-        if shape.Plus { sign.Push(43) } else { if shape.Space { sign.Push(32) } }
-    }
-    var body = kernel.New()
-    if value.kind != plainNumber {
-        const word = "inf" if value.kind == endless else "nan"
-        body.AddText(word)
-        if large { raise(&body) }
-        AddPlaced(&out, sign, body, shape, false)
-        return
-    }
-    if letter == 97 {
-        sign.AddText("0x")
-        addHexadecimal(&body, value, shape)
-    } else {
-        addDecimalKind(&body, value, letter, shape)
-    }
-    if large {
-        raise(&sign)
-        raise(&body)
-    }
-    AddPlaced(&out, sign, body, shape, shape.Zeros)
+    const start = len(out)
+    if value.Minus { out.Push(45) } else { if shape.Plus { out.Push(43) } else { if shape.Space { out.Push(32) } } }
+    const usual = value.kind == plainNumber
+    if usual && letter == 97 { out.AddText("0x") }
+    const digits = len(out)
+    if usual {
+        if letter == 97 { addHexadecimal(&out, value, shape) } else { addDecimalKind(&out, value, letter, shape) }
+    } else { out.AddText("inf" if value.kind == endless else "nan") }
+    if large { raise(&out, start) }
+    Place(&out, start, digits, shape, usual && shape.Zeros)
 }
 
-fn raise(&text kernel.Block) void {
-    for index in 0..len(text) { if text[index] >= 97 && text[index] <= 122 { text[index] = text[index] - 32 } }
+fn raise(&text kernel.Block, from usize) void {
+    for index in from..len(text) { if text[index] >= 97 && text[index] <= 122 { text[index] = text[index] - 32 } }
 }
 
-// Adds a sign and digits in the place they were given.
-fn AddPlaced(&out kernel.Block, sign kernel.Block, body kernel.Block, shape Shape, zeros bool) void {
-    const size = len(sign) + len(body)
-    const free = shape.Width - size if shape.Width > size else 0
-    if shape.Left || zeros {
-        out.Add(sign)
-        if !shape.Left { AddMany(&out, 48, free) }
-        out.Add(body)
-        if shape.Left { AddMany(&out, 32, free) }
-        return
-    }
-    AddMany(&out, 32, free)
-    out.Add(sign)
-    out.Add(body)
+// Fills the width of something that was just added at `start`. Zeros go behind its sign, which ends at `digits`.
+fn Place(&out kernel.Block, start usize, digits usize, shape Shape, zeros bool) void {
+    const size = len(out) - start
+    if size >= shape.Width return
+    const free = shape.Width - size
+    if shape.Left { AddMany(&out, 32, free) } else { if zeros { out.Insert(digits, 48, free) } else { out.Insert(start, 32, free) } }
 }
 
 fn AddMany(&out kernel.Block, byte u8, times usize) void {
@@ -139,7 +216,9 @@ fn AddMany(&out kernel.Block, byte u8, times usize) void {
 fn addDecimalKind(&out kernel.Block, value Real, letter u8, shape Shape) void {
     const wanted = wide(shape.Precision)
     var precision = wanted if shape.HasPrecision else 6
-    var number = decimalOf(value)
+    if letter == 103 && precision == 0 { precision = 1 }
+    const total = precision if letter == 103 else precision + 1
+    var number = roundedDecimal(value, letter == 102, precision if letter == 102 else total)
     if letter == 102 {
         number.round(number.place + precision)
         addFixed(&out, number, precision, shape, shape.Whole)
@@ -150,7 +229,6 @@ fn addDecimalKind(&out kernel.Block, value Real, letter u8, shape Shape) void {
         addScientific(&out, number, precision, shape, shape.Whole)
         return
     }
-    if precision == 0 { precision = 1 }
     number.round(precision)
     const power = number.place - 1 if !number.digits.IsEmpty() else 0
     if number.digits.IsEmpty() { number.place = 1 }
@@ -170,25 +248,21 @@ fn addDecimalKind(&out kernel.Block, value Real, letter u8, shape Shape) void {
 }
 
 fn addFixed(&out kernel.Block, number decimal, precision i64, shape Shape, point bool) void {
-    var head = kernel.New()
-    if number.place <= 0 || number.digits.IsEmpty() { head.Push(48) } else {
-        for index in 0..number.place { head.Push(number.at(index)) }
-    }
-    if shape.Grouped { AddGrouped(&out, head, shape.Signs) } else { out.Add(head) }
+    const below = number.place <= 0 || number.digits.IsEmpty()
+    if shape.Grouped && !below {
+        var head = kernel.New()
+        number.show(&head, 0, number.place)
+        AddGrouped(&out, head, shape.Signs)
+    } else { if below { out.Push(48) } else { number.show(&out, 0, number.place) } }
     if precision > 0 || point { out.Add(shape.Signs.Point) }
-    const none i64 = 0
-    for index in none..precision {
-        // Without digits the number is zero, wherever its point stood.
-        out.Push(48 if number.digits.IsEmpty() else number.at(number.place + index))
-    }
+    number.show(&out, number.place, precision)
 }
 
 fn addScientific(&out kernel.Block, number decimal, precision i64, shape Shape, point bool) void {
     const none = number.digits.IsEmpty()
     out.Push(number.at(0))
     if precision > 0 || point { out.Add(shape.Signs.Point) }
-    const first i64 = 0
-    for index in first..precision { out.Push(number.at(index + 1)) }
+    number.show(&out, 1, precision)
     out.Push(101)
     addPower(&out, 0 if none else number.place - 1, 2)
 }

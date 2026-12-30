@@ -1,0 +1,10 @@
+package userland.program.fold
+
+import userland.base
+import userland.text
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("fold")
+    const code = text.Fold(&call, words)
+    base.Finish(&call, code, 1)
+}

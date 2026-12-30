@@ -57,24 +57,34 @@ const outOfRange i32 = 3
 
 // Prints with a format and the words it takes.
 struct printer {
-    words array.Array<kernel.Block>
     // The first word of this turn, the next one, and the one behind the last that was used.
     start usize
     next usize
     used usize
     out base.Writer
-    signs kernel.Signs
     failed bool
     // Nothing more is to be printed.
     over bool
+    // The last directive: where it starts and ends, its letter and its number. It ends at 0 when it has to be
+    // read again.
+    keptStart usize
+    keptEnd usize
+    keptKind u8
+    keptNumber usize
 
     // Finds the word that a directive asks for: by its number, or the next one.
-    fn take(&self, number usize) Option<kernel.Block> {
+    fn take(&self, words [String], number usize) Option<kernel.Block> {
+        const place = self.find(number)
+        if place >= len(words) return .None
+        .Some($kernel.FromText(words[place]))
+    }
+
+    // The place of that word, which can be behind the last one.
+    fn find(&self, number usize) usize {
         var place = self.next
         if number > 0 { place = self.start + number - 1 } else { self.next += 1 }
         if place + 1 > self.used { self.used = place + 1 }
-        if place >= len(self.words) return .None
-        .Some($self.words[place].Copy())
+        place
     }
 
     fn warn(&self, &call base.Call, text kernel.Block) void {
@@ -123,12 +133,18 @@ struct printer {
     }
 
     // A number for %d, as its size and its sign. Without a sign, numbers below zero turn around.
-    fn whole(&self, &call base.Call, number usize, hasSign bool) wholeWord {
+    fn whole(&self, &call base.Call, words [String], &room kernel.Block, number usize, hasSign bool) wholeWord {
         const nothing = wholeWord { value = 0 minus = false large = false end = 0 }
-        const word = self.take(number) else { return nothing }
-        const code = self.letter(&call, word)
-        if code >= 0 return wholeWord { value = u64OfWide(code) minus = false large = false end = 0 }
-        var found = wholeOf(word)
+        const place = self.find(number)
+        if place >= len(words) return nothing
+        room.Clear()
+        room.AddText(words[place])
+        const size = len(room)
+        if size > 1 && (room[0] == 39 || room[0] == 34) {
+            const code = self.letter(&call, room)
+            if code >= 0 return wholeWord { value = u64OfWide(code) minus = false large = false end = 0 }
+        }
+        var found = wholeOf(room)
         var far = found.large
         if hasSign {
             const most u64 = 0x8000000000000000 if found.minus else 0x7fffffffffffffff
@@ -141,41 +157,44 @@ struct printer {
             found.minus = false
         }
         var state = fine
-        if found.end < len(word) { state = unread }
+        if found.end < size { state = unread }
         if found.end == 0 { state = noValue }
         if far { state = outOfRange }
-        self.judge(&call, word, state)
+        self.judge(&call, room, state)
         found
     }
 
-    fn real(&self, &call base.Call, number usize) numbers.Real {
-        const word = self.take(number) else { return numbers.RealOf(0) }
-        const code = self.letter(&call, word)
+    fn real(&self, &call base.Call, words [String], &room kernel.Block, number usize, point kernel.Block) numbers.Real {
+        const place = self.find(number)
+        if place >= len(words) return numbers.RealOf(0)
+        room.Clear()
+        room.AddText(words[place])
+        const code = self.letter(&call, room)
         if code >= 0 return numbers.RealOf(u64OfWide(code))
-        const read = numbers.ReadNumber(word, 0)
+        const read = numbers.ReadNumberWith(room, 0, point)
         var state = fine
-        if read.End < len(word) { state = unread }
+        if read.End < len(room) { state = unread }
         if read.End == 0 { state = noValue }
         if read.Far { state = outOfRange }
-        self.judge(&call, word, state)
+        self.judge(&call, room, state)
         read.Value.Copy()
     }
 
     // Reads `*` or `*N$` for a width or a precision. The result is below the range of C when it is wrong.
-    fn star(&self, &call base.Call, format kernel.Block, &at usize, width bool) i64 {
+    fn star(&self, &call base.Call, words [String], &room kernel.Block, format kernel.Block, &at usize, width bool) i64 {
         at += 1
         const named = numberBefore(format, at)
         const number = named.value
         at = named.end
         const before = self.next
         const place = self.start + number - 1 if number > 0 else before
-        const found = self.whole(&call, number, true)
+        const found = self.whole(&call, words, &room, number, true)
         // A precision below zero is as good as none, whatever its size.
         if found.value > 0x7fffffff && (width || !found.minus) {
             var text = kernel.FromText("invalid ")
             text.AddText("field width" if width else "precision")
             text.AddText(": ")
-            text.Add(call.Word(self.words[place]))
+            text.Add(call.Word(kernel.FromText(words[place])))
             self.stop(&call, text)
             return 0
         }
@@ -184,7 +203,7 @@ struct printer {
     }
 
     // Prints the format once.
-    fn run(&self, &call base.Call, format kernel.Block) void {
+    fn run(&self, &call base.Call, format kernel.Block, words [String], &room kernel.Block, &shape numbers.Shape) void {
         var at usize = 0
         const end = len(format)
         while at < end && !self.over && self.out.Failed == 0 {
@@ -203,20 +222,55 @@ struct printer {
                 at += 2
                 continue
             }
-            at = self.directive(&call, format, at)
+            if at + 1 < end && self.quick(&call, words, &room, format[at + 1]) {
+                at += 2
+                self.out.Pass()
+                continue
+            }
+            if self.keptEnd > 0 && self.keptStart == at {
+                // The shape is still that of this directive.
+                const kind = self.keptKind
+                const number = self.keptNumber
+                self.convert(&call, words, &room, kind, number, &shape)
+                at = self.keptEnd
+                self.out.Pass()
+                continue
+            }
+            at = self.directive(&call, format, at, words, &room, &shape)
             self.out.Pass()
         }
     }
 
+    // Prints a directive of one letter, when it is one of the usual ones.
+    fn quick(&self, &call base.Call, words [String], &room kernel.Block, kind u8) bool {
+        match kind {
+            115: {
+                const place = self.find(0)
+                if place < len(words) { self.out.Held.AddText(words[place]) }
+            }
+            100: {
+                const found = self.whole(&call, words, &room, 0, true)
+                if found.minus && found.value > 0 { self.out.Held.Push(45) }
+                self.out.Held.AddNumber(found.value, 1)
+            }
+            120: {
+                const found = self.whole(&call, words, &room, 0, false)
+                addBased(&self.out.Held, found.value, 4, 87)
+            }
+            _: { return false }
+        }
+        true
+    }
+
     // Prints one directive and returns the place behind it.
-    fn directive(&self, &call base.Call, format kernel.Block, from usize) usize {
+    fn directive(&self, &call base.Call, format kernel.Block, from usize, words [String], &room kernel.Block, &shape numbers.Shape) usize {
         const end = len(format)
         var at = from + 1
         const named = numberBefore(format, at)
         const number = named.value
         at = named.end
         if at < end && (format[at] == 98 || format[at] == 113) {
-            const word = self.take(number)
+            const word = self.take(words, number)
             if format[at] == 98 {
                 match word {
                     Some(text): {
@@ -238,10 +292,24 @@ struct printer {
             }
             return at + 1
         }
-        var shape = numbers.Shape { Signs = kernel.PlainSigns() }
+        self.keptEnd = 0
+        // A width or a precision comes from a word.
+        var changes = false
+        shape.Left = false
+        shape.Plus = false
+        shape.Space = false
+        shape.Whole = false
+        shape.Zeros = false
+        shape.Grouped = false
+        shape.HasPrecision = false
+        shape.Width = 0
+        shape.Precision = 0
         var flags = true
-        // The conversions that a sign rules out.
-        var ruled = kernel.New()
+        // Which signs were there, each of which rules some conversions out.
+        var whole = false
+        var zeros = false
+        var grouped = false
+        var letters = false
         while flags && at < end {
             match format[at] {
                 45: { shape.Left = true }
@@ -249,23 +317,24 @@ struct printer {
                 32: { shape.Space = true }
                 35: {
                     shape.Whole = true
-                    ruled.AddText("cdisu")
+                    whole = true
                 }
                 48: {
                     shape.Zeros = true
-                    ruled.AddText("cs")
+                    zeros = true
                 }
                 39: {
                     shape.Grouped = true
-                    ruled.AddText("aAceEosxX")
+                    grouped = true
                 }
-                73: { ruled.AddText("aAceEosxX") }
+                73: { letters = true }
                 _: { flags = false }
             }
             if flags { at += 1 }
         }
         if at < end && format[at] == 42 {
-            const width = self.star(&call, format, &at, true)
+            changes = true
+            const width = self.star(&call, words, &room, format, &at, true)
             if self.over return end
             if width < 0 { shape.Left = true }
             shape.Width = countOf(width if width >= 0 else 0 - width)
@@ -275,12 +344,13 @@ struct printer {
                 at += 1
             }
         }
-        if at < end && format[at] == 46 {
-            ruled.Push(99)
+        const pointed = at < end && format[at] == 46
+        if pointed {
             at += 1
             shape.HasPrecision = true
             if at < end && format[at] == 42 {
-                const precision = self.star(&call, format, &at, false)
+                changes = true
+                const precision = self.star(&call, words, &room, format, &at, false)
                 if self.over return end
                 // Below zero it is as if there was none.
                 if precision < 0 { shape.HasPrecision = false } else { shape.Precision = countOf(precision) }
@@ -291,10 +361,17 @@ struct printer {
                 }
             }
         }
-        while at < end && kernel.Find(kernel.FromText("lLhjtz"), 0, 6, format[at]) < 6 { at += 1 }
+        while at < end && isSize(format[at]) { at += 1 }
         const kind = format[at] if at < end else 0
-        const all = kernel.FromText("diouxXfFeEgGaAcs")
-        if kind == 0 || kernel.Find(all, 0, len(all), kind) == len(all) || kernel.Find(ruled, 0, len(ruled), kind) < len(ruled) {
+        const ruled = match kind {
+            100 | 105 | 117: whole
+            99: whole || zeros || grouped || letters || shape.HasPrecision || pointed
+            115: whole || zeros || grouped || letters
+            111 | 120 | 88 | 97 | 65 | 101 | 69: grouped || letters
+            102 | 70 | 103 | 71: false
+            _: true
+        }
+        if ruled {
             var text = format.Part(from, at + 1 if at < end else end)
             text.AddText(": invalid conversion specification")
             self.stop(&call, text)
@@ -305,67 +382,66 @@ struct printer {
             self.stop(&call, kernel.FromText("write error"))
             return end
         }
-        self.convert(&call, kind, number, $shape)
+        if !changes {
+            self.keptStart = from
+            self.keptEnd = at + 1
+            self.keptKind = kind
+            self.keptNumber = number
+        }
+        self.convert(&call, words, &room, kind, number, &shape)
         at + 1
     }
 
-    fn convert(&self, &call base.Call, kind u8, number usize, $given numbers.Shape) void {
-        var shape = $given
+    fn convert(&self, &call base.Call, words [String], &room kernel.Block, kind u8, number usize, &shape numbers.Shape) void {
+        const start = len(self.out.Held)
         if kind == 115 || kind == 99 {
-            const word = self.take(number)
-            var text = kernel.New()
-            match word {
-                Some(found): { text = found.Copy() }
-                None: {}
+            const place = self.find(number)
+            if place < len(words) {
+                self.out.Held.AddText(words[place])
+                if kind == 99 { self.out.Held.Truncate(start + 1) }
+                if shape.HasPrecision { self.out.Held.Truncate(start + shape.Precision) }
             }
-            if kind == 99 {
-                // A word without a letter gives the zero at its end.
-                if text.IsEmpty() { text.Push(0) }
-                text.Truncate(1)
-            }
-            if shape.HasPrecision { text.Truncate(shape.Precision) }
-            numbers.AddPlaced(&self.out.Held, kernel.New(), text, shape, false)
+            // A word without a letter gives the zero at its end.
+            if kind == 99 && len(self.out.Held) == start { self.out.Held.Push(0) }
+            numbers.Place(&self.out.Held, start, start, shape, false)
             return
         }
-        shape.Signs = self.signs.Copy()
         const small = kind if kind >= 97 else kind + 32
-        if kernel.Find(kernel.FromText("aefg"), 0, 4, small) < 4 {
-            const value = self.real(&call, number)
+        if small == 97 || small >= 101 && small <= 103 {
+            const value = self.real(&call, words, &room, number, shape.Signs.Point)
             numbers.AddReal(&self.out.Held, value, kind, shape)
             return
         }
         const hasSign = kind == 100 || kind == 105
-        const found = self.whole(&call, number, hasSign)
-        var digits = kernel.New()
+        const found = self.whole(&call, words, &room, number, hasSign)
+        // Messages come before what they are about.
+        const from = len(self.out.Held)
+        if hasSign {
+            if found.minus && found.value > 0 { self.out.Held.Push(45) } else {
+                if shape.Plus { self.out.Held.Push(43) } else { if shape.Space { self.out.Held.Push(32) } }
+            }
+        }
+        if shape.Whole && small == 120 && found.value > 0 { self.out.Held.AddText("0x" if kind == 120 else "0X") }
+        const digits = len(self.out.Held)
         if found.value > 0 || !shape.HasPrecision || shape.Precision > 0 {
             match kind {
-                111: { addBased(&digits, found.value, 3, 87) }
-                120: { addBased(&digits, found.value, 4, 87) }
-                88: { addBased(&digits, found.value, 4, 55) }
-                _: { digits.AddNumber(found.value, 1) }
+                111: { addBased(&self.out.Held, found.value, 3, 87) }
+                120: { addBased(&self.out.Held, found.value, 4, 87) }
+                88: { addBased(&self.out.Held, found.value, 4, 55) }
+                _: { self.out.Held.AddNumber(found.value, 1) }
             }
         }
-        var body = kernel.New()
-        if shape.HasPrecision && shape.Precision > len(digits) { numbers.AddMany(&body, 48, shape.Precision - len(digits)) }
-        body.Add(digits)
-        if kind == 111 && shape.Whole && (body.IsEmpty() || body[0] != 48) {
-            var longer = kernel.FromText("0")
-            longer.Add(body)
-            body = longer.Copy()
+        const size = len(self.out.Held) - digits
+        if shape.HasPrecision && shape.Precision > size { self.out.Held.Insert(digits, 48, shape.Precision - size) }
+        if kind == 111 && shape.Whole && (len(self.out.Held) == digits || self.out.Held[digits] != 48) {
+            self.out.Held.Insert(digits, 48, 1)
         }
         if shape.Grouped {
-            var grouped = kernel.New()
-            numbers.AddGrouped(&grouped, body, self.signs)
-            body = grouped.Copy()
+            const plain = self.out.Held.Part(digits, len(self.out.Held))
+            self.out.Held.Truncate(digits)
+            numbers.AddGrouped(&self.out.Held, plain, shape.Signs)
         }
-        var sign = kernel.New()
-        if hasSign {
-            if found.minus && found.value > 0 { sign.Push(45) } else {
-                if shape.Plus { sign.Push(43) } else { if shape.Space { sign.Push(32) } }
-            }
-        }
-        if shape.Whole && small == 120 && found.value > 0 { sign.AddText("0x" if kind == 120 else "0X") }
-        numbers.AddPlaced(&self.out.Held, sign, body, shape, shape.Zeros && !shape.HasPrecision)
+        numbers.Place(&self.out.Held, from, digits, shape, shape.Zeros && !shape.HasPrecision)
     }
 
     // Prints what a backslash stands for and returns the place behind it. In a word for %b a zero may stand
@@ -465,6 +541,14 @@ struct printer {
     }
 }
 
+// Whether a letter only says how large a number is in C.
+fn isSize(letter u8) bool {
+    match letter {
+        108 | 76 | 104 | 106 | 116 | 122: true
+        _: false
+    }
+}
+
 // The number of a word, and where the text goes on.
 struct wordNumber {
     value usize
@@ -529,21 +613,22 @@ fn Printf(&call base.Call, words [String]) i32 {
         return 1
     }
     const format = kernel.FromText(words[from])
-    var print = printer {
-        words = wordsFrom(words, from + 1) start = 0 next = 0 used = 0 out = base.NewWriter(call.Out)
-        signs = kernel.NumberSigns() failed = false over = false
-    }
+    const many = len(words) - from - 1
+    // Takes one word after the other.
+    var room = kernel.New()
+    var shape = numbers.Shape { Signs = kernel.NumberSigns() }
+    var print = printer { start = 0 next = 0 used = 0 out = base.NewWriter(call.Out) failed = false over = false keptStart = 0 keptEnd = 0 keptKind = 0 keptNumber = 0 }
     var again = true
     while again {
         const before = print.used
-        print.run(&call, format)
+        print.run(&call, format, words[from + 1..len(words)], &room, &shape)
         const took = print.used > before
-        again = took && print.used < len(print.words) && !print.over && print.out.Failed == 0
+        again = took && print.used < many && !print.over && print.out.Failed == 0
         print.start = print.used
         print.next = print.used
-        if !took && !print.over && before == 0 && len(print.words) > 0 {
+        if !took && !print.over && before == 0 && many > 0 {
             var text = kernel.FromText("warning: ignoring excess arguments, starting with ")
-            text.Add(call.Word(print.words[0]))
+            text.Add(call.Word(kernel.FromText(words[from + 1])))
             print.warn(&call, text)
         }
     }

@@ -1,0 +1,597 @@
+package userland.text
+
+import std.array
+import userland.base
+import userland.kernel
+
+const joinHelp String = " [OPTION]... FILE1 FILE2\nWrites one line for each two lines of sorted files that start with the same field. The name - stands for the\ninput.\n\n  -a FILENUM             write also the lines of file 1 or 2 that have no partner\n  -e TEXT                write TEXT for fields that are missing\n  -i, --ignore-case      a small letter is equal to a large one\n  -j FIELD               the same as -1 FIELD -2 FIELD\n  -o FORMAT              which fields to write\n  -t CHAR                what stands between fields, and not blank space\n  -v FILENUM             the same as -a, but write no joined lines\n  -1 FIELD               the field of file 1 that counts\n  -2 FIELD               the field of file 2 that counts\n      --check-order      end with an error when a file is not sorted\n      --nocheck-order    do not look whether the files are sorted\n      --header           the first line of each file has the names of the fields\n  -z, --zero-terminated  a line ends in a zero byte, not in a new line\n      --help             show this help\n      --version          show the version\n\nFORMAT is a list with commas or spaces between its parts: FILENUM.FIELD, or 0 for the field that both share.\nWith auto it follows the first line of each file.\n"
+
+const headerKey i32 = 304
+
+const anyTab i32 = -1
+
+// A field to write: of file 1 or 2, or the one that both share when `side` is 0.
+struct wish {
+    side i32
+    field usize
+}
+
+struct joinPlan {
+    // The fields that are compared. They count from 0.
+    keys [2]usize
+    alone [2]bool
+    paired bool
+    empty kernel.Block
+    hasEmpty bool
+    anyCase bool
+    tab i32
+    // The other bytes of the character between fields.
+    rest kernel.Block
+    wishes array.Array<wish>
+    auto bool
+    checks i32
+    header bool
+    end u8
+    // How many fields the first line of each file has, for auto.
+    counts [2]usize
+}
+
+struct part {
+    from usize
+    to usize
+}
+
+struct joinLine {
+    text kernel.Block
+    fields array.Array<part>
+    whole bool
+}
+
+struct joinSide {
+    from feed
+    name kernel.Block
+    // Lines that share a field.
+    lines array.Array<joinLine>
+    count usize
+    // The number of the line that was read last.
+    number u64
+    ended bool
+    told bool
+    spare joinLine
+}
+
+fn emptyLine() joinLine { joinLine { text = kernel.New() fields = array.New<part>() whole = true } }
+
+fn joinOptions() array.Array<base.Known> {
+    var known = base.NoOptions()
+    known.Push($base.Letter(97, "", base.Must))
+    known.Push($base.Letter(101, "", base.Must))
+    known.Push($base.Letter(105, "ignore-case", base.No))
+    known.Push($base.Letter(106, "", base.Must))
+    known.Push($base.Letter(111, "", base.Must))
+    known.Push($base.Letter(116, "", base.Must))
+    known.Push($base.Letter(118, "", base.Must))
+    known.Push($base.Letter(49, "", base.Must))
+    known.Push($base.Letter(50, "", base.Must))
+    known.Push($base.Long(checkKey, "check-order", base.No))
+    known.Push($base.Long(noCheckKey, "nocheck-order", base.No))
+    known.Push($base.Long(headerKey, "header", base.No))
+    known.Push($base.Letter(122, "zero-terminated", base.No))
+    known
+}
+
+// Joins the lines of two sorted files.
+fn Join(&call base.Call, words [String]) i32 {
+    var read = base.ReadUsual(words, $joinOptions())
+    var plan = joinPlan {
+        keys = [0, 0] alone = [false, false] paired = true empty = kernel.New() hasEmpty = false anyCase = false tab = anyTab rest = kernel.New()
+        wishes = array.New<wish>() auto = false checks = 1 header = false end = 10 counts = [0, 0]
+    }
+    var chosen [2]bool = [false, false]
+    // Where the words of the last -o end. More of its list can follow as names.
+    var lists = array.New<usize>()
+    var olds = array.New<oldKey>()
+    for given in read.Options {
+        const over = base.AnswerTo(&call, given, joinHelp, 1)
+        if over >= 0 return over
+        match given.Key {
+            97: { if !chooseFile(&call, given.Value, &plan) return 1 }
+            118: {
+                if !chooseFile(&call, given.Value, &plan) return 1
+                plan.paired = false
+            }
+            101: {
+                if plan.hasEmpty && !plan.empty.Same(given.Value) {
+                    call.WarnText("conflicting empty-field replacement strings")
+                    return 1
+                }
+                plan.empty = given.Value.Copy()
+                plan.hasEmpty = true
+            }
+            105: { plan.anyCase = true }
+            49: { if !chooseKey(&call, given.Value, 0, &plan, &chosen) return 1 }
+            50: { if !chooseKey(&call, given.Value, 1, &plan, &chosen) return 1 }
+            106: {
+                // -j1 FIELD is an old form of -1 FIELD. Only the number of names tells whether it is used.
+                const last = kernel.FromText(words[given.Word - 1])
+                const digit = given.Value[0] if len(given.Value) == 1 && !last.Same(given.Value) else 0
+                if digit == 49 || digit == 50 {
+                    olds.Push(oldKey { place = given.Word side = usize.From(digit - 49) used = false })
+                    continue
+                }
+                if !chooseKey(&call, given.Value, 0, &plan, &chosen) || !chooseKey(&call, given.Value, 1, &plan, &chosen) return 1
+            }
+            111: {
+                lists.Push(given.Word)
+                if given.Value.Same(kernel.FromText("auto")) { plan.auto = true } else {
+                    if !addWishes(&call, given.Value, &plan.wishes) return 1
+                }
+            }
+            116: { if !chooseTab(&call, given.Value, &plan) return 1 }
+            122: { plan.end = 0 }
+            checkKey: { plan.checks = 2 }
+            noCheckKey: { plan.checks = 0 }
+            _: { plan.header = true }
+        }
+    }
+    var names = array.New<kernel.Block>()
+    var spared = len(read.Names) - 2 if len(read.Names) > 2 else 0
+    for index in 0..len(read.Names) {
+        const old = oldAt(olds, read.Places[index])
+        if spared > 0 && old < len(olds) {
+            spared -= 1
+            if !chooseKey(&call, read.Names[index], olds[old].side, &plan, &chosen) return 1
+            olds[old].used = true
+            continue
+        }
+        if spared > 0 && follows(lists, read.Places[index]) {
+            spared -= 1
+            lists.Push(read.Places[index] + 1)
+            if !addWishes(&call, read.Names[index], &plan.wishes) return 1
+            continue
+        }
+        names.Push($read.Names[index].Copy())
+    }
+    for old in olds {
+        if old.used { continue }
+        const field = kernel.FromText("1" if old.side == 0 else "2")
+        if !chooseKey(&call, field, 0, &plan, &chosen) || !chooseKey(&call, field, 1, &plan, &chosen) return 1
+    }
+    if len(names) < 2 {
+        if names.IsEmpty() { base.MissingWord(&call) } else { base.MissingAfter(&call, names[0]) }
+        return 1
+    }
+    if len(names) > 2 {
+        var text = kernel.FromText("extra operand ")
+        text.Add(call.Quoted(names[2]))
+        call.Misused(text)
+        return 1
+    }
+    // A list wins over auto, wherever it stands.
+    if !plan.wishes.IsEmpty() { plan.auto = false }
+    call.KnowLanguage()
+    var run = joinRun {
+        plan = $plan sides = array.New<joinSide>() collation = kernel.OpenCollation() left = kernel.New() right = kernel.New()
+        unpaired = false
+    }
+    for name in names {
+        const file = call.OpenInput(name) else code {
+            call.WarnFile(name, code)
+            return 1
+        }
+        run.sides.Push($joinSide {
+            from = newFeed(file, run.plan.end) name = name.Copy() lines = array.New<joinLine>() count = 0 number = 0
+            ended = false told = false spare = emptyLine()
+        })
+    }
+    if base.IsInput(names[0]) && base.IsInput(names[1]) {
+        // GNU adds the error that looking for the language left behind.
+        if call.IsWide() {
+            call.WarnCode("both files cannot be standard input", kernel.NoEntry)
+        } else {
+            call.WarnText("both files cannot be standard input")
+        }
+        return 1
+    }
+    var out = base.NewWriter(call.Out)
+    const fine = run.join(&call, &out)
+    if fine && (run.sides[0].told || run.sides[1].told) {
+        out.Flush()
+        call.WarnText("input is not in sorted order")
+    }
+    const code = base.Ended(&call, &out)
+    0 if fine && code == 0 && !run.sides[0].told && !run.sides[1].told else 1
+}
+
+// The option -j1 or -j2: how many words stood before what can be its field, and the file it is for then.
+struct oldKey {
+    place usize
+    side usize
+    used bool
+}
+
+fn oldAt(olds array.Array<oldKey>, place usize) usize {
+    for index in 0..len(olds) { if olds[index].place == place && !olds[index].used return index }
+    len(olds)
+}
+
+fn follows(lists array.Array<usize>, place usize) bool {
+    for one in lists { if one == place return true }
+    false
+}
+
+fn chooseFile(&call base.Call, text kernel.Block, &plan joinPlan) bool {
+    const number = base.WholeNumber(text) else { return wrongFile(&call, text) }
+    if number.Below || number.Value != 1 && number.Value != 2 return wrongFile(&call, text)
+    plan.alone[0 if number.Value == 1 else 1] = true
+    true
+}
+
+fn wrongFile(&call base.Call, text kernel.Block) bool {
+    base.WrongWord(&call, "invalid file number: ", text)
+    false
+}
+
+// Reads the number of a field. It counts from 1, and what comes back from 0.
+fn fieldOf(&call base.Call, text kernel.Block) Option<usize> {
+    const number = base.WholeNumber(text) else {
+        base.WrongWord(&call, "invalid field number: ", text)
+        return .None
+    }
+    if number.Below || number.Value == 0 {
+        base.WrongWord(&call, "invalid field number: ", text)
+        return .None
+    }
+    .Some(usizeOf(number.Value - 1))
+}
+
+fn chooseKey(&call base.Call, text kernel.Block, side usize, &plan joinPlan, &chosen [2]bool) bool {
+    const field = fieldOf(&call, text) else { return false }
+    if chosen[side] && plan.keys[side] != field {
+        var line = kernel.FromText("incompatible join fields ")
+        line.AddNumber(u64.From(plan.keys[side]), 0)
+        line.AddText(", ")
+        line.AddNumber(u64.From(field), 0)
+        call.Warn(line)
+        return false
+    }
+    chosen[side] = true
+    plan.keys[side] = field
+    true
+}
+
+fn chooseTab(&call base.Call, text kernel.Block, &plan joinPlan) bool {
+    var tab = 10
+    var rest = kernel.New()
+    if len(text) == 1 { tab = i32.From(text[0]) }
+    if text.Same(kernel.FromText("\\0")) { tab = 0 } else {
+        if len(text) > 1 {
+            call.KnowLanguage()
+            const rune = kernel.Decode(text, 0, len(text))
+            if !call.IsWide() || rune.Size < len(text) {
+                base.WrongWord(&call, "multi-character tab ", text)
+                return false
+            }
+            tab = i32.From(text[0])
+            rest = text.Part(1, len(text))
+        }
+    }
+    if plan.tab != anyTab && (plan.tab != tab || !plan.rest.Same(rest)) {
+        call.WarnText("incompatible tabs")
+        return false
+    }
+    plan.tab = tab
+    plan.rest = $rest
+    true
+}
+
+// Reads the fields that are to be written.
+fn addWishes(&call base.Call, text kernel.Block, &wishes array.Array<wish>) bool {
+    var at usize = 0
+    while true {
+        var end = at
+        while end < len(text) && text[end] != 44 && text[end] != 32 && text[end] != 9 { end += 1 }
+        const one = text.Part(at, end)
+        const first = one[0] if !one.IsEmpty() else 0
+        match first {
+            48: {
+                if len(one) > 1 {
+                    base.WrongWord(&call, "invalid field specifier: ", one)
+                    return false
+                }
+                wishes.Push(wish { side = 0 field = 0 })
+            }
+            49: { if !addWish(&call, one, 1, &wishes) return false }
+            50: { if !addWish(&call, one, 2, &wishes) return false }
+            _: {
+                base.WrongWord(&call, "invalid file number in field spec: ", one)
+                return false
+            }
+        }
+        at = end + 1
+        if at >= len(text) return true
+    }
+    true
+}
+
+fn addWish(&call base.Call, one kernel.Block, side i32, &wishes array.Array<wish>) bool {
+    if len(one) < 2 || one[1] != 46 {
+        base.WrongWord(&call, "invalid field specifier: ", one)
+        return false
+    }
+    const field = fieldOf(&call, one.Part(2, len(one))) else { return false }
+    wishes.Push(wish { side = side field = field })
+    true
+}
+
+struct joinRun {
+    plan joinPlan
+    sides array.Array<joinSide>
+    collation kernel.Collation
+    left kernel.Block
+    right kernel.Block
+    unpaired bool
+}
+
+methods joinRun {
+    // Reads one more line of a side behind those it holds. False when there is none or the command has to end.
+    fn read(&self, &call base.Call, &out base.Writer, side usize) bool {
+        if self.sides[side].ended return false
+        const one = self.sides[side].from.next() else {
+            self.sides[side].ended = true
+            return false
+        }
+        self.sides[side].number += 1
+        var line = replace self.sides[side].spare with emptyLine()
+        line.text.Clear()
+        line.text.AddPart(self.sides[side].from.text, one.from, one.to)
+        self.split(&line, call.Language)
+        const count = self.sides[side].count
+        if count < len(self.sides[side].lines) {
+            var old = replace self.sides[side].lines[count] with $line
+            self.sides[side].spare = $old
+        } else {
+            self.sides[side].lines.Push($line)
+        }
+        self.sides[side].count = count + 1
+        if count == 0 || self.plan.checks == 0 || self.sides[side].told || self.plan.checks == 1 && !self.unpaired return true
+        if self.compare(side, count - 1, side, count) <= 0 return true
+        self.sides[side].told = true
+        out.Flush()
+        var text = call.Named(self.sides[side].name)
+        text.Push(58)
+        text.AddNumber(self.sides[side].number, 0)
+        text.AddText(": is not sorted: ")
+        // GNU writes the line up to its first zero byte.
+        const size = len(self.sides[side].lines[count].text)
+        text.AddPart(self.sides[side].lines[count].text, 0, kernel.Find(self.sides[side].lines[count].text, 0, size, 0))
+        call.Warn(text)
+        self.plan.checks != 2
+    }
+
+    // Keeps only the last line of a side, or none.
+    fn keep(&self, side usize, last bool) void {
+        const count = self.sides[side].count
+        if last && count > 1 {
+            var kept = replace self.sides[side].lines[count - 1] with emptyLine()
+            var first = replace self.sides[side].lines[0] with $kept
+            self.sides[side].lines[count - 1] = $first
+        }
+        self.sides[side].count = 1 if last && count > 0 else 0
+    }
+
+    // Goes from the line of a side to the next one. The old one stays until the order is checked.
+    fn step(&self, &call base.Call, &out base.Writer, side usize) bool {
+        const had = self.sides[side].count
+        const more = self.read(&call, &out, side)
+        if self.sides[side].count > had {
+            self.keep(side, true)
+            return more
+        }
+        self.sides[side].count = 0
+        true
+    }
+
+    fn split(self, &line joinLine, language kernel.Language) void {
+        line.fields.Clear()
+        const size = len(line.text)
+        // An empty line has no field, not even an empty one.
+        if size == 0 return
+        var at usize = 0
+        if self.plan.tab == 10 {
+            // The whole line is one field.
+            line.fields.Push(part { from = 0 to = size })
+            return
+        }
+        if self.plan.tab == anyTab {
+            while true {
+                at = passBlanks(line.text, at, size, language, true)
+                if at == size return
+                const from = at
+                at = passBlanks(line.text, at, size, language, false)
+                line.fields.Push(part { from = from to = at })
+            }
+            return
+        }
+        const tab = u8.From(self.plan.tab) else 0
+        const more = len(self.plan.rest)
+        while true {
+            const from = at
+            while true {
+                at = kernel.Find(line.text, at, size, tab)
+                if at == size || more == 0 { break }
+                const whole = at + 1 + more <= size &&
+                    kernel.Compare(line.text, at + 1, at + 1 + more, self.plan.rest, 0, more) == 0
+                if whole { break }
+                at += 1
+            }
+            line.fields.Push(part { from = from to = at })
+            if at == size return
+            at += 1 + more
+        }
+    }
+
+    fn keyOf(self, side usize, index usize) part {
+        const key = self.plan.keys[side]
+        if key < len(self.sides[side].lines[index].fields) return self.sides[side].lines[index].fields[key]
+        part { from = 0 to = 0 }
+    }
+
+    // Compares the fields that count of two lines.
+    fn compare(&self, side usize, index usize, other usize, place usize) i32 {
+        const a = self.keyOf(side, index)
+        const b = self.keyOf(other, place)
+        if a.from == a.to && b.from == b.to return 0
+        if a.from == a.to return -1
+        if b.from == b.to return 1
+        if self.plan.anyCase {
+            var at usize = 0
+            while a.from + at < a.to && b.from + at < b.to {
+                const one = largeByte(self.sides[side].lines[index].text[a.from + at])
+                const two = largeByte(self.sides[other].lines[place].text[b.from + at])
+                if one < two return -1
+                if one > two return 1
+                at += 1
+            }
+            if a.to - a.from == b.to - b.from return 0
+            if a.to - a.from < b.to - b.from return -1
+            return 1
+        }
+        if self.collation.Plain {
+            return kernel.Compare(
+                self.sides[side].lines[index].text, a.from, a.to, self.sides[other].lines[place].text, b.from, b.to
+            )
+        }
+        var left = replace self.left with kernel.New()
+        var right = replace self.right with kernel.New()
+        const found = self.collation.Compare(
+            self.sides[side].lines[index].text, a.from, a.to, self.sides[other].lines[place].text, b.from, b.to, &left, &right
+        )
+        self.left = $left
+        self.right = $right
+        found
+    }
+
+    // Does the whole work. False when it had to end early, after a message.
+    fn join(&self, &call base.Call, &out base.Writer) bool {
+        for side in 0..len(self.sides) { if !self.read(&call, &out, side) && self.failed(&call, &out) return false }
+        for side in 0..len(self.sides) {
+            if self.sides[side].count > 0 { self.plan.counts[side] = len(self.sides[side].lines[0].fields) }
+        }
+        if self.plan.header && (self.sides[0].count > 0 || self.sides[1].count > 0) {
+            self.write(&out, self.sides[0].count > 0, 0, self.sides[1].count > 0, 0)
+            for side in 0..len(self.sides) {
+                self.sides[side].count = 0
+                if !self.read(&call, &out, side) && self.failed(&call, &out) return false
+            }
+        }
+        while self.sides[0].count > 0 && self.sides[1].count > 0 && out.Failed == 0 {
+            const order = self.compare(0, 0, 1, 0)
+            if order != 0 {
+                const side usize = 0 if order < 0 else 1
+                if self.plan.alone[side] { self.write(&out, side == 0, 0, side == 1, 0) }
+                if !self.step(&call, &out, side) || self.failed(&call, &out) return false
+                self.unpaired = true
+                continue
+            }
+            // All lines with the same field, of both files.
+            for side in 0..len(self.sides) {
+                while true {
+                    const had = self.sides[side].count
+                    const fine = self.read(&call, &out, side)
+                    if self.sides[side].count == had {
+                        if self.failed(&call, &out) return false
+                        break
+                    }
+                    if !fine return false
+                    if self.compare(side, 0, side, had) != 0 { break }
+                }
+            }
+            const one = self.sides[0].count - (0 if self.sides[0].ended else 1)
+            const two = self.sides[1].count - (0 if self.sides[1].ended else 1)
+            if self.plan.paired {
+                for index in 0..one { for other in 0..two { self.write(&out, true, index, true, other) } }
+            }
+            for side in 0..len(self.sides) { self.keep(side, !self.sides[side].ended) }
+        }
+        for side in 0..len(self.sides) {
+            const looks = self.plan.checks != 0 && !self.sides[side].told
+            while self.sides[side].count > 0 && (self.plan.alone[side] || looks) && out.Failed == 0 {
+                if self.plan.alone[side] { self.write(&out, side == 0, 0, side == 1, 0) }
+                if !self.step(&call, &out, side) || self.failed(&call, &out) return false
+            }
+        }
+        true
+    }
+
+    fn failed(&self, &call base.Call, &out base.Writer) bool {
+        for side in self.sides {
+            if side.from.failed != 0 {
+                out.Flush()
+                call.WarnCode("read error", side.from.failed)
+                return true
+            }
+        }
+        false
+    }
+
+    fn addField(self, &out base.Writer, some bool, side usize, index usize, field usize) void {
+        if some && field < len(self.sides[side].lines[index].fields) {
+            const place = self.sides[side].lines[index].fields[field]
+            if place.to > place.from {
+                out.Held.AddPart(self.sides[side].lines[index].text, place.from, place.to)
+                return
+            }
+        }
+        out.Held.Add(self.plan.empty)
+    }
+
+    fn addTab(self, &out base.Writer) void {
+        if self.plan.tab == anyTab {
+            out.Held.Push(32)
+            return
+        }
+        const tab = u8.From(self.plan.tab) else 0
+        out.Held.Push(tab)
+        out.Held.Add(self.plan.rest)
+    }
+
+    // Writes one line from a line of each file, or from only one of them.
+    fn write(self, &out base.Writer, one bool, first usize, two bool, second usize) void {
+        if !self.plan.wishes.IsEmpty() {
+            for index in 0..len(self.plan.wishes) {
+                if index > 0 { self.addTab(&out) }
+                const wanted = self.plan.wishes[index]
+                match wanted.side {
+                    0: { self.addKey(&out, one, first, second) }
+                    1: { self.addField(&out, one, 0, first, wanted.field) }
+                    _: { self.addField(&out, two, 1, second, wanted.field) }
+                }
+            }
+        } else {
+            self.addKey(&out, one, first, second)
+            self.addOthers(&out, one, 0, first)
+            self.addOthers(&out, two, 1, second)
+        }
+        out.Held.Push(self.plan.end)
+        out.Pass()
+    }
+
+    fn addKey(self, &out base.Writer, one bool, first usize, second usize) void {
+        if one { self.addField(&out, true, 0, first, self.plan.keys[0]) } else {
+            self.addField(&out, true, 1, second, self.plan.keys[1])
+        }
+    }
+
+    // Writes the fields of a line without the one that counts.
+    fn addOthers(self, &out base.Writer, some bool, side usize, index usize) void {
+        var count usize = 0
+        if some { count = len(self.sides[side].lines[index].fields) }
+        if self.plan.auto { count = self.plan.counts[side] }
+        for field in 0..count {
+            if field == self.plan.keys[side] { continue }
+            self.addTab(&out)
+            self.addField(&out, some, side, index, field)
+        }
+    }
+}

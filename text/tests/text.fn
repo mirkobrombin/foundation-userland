@@ -1,0 +1,44 @@
+package userland.text
+
+import userland.base
+import userland.kernel
+
+// Whether a command prints this for that input, with the exit code 0.
+fn prints(name String, command fn(&base.Call, [String]) i32, words [String], input String, wanted String) bool {
+    const shown = using(name, command, words, input)
+    shown.Code == 0 && said(shown.Out, wanted) && shown.Err.IsEmpty()
+}
+
+test "commands on text run many times in one process" {
+    const before = memory()
+    discard kernel.Close(before)
+    for turn in 0..100 {
+        expect(prints("head", Head, ["-n", "1"], "a\nb\n", "a\n"))
+        expect(prints("tail", Tail, ["-n", "1"], "a\nb\n", "b\n"))
+        expect(prints("tac", Tac, [], "a\nb\n", "b\na\n"))
+        expect(prints("tac", Tac, ["-r", "-s", "[^a-z]"], "a\nb-", "b-a\n"))
+        expect(prints("tee", Tee, [], "a\n", "a\n"))
+        expect(prints("od", Od, ["-An", "-tx1"], "ab", " 61 62\n"))
+        expect(prints("cut", Cut, ["-d:", "-f2"], "a:b:c\n", "b\n"))
+        expect(prints("paste", Paste, ["-s"], "a\nb\n", "a\tb\n"))
+        expect(prints("tr", Tr, ["a-c", "A-C"], "abcd", "ABCd"))
+        expect(prints("uniq", Uniq, ["-c"], "a\na\nb\n", "      2 a\n      1 b\n"))
+        expect(prints("nl", Nl, [], "a\n", "     1\ta\n"))
+        expect(prints("fold", Fold, ["-w", "2"], "abc\n", "ab\nc\n"))
+        expect(prints("expand", Expand, [], "a\tb\n", "a       b\n"))
+        expect(prints("unexpand", Unexpand, ["-a"], "a       b\n", "a\tb\n"))
+        expect(prints("base64", Base64, [], "abc", "YWJj\n"))
+        expect(prints("base32", Base32, ["-d"], "MFRGG===", "abc"))
+        expect(prints("basenc", Basenc, ["--base16"], "abc", "616263\n"))
+        expect(prints("tsort", Tsort, [], "b c\na b\n", "a\nb\nc\n"))
+        expect(prints("shuf", Shuf, ["-i", "3-3"], "", "3\n"))
+        expect(prints("sum", Sum, [], "abc", "16556     1\n"))
+        expect(prints("md5sum", Md5sum, [], "abc", "900150983cd24fb0d6963f7d28e17f72  -\n"))
+        expect(prints("numfmt", Numfmt, ["--to=si"], "1500\n", "1.5k\n"))
+        const missing = using("cut", Cut, ["-c1", "/nothing"], "")
+        expect(missing.Code == 1 && said(missing.Err, "cut: /nothing: No such file or directory\n"))
+    }
+    const after = memory()
+    discard kernel.Close(after)
+    expect(before == after)
+}

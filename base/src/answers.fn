@@ -23,6 +23,14 @@ fn Opened(&call Call, words [String], $known array.Array<Known>, help String, fa
     answered(&call, $Read(words, withUsual($known)), help, failed)
 }
 
+// Like Opened, for a command that changed its words before.
+fn OpenedBlocks(
+    &call Call, words array.Array<kernel.Block>, $known array.Array<Known>, help String, failed i32
+) Opening {
+    const strict = kernel.HasVariable("POSIXLY_CORRECT")
+    answered(&call, $ReadBlocks(words, withUsual($known), strict), help, failed)
+}
+
 // Reads the options together with those that every command has. Whoever goes through them asks AnswerTo.
 fn ReadUsual(words [String], $known array.Array<Known>) Words { Read(words, withUsual($known)) }
 

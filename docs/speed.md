@@ -8,11 +8,11 @@ To repeat the measurements:
 ```sh
 python3 compare/time.py GNU=gnu Foundation=build/bin
 python3 compare/time.py --short GNU=gnu Foundation=build/bin
+python3 compare/time.py --text GNU=gnu Foundation=build/bin
 ```
 
 ## Known to be slower than GNU
 
-- `printf` with `%f`, with widths and with many arguments takes about twice as long.
 - `cp -a` takes about 3% longer.
 - `wc -l` built with the Forge backend takes 419 ms. The table has the programs built with LLVM, the default.
 
@@ -72,10 +72,40 @@ except during the runs of `grep`.
 - `wc -l` spends nearly all of its time reading the file, so on one processor the three are about equal.
 - `cat` from a file to a file is not in the table. The Linux kernel makes that copy, so the time is that of the disk.
 
+## Text commands
+
+They read 50 MB of text with lines of about 70 bytes, or a table, a list of keys or sorted lines made from it. The
+medians are of 3 runs on one processor, with nothing else running.
+
+| | GNU | Foundation | uutils |
+| --- | ---: | ---: | ---: |
+| `head -n 500000 lines` | 29 | 18 | 18 |
+| `head -c 30M lines` | 7.06 | 4.04 | 2.32 |
+| `head -n -10 lines` | 12 | 6.77 | 3.09 |
+| `tee <lines` | 8.97 | 8.24 | 2.78 |
+| `cut -c1-20 lines` | 109 | 34 | 44 |
+| `cut -b1-20 lines` | 108 | 35 | 35 |
+| `cut -f2 table` | 191 | 55 | 59 |
+| `cut -f1,3-4 table` | 200 | 108 | 89 |
+| `cut -d  -f2 lines` | 189 | 53 | 58 |
+| `paste lines table` | 182 | 58 | 234 |
+| `paste -s lines` | 88 | 36 | 70 |
+| `paste -d, - - <lines` | 93 | 36 | 139 |
+| `comm sorted other` | 157 | 112 | 106 |
+| `comm -12 sorted other` | 158 | 92 | 109 |
+| `nl lines` | 149 | 68 | 69 |
+| `nl -ba lines` | 147 | 67 | 61 |
+| `fold lines` | 153 | 60 | 468 |
+| `fold -s -w 40 lines` | 208 | 81 | 550 |
+| `fold -b -w 40 lines` | 146 | 42 | 141 |
+| `unexpand -a lines` | 438 | 419 | 572 |
+| `tsort pairs` | 205 | 77 | 57 |
+
 ## Small commands
 
 Here nearly all of the time is the start of the program. Each command is started 200 times per run, 9 runs, with nothing
-else running.
+else running. The rows of `printf` with a format in quotes are of 100 starts per run and 5 runs. Compare
+numbers within a row only.
 
 | | GNU | Foundation | uutils |
 | --- | ---: | ---: | ---: |
@@ -103,5 +133,44 @@ else running.
 | start `[ 1 -lt 2 ]` | 0.38 | 0.28 | 1.14 |
 | start `expr 12 * 3` | 0.42 | 0.29 | 1.17 |
 | start `expr abc : a\(.*\)` | 0.45 | 0.40 | 1.29 |
+| start `comm` | 0.46 | 0.35 | 1.49 |
+| start `cut` | 0.70 | 0.61 | 2.61 |
+| start `fold` | 0.47 | 0.34 | 1.45 |
+| start `head` | 0.47 | 0.35 | 1.53 |
+| start `nl` | 0.48 | 0.45 | 1.50 |
+| start `paste` | 0.48 | 0.34 | 1.53 |
+| start `tee` | 0.47 | 0.33 | 1.46 |
+| start `tsort` | 0.46 | 0.37 | 1.43 |
+| start `unexpand` | 0.47 | 0.33 | 1.45 |
+| `printf '%s'` with 30000 words | 18 | 15 | 109 |
+| start `printf '%s' word` | 0.67 | 0.43 | 2.07 |
+| `printf '%12s'` with 30000 words | 17 | 12 | 98 |
+| start `printf '%12s' word` | 0.91 | 0.64 | 3.06 |
+| `printf '%-8.2s'` with 30000 words | 13 | 12 | 103 |
+| start `printf '%-8.2s' word` | 0.70 | 0.58 | 1.94 |
+| `printf '%d'` with 30000 words | 23 | 15 | 119 |
+| start `printf '%d' 12345` | 0.68 | 0.49 | 2.08 |
+| `printf '%08d'` with 30000 words | 26 | 13 | 139 |
+| start `printf '%08d' 12345` | 0.91 | 0.50 | 2.73 |
+| `printf '%+12.6d'` with 30000 words | 32 | 15 | 163 |
+| start `printf '%+12.6d' -12345` | 0.69 | 0.49 | 2.40 |
+| `printf '%x'` with 30000 words | 21 | 16 | 158 |
+| start `printf '%x' 48879` | 0.69 | 0.47 | 2.64 |
+| `printf '%#10x'` with 30000 words | 31 | 20 | 158 |
+| start `printf '%#10x' 48879` | 0.75 | 0.58 | 2.87 |
+| `printf '%f'` with 30000 words | 41 | 34 | 161 |
+| start `printf '%f' 17.25` | 0.64 | 0.46 | 2.28 |
+| `printf '%.2f'` with 30000 words | 36 | 18 | 128 |
+| start `printf '%.2f' 1234.567` | 0.64 | 0.42 | 1.96 |
+| `printf '%12.3f'` with 30000 words | 32 | 29 | 136 |
+| start `printf '%12.3f' 3.14159` | 0.69 | 0.46 | 1.84 |
+| `printf '%e'` with 30000 words | 47 | 30 | 179 |
+| start `printf '%e' 12345.678` | 0.85 | 0.55 | 2.89 |
+| `printf '%14.3e'` with 30000 words | 48 | 33 | 223 |
+| start `printf '%14.3e' 0.00012345` | 0.56 | 0.43 | 2.07 |
+| `printf '%g'` with 30000 words | 41 | 28 | 172 |
+| start `printf '%g' 0.0001234` | 0.89 | 0.71 | 2.90 |
+| `printf '%-16.10g'` with 30000 words | 60 | 32 | 188 |
+| start `printf '%-16.10g' 1234567.891` | 0.88 | 0.57 | 2.47 |
 
 `yes` in uutils gives the same memory to the reader again and again, and here it is written each time, as in GNU.

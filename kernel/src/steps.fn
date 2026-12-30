@@ -1,0 +1,104 @@
+package userland.kernel
+
+// Lines that are the same but for a decimal number that grows or shrinks by the same step in each. Up to
+// eight bytes of the number change at once, held in one word with the last digit in the lowest byte.
+struct Steps {
+    // Where the bytes that change start and end in a line.
+    from usize
+    end usize
+    // The digits with their values, and what is added to each. A point among them has no value.
+    now u64
+    step u64
+    point u64
+    up bool
+}
+
+const eachByte u64 = 0x0101010101010101
+
+// A word with the same byte in each of the lowest places.
+fn bytesOf(byte u64, size usize) u64 {
+    if size == 0 return 0
+    const spare u64 = 8 - u64.From(size)
+    byte * eachByte >> spare * 8
+}
+
+// Makes the bytes from `from` to `end` of a line ready, at most eight digits with at most one point among
+// them. The line with every step must have a number of as many digits, which the caller makes sure of.
+fn NewSteps(line Block, from usize, end usize, step u64, up bool) Steps {
+    if from >= end || end - from > 8 || end > line.count { panic("wrong digits") }
+    var made = Steps { from = from end = end now = 0 step = 0 point = 0 up = up }
+    var rest = step
+    var by u64 = 0
+    var at = end
+    while at > from {
+        at -= 1
+        const byte = line[at]
+        if byte >= 48 && byte <= 57 {
+            made.now = made.now | u64.From(byte - 48) << by
+            made.step = made.step | rest % 10 << by
+            rest = rest / 10
+        } else {
+            const all u64 = 255
+            made.point = made.point | all << by
+        }
+        by += 8
+    }
+    made
+}
+
+methods Block {
+    // Adds a line `count` times, each with the number after one more step, and changes the line to the last one.
+    fn AddSteps(&self, &line Block, &steps Steps, count usize) void {
+        const size = line.count
+        if steps.end > size || steps.from >= steps.end || steps.end - steps.from > 8 { panic("wrong digits") }
+        if count == 0 return
+        // Eight bytes are read and written at once.
+        line.Reserve(8)
+        self.Reserve(count * size + 16)
+        const digits = steps.end - steps.from
+        const spare u64 = (8 - u64.From(digits)) * 8
+        const nines = bytesOf(0xf6, digits)
+        const ones = bytesOf(0x10, digits)
+        const low = bytesOf(0x0f, digits)
+        var point u8 = 0
+        for at in steps.from..steps.end { if line[at] < 48 || line[at] > 57 { point = line[at] } }
+        const shown = bytesOf(0x30, digits) & ~steps.point | steps.point & bytesOf(u64.From(point), digits)
+        const hidden = ~steps.point
+        const through = steps.point & bytesOf(9, digits)
+        const tail = size - steps.end
+        var now = steps.now
+        // SAFETY: bounds: there is room for all lines and for eight bytes more, and the line has eight bytes
+        // more than it holds, so no wide read or write leaves its block.
+        unsafe {
+            const source = line.items
+            var target = self.items + self.count
+            for _ in 0..count {
+                if steps.up {
+                    // A digit above nine turns over and carries one into the next. A nine at the point lets it pass.
+                    const sum = (now | through) + steps.step + nines
+                    now = sum - (sum & ones) / 16 * 0xf6
+                } else {
+                    // The same with one that is taken from the next digit, which a zero at the point lets pass.
+                    const rest = (now & hidden) - steps.step
+                    now = rest - (rest & ones) / 16 * 6 & low
+                }
+                var at usize = 0
+                while at < steps.from {
+                    *pointerCast<*u64>(target + at) = *pointerCast<*const u64>(source + at)
+                    at += 8
+                }
+                *pointerCast<*u64>(target + steps.from) = turned(now & hidden | shown) >> spare
+                at = 0
+                while at < tail {
+                    *pointerCast<*u64>(target + steps.end + at) = *pointerCast<*const u64>(source + steps.end + at)
+                    at += 8
+                }
+                target = target + size
+            }
+        }
+        const last = self.count + count * size - size
+        self.count += count * size
+        for at in steps.from..steps.end { line[at] = self[last + at] }
+        steps.now = now
+    }
+}

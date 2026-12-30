@@ -799,21 +799,3 @@ fn addOctal(&out kernel.Block, value u32, width u32) void {
         out.Push(48 + digit)
     }
 }
-
-// Adds rights as nine letters, such as rwxr-xr-x.
-fn addRights(&out kernel.Block, rights u32) void {
-    const letters = kernel.FromText("rwxrwxrwx")
-    var bit u32 = 0x100
-    const none usize = 0
-    for at in none..9 {
-        var letter = letters[at] if (rights & bit) != 0 else 45
-        // The bits before the nine change the letter that says who may run the file.
-        const special u32 = (0x800 if at == 2 else 0x400) if at < 8 else 0x200
-        if at % 3 == 2 && (rights & special) != 0 {
-            const small u8 = 116 if at == 8 else 115
-            letter = small if letter == 120 else small - 32
-        }
-        out.Push(letter)
-        bit = bit >> 1
-    }
-}

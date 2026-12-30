@@ -1,0 +1,366 @@
+package userland.core
+
+import std.array
+import userland.base
+import userland.kernel
+
+const chmodHelp String = " [OPTION]... MODE[,MODE]... FILE...\n   or: chmod [OPTION]... --reference=FILE FILE...\nGives each FILE the rights MODE, such as 755, u=rwx,go=rx or +x.\n\n  -R, --recursive      the files in folders too\n  -H                   with -R, enter a FILE that is a link to a folder; this is usual\n  -L                   with -R, enter all links to folders\n  -P                   with -R, enter no links\n      --dereference    change what a link leads to; this is usual\n  -h, --no-dereference leave links and what they lead to alone\n  -c, --changes        tell which files get other rights\n  -v, --verbose        tell about every file\n  -f, --silent, --quiet  leave out most messages\n      --reference=FILE use the rights of FILE\n      --preserve-root  refuse -R on /\n      --no-preserve-root  accept it; this is usual\n      --help           show this help\n      --version        show the version\n\nMODE is up to four digits in base 8, or parts such as [ugoa]...[-+=][rwxXst]... or [-+=][ugo].\n"
+
+const keyReference i32 = 2001
+const keyFollow i32 = 2002
+const keyKeepRoot i32 = 2003
+const keyAnyRoot i32 = 2004
+
+const tellNothing i32 = 0
+const tellChanges i32 = 1
+const tellAll i32 = 2
+
+// The options that chmod, chown and chgrp share.
+struct treeRules {
+    recursive bool
+    // Which links a walk enters.
+    enter i32
+    hasEnter bool
+    // What happens to links: 0 when nothing was said, 1 when they are followed, 2 when they are not.
+    links i32
+    tell i32
+    quiet bool
+    keepRoot bool
+
+    // Takes one of the shared options. False when it is another one.
+    fn take(&self, key i32) bool {
+        match key {
+            82: { self.recursive = true }
+            72: {
+                self.enter = base.FollowNamed
+                self.hasEnter = true
+            }
+            76: {
+                self.enter = base.FollowAll
+                self.hasEnter = true
+            }
+            80: {
+                self.enter = base.FollowNone
+                self.hasEnter = true
+            }
+            104: { self.links = 2 }
+            99: { self.tell = tellChanges }
+            118: { self.tell = tellAll }
+            102: { self.quiet = true }
+            _: {
+                if key == keyFollow { self.links = 1 } else {
+                    if key == keyKeepRoot { self.keepRoot = true } else {
+                        if key == keyAnyRoot { self.keepRoot = false } else { return false }
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    // Whether a folder is `/` and must be left alone, with a message.
+    fn guards(self, &call base.Call, name kernel.Block, facts kernel.Facts) bool {
+        self.recursive && self.keepRoot && isRoot(&call, name, facts)
+    }
+
+    fn lost(self, &call base.Call, what String, name kernel.Block, code i32) void {
+        if self.quiet return
+        var line = kernel.FromText(what)
+        line.Add(call.Quoted(name))
+        if code == 0 { call.Warn(line) } else { warnAbout(&call, line, code) }
+    }
+}
+
+// Whether a folder is `/`, with a message that it is left alone.
+fn isRoot(&call base.Call, name kernel.Block, facts kernel.Facts) bool {
+    const root = kernel.AboutName(kernel.Here, kernel.FromText("/"), true) else { return false }
+    if !root.SameFile(facts) return false
+    var line = kernel.FromText("it is dangerous to operate recursively on ")
+    line.Add(call.Quoted(name))
+    if !name.Same(kernel.FromText("/")) { line.AddText(" (same as '/')") }
+    call.Warn(line)
+    call.WarnText("use --no-preserve-root to override this failsafe")
+    true
+}
+
+fn newTreeRules() treeRules {
+    treeRules {
+        recursive = false enter = base.FollowNamed hasEnter = false links = 0 tell = tellNothing quiet = false
+        keepRoot = false
+    }
+}
+
+fn treeOptions() array.Array<base.Known> {
+    var known = base.NoOptions()
+    known.Push($base.Letter(82, "recursive", base.No))
+    known.Push($base.Letter(72, "", base.No))
+    known.Push($base.Letter(76, "", base.No))
+    known.Push($base.Letter(80, "", base.No))
+    known.Push($base.Letter(104, "no-dereference", base.No))
+    known.Push($base.Long(keyFollow, "dereference", base.No))
+    known.Push($base.Letter(99, "changes", base.No))
+    known.Push($base.Letter(118, "verbose", base.No))
+    known.Push($base.Letter(102, "silent", base.No))
+    known.Push($base.Long(102, "quiet", base.No))
+    known.Push($base.Long(keyReference, "reference", base.Must))
+    known.Push($base.Long(keyKeepRoot, "preserve-root", base.No))
+    known.Push($base.Long(keyAnyRoot, "no-preserve-root", base.No))
+    known
+}
+
+struct rightsGiver {
+    rules treeRules
+    mode Mode
+    hidden u32
+    // Whether the mode was given like an option, such as -w. Then it is told when `hidden` keeps rights.
+    asOption bool
+
+    // Gives one file its rights. False after a message.
+    fn give(self, &call base.Call, walk base.Walk) bool {
+        const old = walk.Facts.Rights()
+        const wanted = self.mode.Of(old, walk.Facts.IsFolder(), self.hidden)
+        match kernel.SetNameRights(walk.Folder, walk.Name, wanted) {
+            Ok: {}
+            Err(code): {
+                self.rules.lost(&call, "changing permissions of ", walk.Path, code)
+                if self.rules.tell == tellAll { self.show(&call, walk.Path, "failed to change mode of ", old, wanted) }
+                return false
+            }
+        }
+        var now = wanted
+        // The system may leave out special rights without an error.
+        if (wanted & everyRight & ~kernel.AllRights) != 0 && self.rules.tell != tellNothing {
+            match kernel.AboutName(walk.Folder, walk.Name, true) {
+                Ok(found): { now = found.Rights() }
+                Err(_): {}
+            }
+        }
+        if now != old {
+            if self.rules.tell != tellNothing { self.show(&call, walk.Path, "mode of ", old, now) }
+        } else {
+            if self.rules.tell == tellAll {
+                var line = kernel.FromText("mode of ")
+                line.Add(call.Quoted(walk.Path))
+                line.AddText(" retained as ")
+                addShownRights(&line, now)
+                call.Line(line)
+            }
+        }
+        if !self.asOption return true
+        const clear = self.mode.Of(old, walk.Facts.IsFolder(), 0)
+        if (wanted & ~clear) == 0 return true
+        var line = call.Named(walk.Path)
+        line.AddText(": new permissions are ")
+        addRights(&line, wanted)
+        line.AddText(", not ")
+        addRights(&line, clear)
+        call.Warn(line)
+        false
+    }
+
+    fn show(self, &call base.Call, name kernel.Block, what String, old u32, now u32) void {
+        var line = kernel.FromText(what)
+        line.Add(call.Quoted(name))
+        line.AddText(" changed from " if what == "mode of " else " from ")
+        addShownRights(&line, old)
+        line.AddText(" to ")
+        addShownRights(&line, now)
+        call.Line(line)
+    }
+
+    fn notReached(self, &call base.Call, name kernel.Block) void {
+        if self.rules.tell != tellAll return
+        var line = call.Quoted(name)
+        line.AddText(" could not be accessed")
+        call.Line(line)
+    }
+
+    fn leaveLink(self, &call base.Call, name kernel.Block) void {
+        if self.rules.tell != tellAll return
+        var line = kernel.FromText("neither symbolic link ")
+        line.Add(call.Quoted(name))
+        line.AddText(" nor referent has been changed")
+        call.Line(line)
+    }
+
+    // Goes through a name on the command line. False after a message.
+    fn go(self, &call base.Call, name kernel.Block) bool {
+        const rules = self.rules
+        // A link on the command line is followed unless an option says otherwise.
+        const plain = base.FollowNone if rules.links == 2 || rules.enter == base.FollowNone else base.FollowNamed
+        const follow = rules.enter if rules.recursive else plain
+        var walk = base.NewWalk(call.Folder, name, follow)
+        var good = true
+        while true {
+            const found = walk.Next()
+            match found {
+                base.NothingMore: { return good }
+                base.FolderAfter: {}
+                base.FolderShut: {
+                    rules.lost(&call, "cannot read directory ", walk.Path, walk.Code)
+                    self.notReached(&call, walk.Path)
+                    good = false
+                }
+                base.NameLost: {
+                    rules.lost(&call, "cannot access ", walk.Path, walk.Code)
+                    self.notReached(&call, walk.Path)
+                    good = false
+                }
+                base.LinkLost: {
+                    if rules.links == 2 {
+                        self.leaveLink(&call, walk.Path)
+                        continue
+                    }
+                    rules.lost(&call, "cannot operate on dangling symlink ", walk.Path, 0)
+                    self.notReached(&call, walk.Path)
+                    good = false
+                }
+                _: {
+                    if !rules.recursive { walk.Skip() }
+                    if walk.Facts.IsLink() && rules.links == 1 {
+                        // What the link leads to gets the rights, but is not entered.
+                        match kernel.AboutName(walk.Folder, walk.Name, true) {
+                            Ok(target): { walk.Facts = target }
+                            Err(code): {
+                                rules.lost(&call, "cannot dereference ", walk.Path, code)
+                                self.notReached(&call, walk.Path)
+                                good = false
+                                continue
+                            }
+                        }
+                    }
+                    // Without -R, -P only changes what is known about a link before.
+                    if walk.Facts.IsLink() && (rules.recursive || rules.links == 2) {
+                        self.leaveLink(&call, walk.Path)
+                        continue
+                    }
+                    if walk.Depth() == 0 && walk.Facts.IsFolder() && rules.guards(&call, name, walk.Facts) {
+                        return false
+                    }
+                    if rules.links == 2 && follow != base.FollowNone && isLink(walk) {
+                        self.leaveLink(&call, walk.Path)
+                        continue
+                    }
+                    if !self.give(&call, walk) { good = false }
+                }
+            }
+        }
+        good
+    }
+}
+
+// Whether the file that a walk is at was reached through a link.
+fn isLink(walk base.Walk) bool {
+    const facts = kernel.AboutName(walk.Folder, walk.Name, false) else { return false }
+    facts.IsLink()
+}
+
+// Rights as chmod shows them, such as 0644 (rw-r--r--).
+fn addShownRights(&line kernel.Block, rights u32) void {
+    addOctal(&line, rights, 4)
+    line.AddText(" (")
+    addRights(&line, rights)
+    line.Push(41)
+}
+
+// Whether a word is a mode that starts with a minus, such as -w or -Rw. Those are read as one mode.
+fn isModeWord(word kernel.Block) bool {
+    if len(word) < 2 || word[0] != 45 || word[1] == 45 return false
+    for at in 1..len(word) {
+        match word[at] {
+            82: {}
+            72: {}
+            76: {}
+            80: {}
+            99: {}
+            102: {}
+            104: {}
+            118: {}
+            _: { return isModeByte(word[at]) }
+        }
+    }
+    false
+}
+
+fn isModeByte(byte u8) bool {
+    const all = kernel.FromText("rwxXstugoa01234567,+=")
+    kernel.Find(all, 0, len(all), byte) < len(all)
+}
+
+// Gives files other rights.
+fn Chmod(&call base.Call, words [String]) i32 {
+    // Modes such as -w are taken out first, for they are no options.
+    const all = base.Blocks(words)
+    var others = array.New<kernel.Block>()
+    var mode = kernel.New()
+    var hasMode = false
+    var ended = false
+    for index in 0..len(all) {
+        const word = all[index].Copy()
+        if word.Same(kernel.FromText("--")) { ended = true }
+        if ended || !isModeWord(word) || index > 0 && takesNext(all[index - 1]) {
+            others.Push($word)
+            continue
+        }
+        if hasMode { mode.Push(44) }
+        mode.Add(word)
+        hasMode = true
+    }
+    const opening = base.OpenedBlocks(&call, others, $treeOptions(), chmodHelp, 1)
+    if opening.Over return opening.Code
+    var rules = newTreeRules()
+    var reference = kernel.New()
+    var hasReference = false
+    for given in opening.Words.Options {
+        if given.Key == keyReference {
+            reference = given.Value.Copy()
+            hasReference = true
+        } else { discard rules.take(given.Key) }
+    }
+    if hasReference && hasMode {
+        call.Misused(kernel.FromText("cannot combine mode and --reference options"))
+        return 1
+    }
+    var first usize = 0
+    const count = len(opening.Words.Names)
+    if !hasMode && !hasReference {
+        if count > 0 { mode = opening.Words.Names[0].Copy() }
+        first = 1
+    }
+    if count <= first {
+        if count == 0 { base.MissingWord(&call) } else { base.MissingAfter(&call, opening.Words.Names[count - 1]) }
+        return 1
+    }
+    var giver = rightsGiver { rules = rules mode = NoMode() hidden = 0 asOption = hasMode }
+    if hasReference {
+        const model = kernel.AboutName(call.Folder, reference, true) else code {
+            var text = kernel.FromText("failed to get attributes of ")
+            text.Add(call.Quoted(reference))
+            warnAbout(&call, text, code)
+            return 1
+        }
+        giver.mode = numberMode(model.Rights())
+    } else {
+        match ReadMode(mode) {
+            Some(read): { giver.mode = $read }
+            None: {
+                base.MisusedWord(&call, "invalid mode: ", mode)
+                return 1
+            }
+        }
+    }
+    if rules.recursive && rules.links == 1 && rules.enter == base.FollowNone {
+        call.WarnText("-R --dereference requires either -H or -L")
+        return 1
+    }
+    if giver.mode.needsHidden() { giver.hidden = kernel.HiddenRights() }
+    var code i32 = 0
+    for index in first..count { if !giver.go(&call, opening.Words.Names[index]) { code = 1 } }
+    call.EndLines(code)
+}
+
+// Whether a word is an option that takes the next word.
+fn takesNext(text kernel.Block) bool {
+    const full = kernel.FromText("--reference")
+    len(text) > 4 && len(text) <= len(full) && kernel.Compare(text, 0, len(text), full, 0, len(text)) == 0
+}

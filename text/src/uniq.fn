@@ -1,0 +1,338 @@
+package userland.text
+
+import std.array
+import userland.base
+import userland.kernel
+
+const uniqHelp String = " [OPTION]... [INPUT [OUTPUT]]\nReads INPUT and writes one of several equal lines in a row to OUTPUT. Without names, it uses the input and the\noutput of the command.\n\n  -c, --count             write before each line how often it was there\n  -d, --repeated          write only lines that were there several times, once each\n  -D                      write all lines that were there several times\n      --all-repeated[=METHOD]    the same as -D, with an empty line between the groups:\n                          none (no such line), prepend or separate\n  -f, --skip-fields=N     compare without the first N fields\n      --group[=METHOD]    write all lines, with an empty line between the groups:\n                          separate, prepend, append or both\n  -i, --ignore-case       a small letter is equal to a large one\n  -s, --skip-chars=N      compare without the first N bytes\n  -u, --unique            write only lines that were there once\n  -w, --check-chars=N     compare no more than N bytes\n  -z, --zero-terminated   a line ends in a zero byte, not in a new line\n      --help              show this help\n      --version           show the version\n\nA field is blank space followed by other characters. Fields are skipped before bytes.\n"
+
+const uniqGroupKey i32 = 300
+const allRepeatedKey i32 = 301
+
+const apartNone i32 = 0
+const apartBefore i32 = 1
+const apartAfter i32 = 2
+const apartBetween i32 = 3
+const apartBoth i32 = 4
+
+const zeroDigit usize = 48
+const noEnd usize = 0xffffffffffffffff
+
+struct uniqPlan {
+    fields usize
+    bytes usize
+    most usize
+    anyCase bool
+    counts bool
+    // Lines that were there once, the first of several, and the ones after it.
+    single bool
+    first bool
+    later bool
+    grouped bool
+    apart i32
+    end u8
+}
+
+// Joins equal lines that follow each other.
+fn Uniq(&call base.Call, words [String]) i32 {
+    var known = base.NoOptions()
+    known.Push($base.Letter(99, "count", base.No))
+    known.Push($base.Letter(100, "repeated", base.No))
+    known.Push($base.Letter(68, "", base.No))
+    known.Push($base.Long(allRepeatedKey, "all-repeated", base.May))
+    known.Push($base.Letter(102, "skip-fields", base.Must))
+    known.Push($base.Long(uniqGroupKey, "group", base.May))
+    known.Push($base.Letter(105, "ignore-case", base.No))
+    known.Push($base.Letter(115, "skip-chars", base.Must))
+    known.Push($base.Letter(117, "unique", base.No))
+    known.Push($base.Letter(119, "check-chars", base.Must))
+    known.Push($base.Letter(122, "zero-terminated", base.No))
+    for digit in zeroDigit..zeroDigit + 10 { known.Push($base.Letter(byteOf(digit), "", base.No)) }
+    var read = base.ReadUsual(words, $known)
+    var plan = uniqPlan {
+        fields = 0 bytes = 0 most = noEnd anyCase = false counts = false single = true first = true later = false
+        grouped = false apart = apartNone end = 10
+    }
+    var chosen = false
+    // The old form -N gives the number of fields. Its digits stand one after the other.
+    var digits = false
+    for given in read.Options {
+        const over = base.AnswerTo(&call, given, uniqHelp, 1)
+        if over >= 0 return over
+        match given.Key {
+            99: {
+                plan.counts = true
+                chosen = true
+            }
+            100: {
+                plan.single = false
+                chosen = true
+            }
+            68: {
+                plan.single = false
+                plan.later = true
+                chosen = true
+            }
+            allRepeatedKey: {
+                plan.single = false
+                plan.later = true
+                chosen = true
+                plan.apart = apartNone
+                if given.HasValue {
+                    plan.apart = call.Choose(
+                        "--all-repeated", given.Value, ["none", "prepend", "separate"], [apartNone, apartBefore, apartBetween]
+                    )
+                    if plan.apart < 0 return 1
+                }
+            }
+            uniqGroupKey: {
+                plan.grouped = true
+                plan.apart = apartBetween
+                if given.HasValue {
+                    plan.apart = call.Choose(
+                        "--group", given.Value, ["prepend", "append", "separate", "both"],
+                        [apartBefore, apartAfter, apartBetween, apartBoth]
+                    )
+                    if plan.apart < 0 return 1
+                }
+            }
+            102: {
+                digits = false
+                if !uniqNumber(&call, given.Value, "invalid number of fields to skip", &plan.fields) return 1
+            }
+            105: { plan.anyCase = true }
+            115: { if !uniqNumber(&call, given.Value, "invalid number of bytes to skip", &plan.bytes) return 1 }
+            117: {
+                plan.first = false
+                chosen = true
+            }
+            119: { if !uniqNumber(&call, given.Value, "invalid number of bytes to compare", &plan.most) return 1 }
+            122: { plan.end = 0 }
+            _: {
+                if !digits { plan.fields = 0 }
+                digits = true
+                const digit = usizeOfKey(given.Key - 48)
+                plan.fields = plan.fields * 10 + digit if plan.fields < noEnd / 10 - 1 else noEnd
+            }
+        }
+    }
+    var names = array.New<kernel.Block>()
+    for index in 0..len(read.Names) {
+        const name = read.Names[index].Copy()
+        // The old form +N gives the number of bytes.
+        const isOld = index < read.Before && len(name) > 1 && name[0] == 43 && kernel.IsDigit(name[1])
+        if isOld {
+            const old = base.ReadAmount(name, "")
+            if old.State != base.WrongAmount {
+                plan.bytes = limited(old.Value)
+                continue
+            }
+        }
+        if len(names) == 2 {
+            base.ExtraWord(&call, name)
+            return 1
+        }
+        names.Push($name)
+    }
+    if plan.grouped && chosen {
+        call.Misused(kernel.FromText("--group is mutually exclusive with -c/-d/-D/-u"))
+        return 1
+    }
+    if plan.counts && plan.later {
+        call.Misused(kernel.FromText("printing all duplicated lines and repeat counts is meaningless"))
+        return 1
+    }
+    const name = names[0].Copy() if len(names) > 0 else kernel.FromText("-")
+    const file = call.OpenInput(name) else code {
+        call.WarnFile(name, code)
+        return 1
+    }
+    var target = call.Out
+    const elsewhere = len(names) == 2 && !base.IsInput(names[1])
+    if elsewhere {
+        const flags = kernel.WriteOnly | kernel.Create | kernel.Truncate
+        const opened = kernel.Open(call.Folder, names[1], flags, 0x1b6) else code {
+            call.WarnFile(names[1], code)
+            return 1
+        }
+        target = opened
+    }
+    var out = base.NewWriter(target)
+    call.KnowLanguage()
+    const code = uniqLines(&out, file, plan, call.Language)
+    call.CloseInput(file)
+    if code != 0 {
+        out.Flush()
+        var text = kernel.FromText("error reading ")
+        text.Add(call.Quoted(name))
+        text.AddText(": ")
+        text.AddText(kernel.Message(code))
+        call.Warn(text)
+        return 1
+    }
+    const ended = base.Ended(&call, &out)
+    if elsewhere { discard kernel.Close(target) }
+    ended
+}
+
+fn usizeOfKey(value i32) usize {
+    const size = usize.From(value) else 0
+    size
+}
+
+fn limited(value u64) usize { usize.From(value) }
+
+fn uniqNumber(&call base.Call, word kernel.Block, what String, &into usize) bool {
+    const amount = base.ReadAmount(word, "")
+    if amount.State == base.WrongAmount {
+        var text = word.Copy()
+        text.AddText(": ")
+        text.AddText(what)
+        call.Warn(text)
+        return false
+    }
+    into = limited(amount.Value)
+    true
+}
+
+// The part of a line that is compared.
+fn keyStart(text kernel.Block, from usize, to usize, plan uniqPlan, language kernel.Language) usize {
+    const wide = language.Wide
+    var at = from
+    var left = plan.fields
+    while left > 0 && at < to {
+        at = passBlanks(text, at, to, language, true)
+        at = passBlanks(text, at, to, language, false)
+        left -= 1
+    }
+    if wide {
+        var skipped usize = 0
+        while skipped < plan.bytes && at < to {
+            const size = kernel.Decode(text, at, to).Size
+            at += size if size > 0 else 1
+            skipped += 1
+        }
+        return at
+    }
+    if plan.bytes < to - at return at + plan.bytes
+    to
+}
+
+// How many bytes are compared. In a language with long characters, GNU takes the length of the first one for all
+// of them.
+fn keyLimit(text kernel.Block, from usize, to usize, most usize, wide bool) usize {
+    if most == noEnd || from == to return most
+    const read = kernel.Decode(text, from, to).Size if wide else 1
+    const size = read if read > 0 else 1
+    if most > noEnd / size return noEnd
+    most * size
+}
+
+// The end of the blanks at a place, or of the characters that are none.
+fn passBlanks(text kernel.Block, from usize, to usize, language kernel.Language, blank bool) usize {
+    var at = from
+    while at < to {
+        var size usize = 1
+        var isBlank = isBlankByte(text[at])
+        if text[at] > 127 && language.Wide {
+            const read = kernel.Decode(text, at, to)
+            if read.Size > 0 {
+                size = read.Size
+                isBlank = language.IsKind(read.Code, blankKind)
+            }
+        }
+        if isBlank != blank return at
+        at += size
+    }
+    at
+}
+
+const blankKind i32 = 6
+
+fn isBlankByte(byte u8) bool { byte == 32 || byte == 9 || byte == 10 }
+
+fn isSameKey(a kernel.Block, from usize, to usize, b kernel.Block, start usize, end usize, anyCase bool) bool {
+    if to - from != end - start return false
+    if !anyCase return kernel.Compare(a, from, to, b, start, end) == 0
+    for index in 0..to - from { if largeByte(a[from + index]) != largeByte(b[start + index]) return false }
+    true
+}
+
+fn largeByte(byte u8) u8 { byte - 32 if byte >= 97 && byte <= 122 else byte }
+
+fn uniqLines(&out base.Writer, file i32, plan uniqPlan, language kernel.Language) i32 {
+    const wide = language.Wide
+    var from = newFeed(file, plan.end)
+    // The line that the next ones are compared with, and the part of it that counts.
+    var held = kernel.New()
+    var low usize = 0
+    var high usize = 0
+    var times u64 = 0
+    var any = false
+    while out.Failed == 0 {
+        const one = from.next() else { break }
+        const start = keyStart(from.text, one.from, one.to, plan, language)
+        const most = keyLimit(from.text, start, one.to, plan.most, wide)
+        const stop = start + most if most < one.to - start else one.to
+        const same = times > 0 && isSameKey(held, low, high, from.text, start, stop, plan.anyCase)
+        if same {
+            times += 1
+            if plan.grouped {
+                addLine(&out, from.text, one.from, one.to, plan.end)
+                continue
+            }
+            if times == 2 && plan.later { apartRepeated(&out, plan, &any) }
+            // Without the wish for lines that were there once, the first of a group is written too. With it GNU
+            // leaves out the last one.
+            if plan.later && (times == 2 || !plan.first) { addLine(&out, held, 0, len(held), plan.end) }
+            if plan.later {
+                if plan.first { addLine(&out, from.text, one.from, one.to, plan.end) } else {
+                    held.Clear()
+                    held.AddPart(from.text, one.from, one.to)
+                    low = start - one.from
+                    high = stop - one.from
+                }
+            }
+            continue
+        }
+        if times > 0 && !plan.grouped { endGroup(&out, held, times, plan) }
+        if plan.grouped {
+            const before = plan.apart == apartBefore || plan.apart == apartBoth
+            if any && plan.apart != apartNone || before { out.Held.Push(plan.end) }
+            any = true
+            addLine(&out, from.text, one.from, one.to, plan.end)
+        }
+        held.Clear()
+        held.AddPart(from.text, one.from, one.to)
+        low = start - one.from
+        high = stop - one.from
+        times = 1
+    }
+    if from.failed != 0 return from.failed
+    if times > 0 && !plan.grouped { endGroup(&out, held, times, plan) }
+    if plan.grouped && any && (plan.apart == apartAfter || plan.apart == apartBoth) { out.Held.Push(plan.end) }
+    0
+}
+
+fn apartRepeated(&out base.Writer, plan uniqPlan, &any bool) void {
+    if plan.apart == apartBefore || plan.apart == apartBetween && any { out.Held.Push(plan.end) }
+    any = true
+}
+
+fn addLine(&out base.Writer, text kernel.Block, from usize, to usize, end u8) void {
+    out.Held.AddPart(text, from, to)
+    out.Held.Push(end)
+    out.Pass()
+}
+
+// Writes the line that stands for a group.
+fn endGroup(&out base.Writer, held kernel.Block, times u64, plan uniqPlan) void {
+    if plan.later return
+    const wanted = plan.single if times == 1 else plan.first
+    if !wanted return
+    if plan.counts {
+        out.Held.AddNumber(times, 7)
+        out.Held.Push(32)
+    }
+    addLine(&out, held, 0, len(held), plan.end)
+}

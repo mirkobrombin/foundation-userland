@@ -1,0 +1,402 @@
+package userland.text
+
+import std.array
+import userland.base
+import userland.kernel
+
+const shufHelp String = " [OPTION]... [FILE]\n   or: {} -e [OPTION]... [TEXT]...\n   or: {} -i LOW-HIGH [OPTION]...\nWrites the lines of a file in random order. Without a FILE, or for the name -, it reads the input.\n\n  -e, --echo                 each TEXT is a line\n  -i, --input-range=LOW-HIGH each number from LOW to HIGH is a line\n  -n, --head-count=N         write at most N lines\n  -o, --output=FILE          write to FILE and not to the output\n      --random-source=FILE   take random bytes from FILE\n  -r, --repeat               a line can come more than once; without -n it does not end\n  -z, --zero-terminated      a line ends in a zero byte, not in a new line\n      --help                 show this help\n      --version              show the version\n"
+
+const sourceKey i32 = 300
+
+// Random numbers below a limit, each as probable as the others. They are made from bytes, of a file or of the
+// system, and what a number does not use up of its bytes serves for the next one.
+struct chance {
+    // The file with the bytes, or -1 for those of the system.
+    file i32
+    name kernel.Block
+    held kernel.Block
+    at usize
+    // A number that is random between 0 and `most`.
+    rest u64
+    most u64
+    failed bool
+}
+
+methods chance {
+    fn byte(&self, &call base.Call) u64 {
+        if self.at == len(self.held) {
+            self.held.Clear()
+            self.at = 0
+            if self.file < 0 {
+                kernel.AddRandom(&self.held, 65536)
+            } else {
+                const size = kernel.Read(self.file, &self.held, 4096) else code {
+                    if !self.failed {
+                        var text = call.Word(self.name)
+                        text.AddText(": read error: ")
+                        text.AddText(kernel.Message(code))
+                        call.Warn(text)
+                    }
+                    self.failed = true
+                    0
+                }
+                if size == 0 {
+                    if !self.failed {
+                        var text = call.Word(self.name)
+                        text.AddText(": end of file")
+                        call.Warn(text)
+                    }
+                    self.failed = true
+                }
+            }
+        }
+        if self.failed return 0
+        self.at += 1
+        u64.From(self.held[self.at - 1])
+    }
+
+    // A number from 0 to `last`.
+    fn upTo(&self, &call base.Call, last u64) u64 {
+        while !self.failed {
+            while self.most < last {
+                self.rest = self.rest << 8 | self.byte(&call)
+                self.most = self.most << 8 | 255
+                if self.failed return 0
+            }
+            if self.most == last {
+                const value = self.rest
+                self.rest = 0
+                self.most = 0
+                return value
+            }
+            // The numbers up to `most` are parted into equal groups of last + 1. Those that are left over would
+            // make some results more probable, so they lead to another try.
+            const count = last + 1
+            const extra = self.most - last
+            const over = extra % count
+            const end = self.most - over
+            if self.rest <= end {
+                const value = self.rest % count
+                self.rest = self.rest / count
+                self.most = extra / count
+                return value
+            }
+            self.rest = self.rest - end - 1
+            self.most = over - 1
+        }
+        0
+    }
+}
+
+// Writes lines in random order.
+fn Shuf(&call base.Call, words [String]) i32 {
+    var known = base.NoOptions()
+    known.Push($base.Letter(101, "echo", base.No))
+    known.Push($base.Letter(105, "input-range", base.Must))
+    known.Push($base.Letter(110, "head-count", base.Must))
+    known.Push($base.Letter(111, "output", base.Must))
+    known.Push($base.Long(sourceKey, "random-source", base.Must))
+    known.Push($base.Letter(114, "repeat", base.No))
+    known.Push($base.Letter(122, "zero-terminated", base.No))
+    var read = base.ReadUsual(words, $known)
+    var echo = false
+    var isRange = false
+    var low u64 = 0
+    var high u64 = 0
+    var empty = false
+    var most = noLimit
+    var target = kernel.New()
+    var hasTarget = false
+    var source = kernel.New()
+    var hasSource = false
+    var again = false
+    var end u8 = 10
+    for given in read.Options {
+        const over = base.AnswerTo(&call, given, shufHelp, 1)
+        if over >= 0 return over
+        match given.Key {
+            101: { echo = true }
+            105: {
+                if isRange {
+                    call.WarnText("multiple -i options specified")
+                    return 1
+                }
+                isRange = true
+                if !readRange(&call, given.Value, &low, &high, &empty) return 1
+            }
+            110: {
+                const number = base.ReadAmount(given.Value, "")
+                if number.State == base.WrongAmount {
+                    base.WrongWord(&call, "invalid line count: ", given.Value)
+                    return 1
+                }
+                if number.Value < most { most = number.Value }
+            }
+            111: {
+                if hasTarget && !target.Same(given.Value) {
+                    call.WarnText("multiple output files specified")
+                    return 1
+                }
+                hasTarget = true
+                target = given.Value.Copy()
+            }
+            sourceKey: {
+                if hasSource && !source.Same(given.Value) {
+                    call.WarnText("multiple random sources specified")
+                    return 1
+                }
+                hasSource = true
+                source = given.Value.Copy()
+            }
+            114: { again = true }
+            _: { end = 0 }
+        }
+    }
+    if echo && isRange {
+        call.Misused(kernel.FromText("cannot combine -e and -i options"))
+        return 1
+    }
+    const allowed usize = 0 if isRange else 1
+    if !echo && len(read.Names) > allowed {
+        base.ExtraWord(&call, read.Names[allowed])
+        return 1
+    }
+    var luck = chance { file = -1 name = source.Copy() held = kernel.New() at = 0 rest = 0 most = 0 failed = false }
+    // Without lines to write nothing is read, and so a file that is missing is no error.
+    if most == 0 {
+        if hasTarget && !openTarget(&call, target) return 1
+        return 0
+    }
+    var lines = shufLines { text = kernel.New() ends = array.New<usize>() low = low isRange = isRange end = end }
+    var count u64 = 0
+    if isRange { count = 0 if empty else high - low + 1 } else {
+        if echo {
+            for name in read.Names {
+                lines.text.Add(name)
+                lines.text.Push(end)
+                lines.ends.Push(len(lines.text))
+            }
+        } else {
+            if read.Names.IsEmpty() { read.Names.Push($kernel.FromText("-")) }
+            const file = call.OpenInput(read.Names[0]) else code {
+                call.WarnFile(read.Names[0], code)
+                return 1
+            }
+            // Of a long file only the lines that will be written are kept, if their number is known.
+            const facts = kernel.About(file) else code {
+                call.WarnCode("read error", code)
+                return 1
+            }
+            const long = !facts.IsFile() || facts.Size > 8388608
+            if hasSource && !openSource(&call, source, &luck) return 1
+            const code = lines.keep(&call, file, most, &luck) if long && !again && most != noLimit else lines.readAll(file)
+            call.CloseInput(file)
+            if luck.failed return 1
+            if code != 0 {
+                call.WarnCode("read error", code)
+                return 1
+            }
+        }
+        count = u64.From(len(lines.ends))
+    }
+    if hasSource && luck.file < 0 && !openSource(&call, source, &luck) return 1
+    if hasTarget && !openTarget(&call, target) return 1
+    if again && count == 0 {
+        call.WarnText("no lines to repeat")
+        return 1
+    }
+    var out = base.NewWriter(call.Out)
+    if again {
+        var turn u64 = 0
+        while out.Failed == 0 && (most == noLimit || turn < most) {
+            const place = luck.upTo(&call, count - 1)
+            if luck.failed {
+                out.Flush()
+                return 1
+            }
+            lines.write(&out, place)
+            turn += 1
+        }
+    } else {
+        if !lines.shuffle(&call, &out, count, most, &luck) return 1
+    }
+    base.Ended(&call, &out)
+}
+
+fn readRange(&call base.Call, text kernel.Block, &low u64, &high u64, &empty bool) bool {
+    const dash = kernel.Find(text, 0, len(text), 45)
+    if dash < len(text) {
+        const first = base.ReadAmount(text.Part(0, dash), "")
+        const last = base.ReadAmount(text.Part(dash + 1, len(text)), "")
+        if first.State == base.Fine && last.State == base.Fine {
+            low = first.Value
+            high = last.Value
+            if low <= high && high - low < noLimit return true
+            empty = low == high + 1 if high < noLimit else false
+            if empty return true
+        } else {
+            if first.State != base.WrongAmount && last.State != base.WrongAmount {
+                var line = kernel.FromText("invalid input range: ")
+                line.Add(call.Word(text))
+                line.AddText(": Value too large for defined data type")
+                call.Warn(line)
+                return false
+            }
+        }
+    }
+    base.WrongWord(&call, "invalid input range: ", text)
+    false
+}
+
+fn openSource(&call base.Call, name kernel.Block, &luck chance) bool {
+    const file = kernel.Open(kernel.Here, name, 0, 0) else code {
+        call.WarnFile(name, code)
+        return false
+    }
+    luck.file = file
+    true
+}
+
+fn openTarget(&call base.Call, name kernel.Block) bool {
+    const file = kernel.Open(kernel.Here, name, kernel.WriteOnly | kernel.Create | kernel.Truncate, 0x1b6) else code {
+        call.WarnFile(name, code)
+        return false
+    }
+    call.Out = file
+    true
+}
+
+// Lines, or numbers that stand for them.
+struct shufLines {
+    text kernel.Block
+    // Where each line ends, with the byte that ends it.
+    ends array.Array<usize>
+    low u64
+    isRange bool
+    end u8
+}
+
+methods shufLines {
+    fn write(self, &out base.Writer, place u64) void {
+        if self.isRange {
+            out.Held.AddNumber(self.low + place, 0)
+            out.Held.Push(self.end)
+        } else {
+            const index = usizeOf(place)
+            const from = self.ends[index - 1] if index > 0 else 0
+            out.Held.AddPart(self.text, from, self.ends[index])
+        }
+        out.Pass()
+    }
+
+    fn readAll(&self, file i32) i32 {
+        while true {
+            const size = kernel.Read(file, &self.text, 262144) else code { return code }
+            if size == 0 { break }
+        }
+        const count = len(self.text)
+        if count > 0 && self.text[count - 1] != self.end { self.text.Push(self.end) }
+        var at usize = 0
+        while at < len(self.text) {
+            at = kernel.Find(self.text, at, len(self.text), self.end) + 1
+            self.ends.Push(at)
+        }
+        0
+    }
+
+    // Reads a file and keeps `most` of its lines, each with the same chance.
+    fn keep(&self, &call base.Call, file i32, most u64, &luck chance) i32 {
+        var from = newFeed(file, self.end)
+        var kept = array.New<kernel.Block>()
+        var count u64 = 0
+        while true {
+            const one = from.next() else { break }
+            var place = count
+            if count >= most { place = luck.upTo(&call, count) }
+            if luck.failed return 0
+            count += 1
+            if place >= most { continue }
+            var text = from.text.Part(one.from, one.to)
+            text.Push(self.end)
+            if place == u64.From(len(kept)) { kept.Push($text) } else { kept[usizeOf(place)] = $text }
+        }
+        // GNU draws a number for the line that did not come any more. Without it the order below would differ.
+        if count >= most { discard luck.upTo(&call, count) }
+        for text in kept {
+            self.text.Add(text)
+            self.ends.Push(len(self.text))
+        }
+        from.failed
+    }
+
+    // Writes up to `most` lines, each at most once.
+    fn shuffle(self, &call base.Call, &out base.Writer, count u64, most u64, &luck chance) bool {
+        const wanted = most if most < count else count
+        if wanted == 0 return true
+        if count > 1048576 && wanted < count / 32 {
+            // Of many lines only a few are wanted: only the places that changed are kept.
+            var moved = newMoves(usizeOf(wanted))
+            for turn in 0..usizeOf(wanted) {
+                const at = u64.From(turn)
+                const place = at + luck.upTo(&call, count - at - 1)
+                if luck.failed return false
+                const one = moved.at(place)
+                const other = moved.at(at)
+                moved.set(place, other)
+                self.write(&out, one)
+            }
+            return true
+        }
+        var all = array.New<u64>()
+        for index in 0..usizeOf(count) { all.Push(u64.From(index)) }
+        for turn in 0..usizeOf(wanted) {
+            const place = turn + usizeOf(luck.upTo(&call, count - u64.From(turn) - 1))
+            if luck.failed return false
+            const one = all[place]
+            all[place] = all[turn]
+            all[turn] = one
+        }
+        for turn in 0..usizeOf(wanted) {
+            self.write(&out, all[turn])
+            if out.Failed != 0 { break }
+        }
+        true
+    }
+}
+
+// Numbers that stand at another place than their own.
+struct moves {
+    places array.Array<u64>
+    values array.Array<u64>
+}
+
+fn newMoves(count usize) moves {
+    var size usize = 16
+    while size < count * 2 { size = size * 2 }
+    var made = moves { places = array.New<u64>() values = array.New<u64>() }
+    for index in 0..size {
+        made.places.Push(noLimit)
+        made.values.Push(0)
+    }
+    made
+}
+
+methods moves {
+    fn slot(self, place u64) usize {
+        const mask = len(self.places) - 1
+        var at = usizeOf((place ^ place >> 23) & u64.From(mask))
+        while self.places[at] != noLimit && self.places[at] != place { at = at + 1 & mask }
+        at
+    }
+
+    fn at(self, place u64) u64 {
+        const slot = self.slot(place)
+        self.values[slot] if self.places[slot] == place else place
+    }
+
+    fn set(&self, place u64, value u64) void {
+        const slot = self.slot(place)
+        self.places[slot] = place
+        self.values[slot] = value
+    }
+}

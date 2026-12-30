@@ -1,0 +1,22 @@
+every: printf 'a\nb\nd\n' >a; printf 'b\nc\nd\n' >b; printf 'b\na\n' >c
+comm a b; echo $?; comm -3 a b; echo $?; comm -13 a b; echo $?; comm -123 a b; echo $?; comm --total a b; echo $?; comm --total -12 a b; echo $?
+comm --output-delimiter=: a b; echo $?; comm --output-delimiter= a b; echo $?; comm --output-delimiter=: --output-delimiter=, a b; echo $?; comm --output-delimiter=: --output-delimiter=: a b; echo $?; comm a; echo $?; comm; echo $?
+comm a b a; echo $?; comm a none; echo $?; comm none a; echo $?; comm . a; echo $?; comm a .; echo $?; comm a - <b; echo $?
+comm - - <a; echo $?; comm c a; echo $?; comm a c; echo $?; comm --check-order c a; echo $?; comm --check-order a c; echo $?; comm --nocheck-order c a; echo $?
+comm c c; echo $?; comm --check-order c c; echo $?; comm -z a b; echo $?; printf 'a\nb' | comm - a; echo $?; printf 'a\nb' | comm - b; echo $?; comm /dev/null a; echo $?
+comm a /dev/null; echo $?; comm --total /dev/null /dev/null; echo $?; comm a b >/dev/full; echo $?; comm --total --output-delimiter=: a b; echo $?; comm --total -z a b; echo $?; comm --total -3 c a; echo $?
+comm - a <&-; echo $?; comm --total --output-delimiter= a b; echo $?; comm -1 -1 a b; echo $?; comm -c a b; echo $?; comm --total c a; echo $?; printf 'b\na\nc\nb\n' | comm - c; echo $?
+printf 'b\na\nc\nb\n' | comm c -; echo $?; printf 'b\na\nc\nb\n' | comm --check-order c -; echo $?; printf 'é\ne\n' | comm - -; echo $?
+every: printf 'a\nb\nd\n' >a; printf 'b\nc\nd\n' >b
+comm a b; echo $?; comm -1 a b; echo $?; comm -2 a b; echo $?; comm -3 a b; echo $?; comm -12 a b; echo $?; comm -13 a b; echo $?
+comm -23 a b; echo $?; comm -123 a b; echo $?; comm --total a b; echo $?; comm --total -12 a b; echo $?; comm --output-delimiter=: a b; echo $?; comm --output-delimiter= a b | od -c; echo $?
+comm --output-delimiter=: --output-delimiter=, a b; echo $?; comm --output-delimiter=: --output-delimiter=: a b; echo $?; comm a; echo $?; comm; echo $?; comm a b a; echo $?; comm a none; echo $?
+comm none a; echo $?; comm . a; echo $?; comm - b <a; echo $?; comm a - <b; echo $?; comm - - <a; echo $?
+every: printf 'a\nb\nd\n' >a; printf 'b\nc\nd\n' >b; printf 'b\na\n' >c
+comm c a; echo $?; comm a c; echo $?; comm --check-order c a; echo $?; comm --check-order a c; echo $?; comm --nocheck-order c a; echo $?; comm c c; echo $?
+comm --check-order c c; echo $?; comm -z a b | od -c; echo $?
+every: printf 'a\nb\nd\n' >a; printf 'b\nc\nd\n' >b; printf 'b\na\n' >c; printf 'a\nb' >d
+comm d a; echo $?; comm d b; echo $?
+every: printf 'a\nb\nd\n' >a; printf 'b\nc\nd\n' >b; printf 'b\na\n' >c; printf 'a\nb' >d; printf '' >e
+comm e a; echo $?; comm a e; echo $?; comm e e; echo $?; comm --total e e; echo $?; comm a b >/dev/full; echo $?; comm -x; echo $?
+comm --total --output-delimiter=: a b; echo $?; comm --total -z a b | od -c; echo $?; comm --total -3 c a; echo $?

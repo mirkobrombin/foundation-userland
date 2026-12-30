@@ -1,0 +1,399 @@
+package userland.core
+
+import std.array
+import userland.base
+import userland.kernel
+
+const rmHelp String = " [OPTION]... [FILE]...\nRemoves each FILE. Folders stay unless an option says otherwise.\n\n  -r, -R, --recursive   remove folders with all they hold\n  -d, --dir             remove empty folders\n  -f, --force           never ask, and accept a FILE that is not there\n  -i                    ask before each file\n  -I                    ask once, when there are more than three files or with -r\n      --interactive[=WHEN]  ask never, once or always; without WHEN always\n      --one-file-system  with -r, stay out of folders on other file systems than their FILE\n      --preserve-root[=all]  do not remove / ; this is usual. With all, nor a FILE on another\n                        file system than the folder it is in\n      --no-preserve-root  accept / too\n  -v, --verbose         tell what is removed\n      --help            show this help\n      --version         show the version\n\nA FILE whose name starts with - is written as ./-NAME or behind --.\n"
+
+const keyInteractive i32 = 2020
+const keyOneSystem i32 = 2021
+const keyPresume i32 = 2022
+
+const askNever i32 = 0
+const askSometimes i32 = 1
+const askAlways i32 = 2
+const askOnce i32 = 3
+
+struct remover {
+    recursive bool
+    emptyFolders bool
+    ask i32
+    ignoreMissing bool
+    oneSystem bool
+    keepRoot bool
+    keepMounts bool
+    verbose bool
+    // Whether somebody sits at the input.
+    isWatched bool
+    // How many of the folders that the walk is in must stay, counted from the outermost one.
+    kept usize = 0
+
+    fn go(&self, &call base.Call, name kernel.Block) bool {
+        if self.recursive && isUpward(name) {
+            var line = kernel.FromText("refusing to remove '.' or '..' directory: skipping ")
+            line.Add(call.Quoted(name))
+            call.Warn(line)
+            return false
+        }
+        var walk = base.NewWalk(call.Folder, name, base.FollowNone)
+        walk.OnlyKinds = true
+        var good = true
+        var device u64 = 0
+        self.kept = 0
+        while true {
+            const found = walk.Next()
+            match found {
+                base.NothingMore: { return good }
+                base.FolderBefore: {
+                    if walk.Depth() == 0 {
+                        device = walk.Facts.Device()
+                        if self.recursive && self.keepRoot && isRoot(&call, name, walk.Facts) return false
+                    }
+                    if !self.recursive {
+                        walk.Skip()
+                        if !self.removeEmpty(&call, walk) { good = false }
+                        continue
+                    }
+                    if self.oneSystem || self.keepMounts && walk.Depth() == 0 {
+                        if self.isElsewhere(&call, walk, device) {
+                            walk.Skip()
+                            self.kept = walk.Depth()
+                            good = false
+                            continue
+                        }
+                    }
+                    const answer = self.mayEnter(&call, walk)
+                    if answer == entryAllowed { continue }
+                    walk.Skip()
+                    // What is above cannot become empty.
+                    if answer == entryEmpty {
+                        if !self.remove(&call, walk, true, 0) {
+                            self.kept = walk.Depth()
+                            good = false
+                        }
+                    } else {
+                        self.kept = walk.Depth()
+                        if answer == entryFailed { good = false }
+                    }
+                }
+                base.FolderAfter: {
+                    if self.kept > walk.Depth() {
+                        self.kept = walk.Depth()
+                        continue
+                    }
+                    if !self.mayRemove(&call, walk, true) { continue }
+                    if !self.remove(&call, walk, true, 0) {
+                        self.kept = walk.Depth()
+                        good = false
+                    }
+                }
+                base.FolderShut: {
+                    // An empty folder can be removed without reading it.
+                    if !self.remove(&call, walk, true, walk.Code) {
+                        self.kept = walk.Depth()
+                        good = false
+                    }
+                }
+                base.NameLost: {
+                    var code = walk.Code
+                    // Nothing is removed under a name that ends in a slash, but the system says what is wrong.
+                    if !walk.Name.IsEmpty() && walk.Name[len(walk.Name) - 1] == 47 {
+                        match kernel.Remove(walk.Folder, walk.Name, false) {
+                            Ok: {}
+                            Err(other): { code = other }
+                        }
+                    }
+                    if !self.isMissing(code) {
+                        self.cannotRemove(&call, walk.Path, code)
+                        self.kept = walk.Depth()
+                        good = false
+                    }
+                }
+                _: {
+                    if !self.mayRemove(&call, walk, false) { continue }
+                    if !self.remove(&call, walk, false, 0) {
+                        self.kept = walk.Depth()
+                        good = false
+                    }
+                }
+            }
+        }
+        good
+    }
+
+    fn isMissing(self, code i32) bool { self.ignoreMissing && (code == kernel.NoEntry || code == kernel.NotFolder) }
+
+    fn cannotRemove(self, &call base.Call, name kernel.Block, code i32) void {
+        var line = kernel.FromText("cannot remove ")
+        line.Add(call.Quoted(name))
+        warnAbout(&call, line, code)
+    }
+
+    // Removes the file a walk is at. `shut` is the error that kept the walk out of a folder.
+    fn remove(self, &call base.Call, walk base.Walk, folder bool, shut i32) bool {
+        match kernel.Remove(walk.Folder, walk.Name, folder) {
+            Ok: {}
+            Err(code): {
+                if self.isMissing(code) return true
+                const isFull = code == notEmpty || code == kernel.Exists
+                self.cannotRemove(&call, walk.Path, shut if shut != 0 && isFull else code)
+                return false
+            }
+        }
+        if self.verbose {
+            var line = kernel.FromText("removed directory " if folder else "removed ")
+            line.Add(call.Quoted(walk.Path))
+            call.Line(line)
+        }
+        true
+    }
+
+    // Removes a folder without -r.
+    fn removeEmpty(self, &call base.Call, walk base.Walk) bool {
+        if !self.emptyFolders {
+            self.cannotRemove(&call, walk.Path, kernel.IsFolder)
+            return false
+        }
+        const guarded = self.isGuarded(walk)
+        if self.ask == askAlways || guarded {
+            const count = namesIn(walk)
+            if count == 0 && !self.question(&call, walk, "remove ", guarded, kernel.FromText("directory")) return true
+            if count < 0 && !self.question(&call, walk, "attempt removal of inaccessible directory ", false, kernel.New()) {
+                return true
+            }
+        }
+        const inside = namesIn(walk)
+        self.remove(&call, walk, true, -inside if inside < 0 else 0)
+    }
+
+    // Whether the user must be asked because the file may not be written.
+    fn isGuarded(self, walk base.Walk) bool {
+        (self.ask == askAlways || self.ask != askNever && self.isWatched) && !walk.Facts.IsLink() && !kernel.MayWrite(walk.Folder, walk.Name)
+    }
+
+    fn question(self, &call base.Call, walk base.Walk, what String, guarded bool, kind kernel.Block) bool {
+        var line = kernel.FromText(what)
+        if guarded { line.AddText("write-protected ") }
+        if !kind.IsEmpty() {
+            line.Add(kind)
+            line.Push(32)
+        }
+        line.Add(call.Quoted(walk.Path))
+        call.Ask(line)
+    }
+
+    // Decides about a folder before what is in it.
+    fn mayEnter(self, &call base.Call, walk base.Walk) i32 {
+        const guarded = self.isGuarded(walk)
+        if self.ask != askAlways && !guarded return entryAllowed
+        const count = namesIn(walk)
+        if count < 0 {
+            self.cannotRemove(&call, walk.Path, -count)
+            return entryFailed
+        }
+        const kind = kernel.FromText("directory")
+        if count == 0 return entryEmpty if self.question(&call, walk, "remove ", guarded, kind) else entryRefused
+        entryAllowed if self.question(
+            &call, walk, "descend into ", guarded, kernel.FromText("directory")
+        ) else entryRefused
+    }
+
+    // Asks before a file or a folder that was emptied goes, when that is needed.
+    fn mayRemove(self, &call base.Call, walk base.Walk, folder bool) bool {
+        const guarded = self.isGuarded(walk)
+        if self.ask != askAlways && !guarded return true
+        self.question(&call, walk, "remove ", guarded, kernel.FromText("directory") if folder else kindOf(walk))
+    }
+
+    // Whether a folder is on another file system and must stay, with a message.
+    fn isElsewhere(self, &call base.Call, walk base.Walk, device u64) bool {
+        const facts = kernel.AboutName(walk.Folder, walk.Name, false) else { return false }
+        var all = false
+        if walk.Depth() == 0 {
+            if !self.keepMounts return false
+            var above = walk.Name.Copy()
+            above.AddText("/..")
+            const outer = kernel.AboutName(walk.Folder, above, true) else { return false }
+            if outer.Device() == facts.Device() return false
+            all = true
+        } else { if facts.Device() == device return false }
+        var line = kernel.FromText("skipping ")
+        line.Add(call.Quoted(walk.Path))
+        line.AddText(", since it's on a different device")
+        call.Warn(line)
+        if all { call.WarnText("and --preserve-root=all is in effect") }
+        true
+    }
+}
+
+const entryAllowed i32 = 0
+const entryEmpty i32 = 1
+const entryRefused i32 = 2
+const entryFailed i32 = 3
+
+// How many names are in the folder a walk is at, or the number of an error below zero.
+fn namesIn(walk base.Walk) i32 {
+    const folder = kernel.Open(walk.Folder, walk.Name, kernel.OnlyFolder | kernel.NoFollow, 0) else code { return -code }
+    const listing = kernel.List(folder)
+    discard kernel.Close(folder)
+    match listing {
+        Ok(found): 0 if found.Entries.IsEmpty() else 1
+        Err(code): -code
+    }
+}
+
+// What a file is, in the words of a question.
+fn kindOf(walk base.Walk) kernel.Block {
+    const facts = kernel.AboutName(walk.Folder, walk.Name, false) else { walk.Facts }
+    kernel.FromText(kindText(facts))
+}
+
+fn kindText(facts kernel.Facts) String {
+    match facts.Kind() {
+        0x8000: "regular empty file" if facts.Size == 0 else "regular file"
+        0x4000: "directory"
+        0xa000: "symbolic link"
+        0x1000: "fifo"
+        0xc000: "socket"
+        0x6000: "block special file"
+        0x2000: "character special file"
+        _: "weird file"
+    }
+}
+
+// Whether the last part of a name is `.` or `..`.
+fn isUpward(name kernel.Block) bool {
+    var end = len(name)
+    while end > 0 && name[end - 1] == 47 { end -= 1 }
+    var start = end
+    while start > 0 && name[start - 1] != 47 { start -= 1 }
+    if end - start == 1 return name[start] == 46
+    end - start == 2 && name[start] == 46 && name[start + 1] == 46
+}
+
+// Tells how a file whose name looks like a wrong option is removed.
+fn helpWithDash(&call base.Call, words [String], message kernel.Block) i32 {
+    var text = message.Copy()
+    for word in words {
+        const name = kernel.FromText(word)
+        if len(name) < 2 || name[0] != 45 { continue }
+        match kernel.AboutName(call.Folder, name, false) {
+            Ok(_): {
+                text.AddText("\nTry 'rm ./")
+                text.Add(call.Named(name))
+                text.AddText("' to remove the file ")
+                text.Add(call.Quoted(name))
+                text.Push(46)
+                break
+            }
+            Err(_): {}
+        }
+    }
+    call.Misused(text)
+    1
+}
+
+// Removes files.
+fn Rm(&call base.Call, words [String]) i32 {
+    var known = base.NoOptions()
+    known.Push($base.Letter(114, "recursive", base.No))
+    known.Push($base.Letter(82, "", base.No))
+    known.Push($base.Letter(100, "dir", base.No))
+    known.Push($base.Letter(102, "force", base.No))
+    known.Push($base.Letter(105, "", base.No))
+    known.Push($base.Letter(73, "", base.No))
+    known.Push($base.Letter(118, "verbose", base.No))
+    known.Push($base.Long(keyInteractive, "interactive", base.May))
+    known.Push($base.Long(keyOneSystem, "one-file-system", base.No))
+    known.Push($base.Long(keyKeepRoot, "preserve-root", base.May))
+    known.Push($base.Long(keyAnyRoot, "no-preserve-root", base.No))
+    known.Push($base.Long(keyPresume, "-presume-input-tty", base.No))
+    const read = base.ReadUsual(words, $known)
+    var job = remover {
+        recursive = false emptyFolders = false ask = askSometimes ignoreMissing = false oneSystem = false keepRoot = true
+        keepMounts = false verbose = false isWatched = false
+    }
+    var once = false
+    var watched = false
+    for given in read.Options {
+        if given.Key == base.Wrong return helpWithDash(&call, words, given.Value)
+        const code = base.AnswerTo(&call, given, rmHelp, 1)
+        if code >= 0 return code
+        var ask i32 = -1
+        match given.Key {
+            114: { job.recursive = true }
+            82: { job.recursive = true }
+            100: { job.emptyFolders = true }
+            102: {
+                job.ask = askNever
+                job.ignoreMissing = true
+                once = false
+            }
+            105: { ask = askAlways }
+            73: { ask = askOnce }
+            118: { job.verbose = true }
+            _: {
+                if given.Key == keyInteractive {
+                    ask = askAlways
+                    if given.HasValue {
+                        ask = call.Choose(
+                            "--interactive", given.Value, ["never", "no", "none", "once", "always", "yes"],
+                            [askNever, askNever, askNever, askOnce, askAlways, askAlways]
+                        )
+                        if ask < 0 return 1
+                    }
+                    if ask == askNever {
+                        job.ask = askNever
+                        once = false
+                        ask = -1
+                    }
+                }
+                if given.Key == keyOneSystem { job.oneSystem = true }
+                if given.Key == keyPresume { watched = true }
+                if given.Key == keyKeepRoot {
+                    job.keepRoot = true
+                    if given.HasValue {
+                        if !given.Value.Same(kernel.FromText("all")) {
+                            var line = kernel.FromText("unrecognized --preserve-root argument: ")
+                            line.Add(call.Quoted(given.Value))
+                            call.Warn(line)
+                            return 1
+                        }
+                        job.keepMounts = true
+                    }
+                }
+                if given.Key == keyAnyRoot {
+                    if words[given.Word - 1] != "--no-preserve-root" {
+                        call.WarnText("you may not abbreviate the --no-preserve-root option")
+                        return 1
+                    }
+                    job.keepRoot = false
+                }
+            }
+        }
+        if ask >= 0 {
+            job.ask = askAlways if ask == askAlways else askSometimes
+            job.ignoreMissing = false
+            once = ask == askOnce
+        }
+    }
+    const count = len(read.Names)
+    if count == 0 {
+        if job.ignoreMissing return 0
+        base.MissingWord(&call)
+        return 1
+    }
+    job.isWatched = watched || job.ask != askNever && kernel.IsTerminal(call.In)
+    if once && (job.recursive || count > 3) {
+        const number = u64.From(count)
+        var line = kernel.FromText("remove ")
+        line.AddNumber(number, 0)
+        line.AddText(" argument" if count == 1 else " arguments")
+        if job.recursive { line.AddText(" recursively") }
+        if !call.Ask(line) return 0
+    }
+    var code i32 = 0
+    for name in read.Names { if !job.go(&call, name) { code = 1 } }
+    call.EndLines(code)
+}

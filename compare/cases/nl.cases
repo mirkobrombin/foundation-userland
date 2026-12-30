@@ -1,0 +1,24 @@
+every: printf 'a\n\nb\n\\:\\:\\:\nhead\n\\:\\:\nbody\n\n\n\nx\n\\:\nfoot\n' >f; printf 'a\n\nb\n' >g
+nl f; echo $?; nl g; echo $?; nl -ba f; echo $?; nl -ha -fa f; echo $?; nl -bn g; echo $?; nl -bpa g; echo $?
+nl -bp g; echo $?; nl -b x g; echo $?; nl -b '' g; echo $?; nl -b tx g; echo $?; nl -h x g; echo $?; nl -f x g; echo $?
+nl -bp'[' g; echo $?; nl -nln g; echo $?; nl -nrn g; echo $?; nl -nrz g; echo $?; nl -n x g; echo $?; nl -w3 g; echo $?
+nl -w1 -v99 g; echo $?; nl -w0 g; echo $?; nl -wx g; echo $?; nl -s: g; echo $?; nl -s '' g; echo $?; nl -sabc g; echo $?
+nl -v5 g; echo $?; nl -v-5 g; echo $?; nl -v-5 -nrz g; echo $?; nl -vx g; echo $?; nl -i5 g; echo $?; nl -i0 g; echo $?
+nl -i-1 g; echo $?; nl -ix g; echo $?; nl -l2 -ba f; echo $?; nl -l3 -ba f; echo $?; nl -l0 g; echo $?; nl -lx g; echo $?
+nl -p f; echo $?; nl -dab f; echo $?; nl -d: f; echo $?; nl -d '' f; echo $?; nl -dabc g; echo $?; printf 'xx\nab\nyy\n' | nl -dab; echo $?
+printf 'xx\nabab\nyy\nab\nzz\n' | nl -dab -ha; echo $?; printf 'xx\na:\nyy\n' | nl -da; echo $?; printf 'a\\:\\:\nyy\n' | nl; echo $?; printf '\\:\\:\\:\\:\nyy\n' | nl; echo $?; printf 'a' | nl; echo $?; printf 'a\n\n' | nl -s:; echo $?
+nl none g; echo $?; nl . g; echo $?; nl g g; echo $?; nl - <g; echo $?; nl <&-; echo $?; nl g >/dev/full; echo $?
+nl -x; echo $?; nl -v 9223372036854775807 g; echo $?; nl -v 9223372036854775807 -ba g; echo $?; nl -v 9223372036854775808 g; echo $?; nl -i 9223372036854775807 -ba g; echo $?; nl -w 2147483648 g; echo $?
+nl -w 99999999999999999999999 g; echo $?; nl -v -9223372036854775808 -i -1 -ba g; echo $?; nl --body-numbering=a --header-numbering=a --footer-numbering=a f; echo $?; nl --number-format=ln --number-width=2 --number-separator=x --starting-line-number=3 --line-increment=2 g; echo $?; nl --no-renumber f; echo $?; nl --section-delimiter=ab g; echo $?
+nl --join-blank-lines=2 -ba g; echo $?; nl -w3 -nrz -v-7 g; echo $?; nl -w3 -nln -v1234 g; echo $?; nl -b a -b t g; echo $?; nl +1; echo $?; nl -v ' 5' g; echo $?
+nl -v 5k g; echo $?; nl -bp'^b' g; echo $?; nl -bp'\(a\)\|b' g; echo $?; nl -w5 -bn g; echo $?; printf 'a\0b\n\0\n' | nl; echo $?
+every: printf 'a\n\nb\n' >g; printf 'a\n\n\n\n\nb\n\n' >h
+nl -b x -h y g; echo $?; nl -b x -n y g; echo $?; nl -b x -w 0 g; echo $?; nl -b x -z g; echo $?; nl -l -1 g; echo $?; nl -l 0 -ba h; echo $?
+nl -l 2 -ba h; echo $?; nl -l 3 -ba h; echo $?; nl -l 4 -ba h; echo $?; nl -l 5 -ba h; echo $?; nl -l 2 -bt h; echo $?; nl -l 9223372036854775808 g; echo $?
+nl -l -9223372036854775809 g; echo $?; nl -w -1 g; echo $?; nl -w -99999999999999999999 g; echo $?; nl -v -99999999999999999999 g; echo $?; nl -v 99999999999999999999 g; echo $?; nl -i -99999999999999999999 g; echo $?
+nl -v 9223372036854775807 g h; echo $?; nl -v 9223372036854775806 g; echo $?; nl -bpa -bpb g; echo $?; nl -bpa -fpb g; echo $?; nl -h pa g; echo $?; nl -b pa* g; echo $?
+nl -b 'p\(' g; echo $?; nl -b 'p*' g; echo $?; nl -d ab -d cd g; echo $?; nl -d 'é' g; echo $?; printf 'é\n' | nl -d é; echo $?; printf 'éé\nx\n' | nl -d é -ha; echo $?
+printf '::\nx\n' | nl -d : -fa; echo $?; printf 'abcabc\nx\nabcabcabc\ny\nabc\nz\n' | nl -dabc -ha; echo $?; nl -s ab -w 3 h; echo $?; nl -s é h; echo $?; nl -s '\t' g; echo $?; nl -nln -w 3 -v -5 g; echo $?
+nl -nrz -w 1 -v -5 g; echo $?; nl -b ax g; echo $?; nl -b nx g; echo $?; nl -n lnx g; echo $?; nl -n l g; echo $?; nl -v '' g; echo $?
+nl -v + g; echo $?; nl -v +3 g; echo $?; nl -v 0x3 g; echo $?; nl -v 010 g; echo $?; nl g none g; echo $?; nl g - g </dev/null; echo $?
+nl -p -v 5 g; echo $?; printf 'a\n\\:\\:\nb\n' | nl -v 9223372036854775807; echo $?; printf '\\:\\:\\:\na\n\\:\\:\\:\nb\n' | nl -ha; echo $?; printf 'a\n\\:\\:\nb\n\\:\\:\nc\n' | nl -p; echo $?

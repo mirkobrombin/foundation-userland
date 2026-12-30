@@ -1,0 +1,209 @@
+package userland.text
+
+import std.array
+import userland.base
+import userland.kernel
+
+const commHelp String = " [OPTION]... FILE1 FILE2\nCompares two sorted files line by line. The first column has the lines that only FILE1 has, the second those\nthat only FILE2 has, and the third those that both have. The name - stands for the input.\n\n  -1                      leave out the first column\n  -2                      leave out the second column\n  -3                      leave out the third column\n      --check-order       end with an error when a file is not sorted\n      --nocheck-order     do not look whether the files are sorted\n      --output-delimiter=TEXT    write TEXT between the columns, and not a tab\n      --total             write how many lines each column has\n  -z, --zero-terminated   a line ends in a zero byte, not in a new line\n      --help              show this help\n      --version           show the version\n"
+
+const checkKey i32 = 300
+const noCheckKey i32 = 301
+const commMarkKey i32 = 302
+const totalKey i32 = 303
+
+struct side {
+    from feed
+    now kernel.Block
+    before kernel.Block
+    some bool
+    // Its order was wrong, and that was told.
+    told bool
+}
+
+struct commRun {
+    sides array.Array<side>
+    collation kernel.Collation
+    left kernel.Block
+    right kernel.Block
+    checks i32
+    unpaired bool
+    // Both names stand for the input, which only the first side reads.
+    shared bool
+}
+
+// Compares two sorted files.
+fn Comm(&call base.Call, words [String]) i32 {
+    var known = base.NoOptions()
+    known.Push($base.Letter(49, "", base.No))
+    known.Push($base.Letter(50, "", base.No))
+    known.Push($base.Letter(51, "", base.No))
+    known.Push($base.Long(checkKey, "check-order", base.No))
+    known.Push($base.Long(noCheckKey, "nocheck-order", base.No))
+    known.Push($base.Long(commMarkKey, "output-delimiter", base.Must))
+    known.Push($base.Long(totalKey, "total", base.No))
+    known.Push($base.Letter(122, "zero-terminated", base.No))
+    const read = base.ReadUsual(words, $known)
+    var shows [3]bool = [true, true, true]
+    var checks = 1
+    var total = false
+    var end u8 = 10
+    var mark = kernel.FromText("\t")
+    var marked = false
+    for given in read.Options {
+        const over = base.AnswerTo(&call, given, commHelp, 1)
+        if over >= 0 return over
+        match given.Key {
+            49: { shows[0] = false }
+            50: { shows[1] = false }
+            51: { shows[2] = false }
+            checkKey: { checks = 2 }
+            noCheckKey: { checks = 0 }
+            totalKey: { total = true }
+            122: { end = 0 }
+            _: {
+                var wish = given.Value.Copy()
+                if wish.IsEmpty() { wish.Push(0) }
+                if marked && !wish.Same(mark) {
+                    call.WarnText("multiple output delimiters specified")
+                    return 1
+                }
+                marked = true
+                mark = $wish
+            }
+        }
+    }
+    if read.Names.IsEmpty() {
+        base.MissingWord(&call)
+        return 1
+    }
+    if len(read.Names) == 1 {
+        base.MissingAfter(&call, read.Names[0])
+        return 1
+    }
+    if len(read.Names) > 2 {
+        base.ExtraWord(&call, read.Names[2])
+        return 1
+    }
+    var run = commRun {
+        sides = array.New<side>() collation = kernel.OpenCollation() left = kernel.New() right = kernel.New()
+        checks = checks unpaired = false shared = base.IsInput(read.Names[0]) && base.IsInput(read.Names[1])
+    }
+    for name in read.Names {
+        const file = call.OpenInput(name) else code {
+            call.WarnFile(name, code)
+            return 1
+        }
+        run.sides.Push($side { from = newFeed(file, end) now = kernel.New() before = kernel.New() some = false told = false })
+    }
+    var out = base.NewWriter(call.Out)
+    var counts [3]u64 = [0, 0, 0]
+    var going = run.next(&call, &out, 0) && run.next(&call, &out, 1)
+    while going && out.Failed == 0 && (run.sides[0].some || run.sides[1].some) {
+        const order = run.order()
+        var column usize = 2
+        if order < 0 { column = 0 }
+        if order > 0 { column = 1 }
+        if order != 0 { run.unpaired = true }
+        counts[column] += 1
+        if shows[column] {
+            if column > 0 && shows[0] { out.Held.Add(mark) }
+            if column > 1 && shows[1] { out.Held.Add(mark) }
+            const from = run.sides[1 if order > 0 else 0].now.Copy()
+            out.Held.Add(from)
+            out.Held.Push(end)
+            out.Pass()
+        }
+        if order <= 0 { going = run.next(&call, &out, 0) }
+        if order >= 0 && going { going = run.next(&call, &out, 1) }
+    }
+    if !going {
+        out.Flush()
+        for index in 0..len(run.sides) {
+            if run.sides[index].from.failed != 0 {
+                call.WarnFile(read.Names[index], run.sides[index].from.failed)
+                break
+            }
+        }
+        return 1
+    }
+    if total {
+        for count in counts {
+            out.Held.AddNumber(count, 0)
+            out.Held.Add(mark)
+        }
+        out.Held.AddText("total")
+        out.Held.Push(end)
+    }
+    var failed = false
+    if run.shared {
+        // The input is closed only once, and GNU tells about the second time.
+        out.Flush()
+        call.WarnText("-")
+        return 1
+    }
+    if run.sides[0].told || run.sides[1].told {
+        out.Flush()
+        call.WarnText("input is not in sorted order")
+        failed = true
+    }
+    const code = base.Ended(&call, &out)
+    1 if failed || code != 0 else 0
+}
+
+methods commRun {
+    // Reads the next line of a side. False when the command has to end.
+    fn next(&self, &call base.Call, &out base.Writer, index usize) bool {
+        const source usize = 0 if self.shared else index
+        const had = self.sides[index].some
+        var line = replace self.sides[index].before with kernel.New()
+        line.Clear()
+        match self.sides[source].from.next() {
+            Some(one): {
+                line.AddPart(self.sides[source].from.text, one.from, one.to)
+                self.sides[index].some = true
+            }
+            None: {
+                self.sides[index].some = false
+                self.sides[index].before = $line
+                return self.sides[source].from.failed == 0
+            }
+        }
+        var last = replace self.sides[index].now with $line
+        self.sides[index].before = $last
+        if !had || self.checks == 0 || self.sides[index].told || self.checks == 1 && !self.unpaired return true
+        const order = self.compare(index, true)
+        if order <= 0 return true
+        self.sides[index].told = true
+        out.Flush()
+        call.WarnText("file 1 is not in sorted order" if index == 0 else "file 2 is not in sorted order")
+        self.checks != 2
+    }
+
+    // Below zero when the line of the first side comes first.
+    fn order(&self) i32 {
+        if !self.sides[0].some return 1
+        if !self.sides[1].some return -1
+        self.compare(0, false)
+    }
+
+    // Compares the last two lines of a side, or the lines of both sides.
+    fn compare(&self, index usize, within bool) i32 {
+        const size = len(self.sides[index].before) if within else len(self.sides[0].now)
+        if self.collation.Plain {
+            if within {
+                return kernel.Compare(
+                    self.sides[index].before, 0, size, self.sides[index].now, 0, len(self.sides[index].now)
+                )
+            }
+            return kernel.Compare(self.sides[0].now, 0, size, self.sides[1].now, 0, len(self.sides[1].now))
+        }
+        const one = self.sides[index].before.Copy() if within else self.sides[0].now.Copy()
+        const other = self.sides[index].now.Copy() if within else self.sides[1].now.Copy()
+        var left = replace self.left with kernel.New()
+        var right = replace self.right with kernel.New()
+        const found = self.collation.Compare(one, 0, len(one), other, 0, len(other), &left, &right)
+        self.left = $left
+        self.right = $right
+        found
+    }
+}

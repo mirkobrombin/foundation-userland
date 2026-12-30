@@ -7,4 +7,5 @@ source src
 test_source tests
 dependency userland.base 0.1.0 path ../base
 dependency userland.kernel 0.1.0 path ../kernel
+dependency userland.numbers 0.1.0 path ../numbers
 dependency userland.regex 0.1.0 path ../regex

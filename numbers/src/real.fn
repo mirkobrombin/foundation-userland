@@ -1,5 +1,6 @@
 package userland.numbers
 
+import std.bits
 import userland.kernel
 
 const lowest i64 = -16445
@@ -57,7 +58,11 @@ struct Real {
         - 1 if self.Digits < other.Digits else 1
     }
 
+    // Whether counting with 64 bits is exact enough: both are far from the smallest and the largest numbers.
+    fn isUsual(self) bool { self.Digits >= topBit && self.kind == plainNumber && self.Power > -8000 && self.Power < 8000 }
+
     fn Times(self, other Real) Real {
+        if self.isUsual() && other.isUsual() return self.TimesQuick(other)
         const minus = self.Minus != other.Minus
         if self.kind == noNumber || other.kind == noNumber return nothing(minus)
         if self.kind == endless || other.kind == endless {
@@ -69,6 +74,7 @@ struct Real {
     }
 
     fn Plus(self, other Real) Real {
+        if self.Minus == other.Minus && self.isUsual() && other.isUsual() return self.PlusQuick(other)
         if self.kind == noNumber || other.kind == noNumber return nothing(self.Minus)
         if self.kind == endless {
             if other.kind == endless && self.Minus != other.Minus return nothing(true)
@@ -130,7 +136,7 @@ fn without(minus bool) Real { Real { Minus = minus kind = endless Digits = 0 Pow
 
 fn nothing(minus bool) Real { Real { Minus = minus kind = noNumber Digits = 0 Power = 0 } }
 
-fn RealOf(value u64) Real { near(FromNumber(value), 0, false, false).Value }
+fn RealOf(value u64) Real { Whole(value, false) }
 
 // What was read from a text.
 struct Reading {
@@ -143,9 +149,9 @@ struct Reading {
 
 // The nearest number to a whole one times two to the power. `more` says that there is a little more.
 fn near(whole Natural, power i64, more bool, minus bool) Reading {
-    const bits = wide(whole.Bits())
-    if bits == 0 return Reading { Value = zeroReal(minus) End = 0 Far = more }
-    var drop = bits - 64
+    const size = wide(whole.Bits())
+    if size == 0 return Reading { Value = zeroReal(minus) End = 0 Far = more }
+    var drop = size - 64
     if power + drop < lowest { drop = lowest - power }
     if drop <= 0 {
         const raised = whole.Raised(count(0 - drop)).Small() else 0
@@ -212,19 +218,12 @@ fn standsAt(text kernel.Block, at usize, to usize, sign kernel.Block) bool {
     to - at >= len(sign) && !sign.IsEmpty() && kernel.Compare(text, at, at + len(sign), sign, 0, len(sign)) == 0
 }
 
-// Reads a number as strtold does: with an exponent, in hexadecimal, endless, or as `nan`. `point`
-// stands before the parts of one.
-fn ReadReal(text kernel.Block, from usize, to usize, point kernel.Block) Reading {
+// Reads what is no number of base 10: an endless one, one in hexadecimal, or `nan`.
+fn readOther(text kernel.Block, from usize, to usize, point kernel.Block, minus bool) Option<Reading> {
     var at = from
-    while at < to && (text[at] == 32 || text[at] >= 9 && text[at] <= 13) { at += 1 }
-    var minus = false
-    if at < to && (text[at] == 45 || text[at] == 43) {
-        minus = text[at] == 45
-        at += 1
-    }
     if startsWith(text, at, to, "inf") {
         const end = at + 8 if startsWith(text, at, to, "infinity") else at + 3
-        return Reading { Value = without(minus) End = end Far = false }
+        return .Some($Reading { Value = without(minus) End = end Far = false })
     }
     if startsWith(text, at, to, "nan") {
         at += 3
@@ -235,15 +234,68 @@ fn ReadReal(text kernel.Block, from usize, to usize, point kernel.Block) Reading
             }
             if end < to && text[end] == 41 { at = end + 1 }
         }
-        return Reading { Value = nothing(minus) End = at Far = false }
+        return .Some($Reading { Value = nothing(minus) End = at Far = false })
     }
     if startsWith(text, at, to, "0x") {
         const next = at + 2
         const afterPoint = next + len(point)
         const starts = next < to && hexadecimal(text[next]) < 16 ||
             standsAt(text, next, to, point) && afterPoint < to && hexadecimal(text[afterPoint]) < 16
-        if starts return readHexadecimal(text, next, to, point, minus)
-        return Reading { Value = zeroReal(minus) End = at + 1 Far = false }
+        if starts return .Some($readHexadecimal(text, next, to, point, minus))
+        return .Some($Reading { Value = zeroReal(minus) End = at + 1 Far = false })
+    }
+    .None
+}
+
+// Reads a number of up to 19 digits that ends with the text. Its end is where it starts when it is another one.
+fn readShort(text kernel.Block, from usize, to usize, point kernel.Block, minus bool) Reading {
+    var value u64 = 0
+    var size usize = 0
+    var behind usize = 0
+    var at = from
+    var pointed = false
+    var good = to - from <= 20
+    while good && at < to {
+        if isDigit(text[at]) {
+            size += 1
+            if size == 20 { break }
+            value = value * 10 + u64.From(text[at] - 48)
+            if pointed { behind += 1 }
+            at += 1
+            continue
+        }
+        good = !pointed && standsAt(text, at, to, point)
+        pointed = true
+        if good { at += len(point) }
+    }
+    if at < to return Reading { Value = zeroReal(minus) End = from Far = false }
+    const ten = tenOf(behind)
+    const near = Whole(value, minus) if behind == 0 || value == 0 else Whole(value, minus).OverQuick(Whole(ten, false))
+    Reading { Value = near.Copy() End = to Far = false }
+}
+
+// Reads a number as strtold does: with an exponent, in hexadecimal, endless, or as `nan`. `point`
+// stands before the parts of one.
+fn ReadReal(text kernel.Block, from usize, to usize, point kernel.Block) Reading {
+    var at = from
+    while at < to && (text[at] == 32 || text[at] >= 9 && text[at] <= 13) { at += 1 }
+    var minus = false
+    if at < to && (text[at] == 45 || text[at] == 43) {
+        minus = text[at] == 45
+        at += 1
+    }
+    // Only a letter, or a zero before one, starts something else than a number of base 10.
+    const plain = at < to && isDigit(text[at]) && (text[at] != 48 || at + 1 == to || small(text[at + 1]) != 120)
+    if !plain {
+        match readOther(text, at, to, point, minus) {
+            Some(found): { return found }
+            None: {}
+        }
+    }
+    if plain {
+        // Most numbers have few digits and no exponent.
+        const found = readShort(text, at, to, point, minus)
+        if found.End > at return found
     }
     var digits = kernel.New()
     var power i64 = 0
@@ -269,7 +321,18 @@ fn ReadReal(text kernel.Block, from usize, to usize, point kernel.Block) Reading
         last -= 1
         power += 1
     }
-    const found = FromDecimal(FromDigits(digits, 0, last), power + exponent.Value, minus)
+    const all = power + exponent.Value
+    if last > 0 && last < 20 && all > -20 && all < 20 {
+        // Such numbers and the power of ten both fit in 64 bits, so that one step gives the nearest one.
+        var value u64 = 0
+        for index in 0..last { value = value * 10 + u64.From(digits[index] - 48) }
+        const ten = tenOf(count(0 - all if all < 0 else all))
+        const product = bits.MulWide(value, ten)
+        const near = Whole(value, minus).OverQuick(Whole(ten, false)) if all < 0 else
+        nearWide(product.High, product.Low, false, 0, minus)
+        return Reading { Value = near.Copy() End = exponent.End Far = false }
+    }
+    const found = FromDecimal(FromDigits(digits, 0, last), all, minus)
     Reading { Value = found.Value.Copy() End = exponent.End Far = found.Far }
 }
 

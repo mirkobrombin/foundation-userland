@@ -1,0 +1,49 @@
+every: printf 'a\n' >a; printf 'a\nb\n' >b; printf '' >e; printf 'a\nb' >c
+cut -s -d$'\n' -f1 a; echo $?; cut -d$'\n' -f1 a; echo $?; cut -d$'\n' -f2 a; echo $?; cut -s -d$'\n' -f2 a; echo $?; cut -d$'\n' -f1 e; echo $?; cut -s -d$'\n' -f1 e; echo $?
+cut -d$'\n' -f1 a b; echo $?; cut -d$'\n' -f2 a b c; echo $?; cut -d$'\n' -f1- c; echo $?; cut -d$'\n' -f2- c; echo $?; cut -d$'\n' --complement -f1 b; echo $?; cut -d$'\n' --complement -f1 a; echo $?
+cut -s -d$'\n' --complement -f1 a; echo $?; printf '\n\n\n' | cut -d$'\n' -f1; echo $?; printf '\n\n\n' | cut -d$'\n' -f1-; echo $?; printf '\n\n\n' | cut -d$'\n' -f2-; echo $?; printf '\n\n\n' | cut -d$'\n' -f1,3 --output-delimiter=:; echo $?; printf '\n\nx' | cut -d$'\n' -f1,3 --output-delimiter=:; echo $?
+printf 'a\n\nx' | cut -d$'\n' -f3-,1 --output-delimiter=:; echo $?; printf 'a\n\nx\n\n' | cut -d$'\n' -f3-,1 --output-delimiter=:; echo $?; cut -b1--2 a; echo $?; cut -b1-2-3 a; echo $?; cut -b0 a; echo $?; cut -b0- a; echo $?
+cut -b '' a; echo $?; cut -b 1, a; echo $?; cut -b ,1 a; echo $?; cut -b 1a- a; echo $?; cut -b 2-1 a; echo $?; cut -b 5-,2-1 a; echo $?
+cut -b '1 -2' a; echo $?; cut -f '1 - 2' a; echo $?; cut -b -x a; echo $?; cut -b 1-x a; echo $?; cut -b 1x-2 a; echo $?; cut -b 1,18446744073709551615 a; echo $?
+cut -b 18446744073709551616x a; echo $?; cut -b -- a; echo $?; cut -b1 -s -d: a; echo $?; cut -b1 -d: -s a; echo $?; cut -b1 -d:: a; echo $?; cut -f1 -d:: -b1 a; echo $?
+cut -f x -d:: a; echo $?; cut -d:: -f x a; echo $?; cut -b x -f 1 a; echo $?; cut -f1 -z -s a b; echo $?; cut -f 0 -b 1 a; echo $?; cut -f 1 a - <&-; echo $?
+cut -c1 - <a; echo $?; cut -c1 - - <b; echo $?; cut -f 1 -x; echo $?; cut --complement; echo $?; cut -f 1-9 -d a b; echo $?; cut -f 2 -d a b; echo $?
+cut -f 1,2 -d a b; echo $?; cut -f 1,2 -d a --output-delimiter= b; echo $?; cut -f1 --output-delimiter=x --output-delimiter=y -d a -d b b; echo $?
+every: printf 'a\tb\tc\nd\n' >f
+cut -f1 f; echo $?; cut -f2 f; echo $?; cut -s -f2 f; echo $?; cut -f2- f; echo $?; cut -f-2 f; echo $?; cut -f1,3 f; echo $?
+cut -f3,1 f; echo $?; cut -f 1-2,2-3 f; echo $?; cut -b1 f; echo $?; cut -c1-2 f; echo $?; cut -c2- f; echo $?; cut -n -b1 f; echo $?
+cut -d: -f1 f; echo $?; cut -d '' -f1 f; echo $?; cut -db -f1 f; echo $?; cut -d ab -f1 f; echo $?; cut f; echo $?; cut -f f; echo $?
+cut -f0 f; echo $?; cut -f- f; echo $?; cut -f2-1 f; echo $?; cut -fa f; echo $?; cut -f1a f; echo $?; cut -f1-a f; echo $?
+cut -f '' f; echo $?; cut -b '' f; echo $?; cut -f1,,2 f; echo $?; cut -f '1 2' f; echo $?; cut -f1 -b1 f; echo $?; cut -f1 -f2 f; echo $?
+cut -s -b1 f; echo $?; cut -d: -b1 f; echo $?; cut --complement -f1 f; echo $?; cut --complement -b1 f; echo $?; cut --output-delimiter=XX -f1,3 f; echo $?; cut --output-delimiter=XX -b1,3 f; echo $?
+cut --output-delimiter=XX -b1-2,3 f; echo $?; cut --output-delimiter= -f1,3 f; echo $?; cut -z -f1 f | od -c; echo $?; cut -f99999999999999999999999 f; echo $?; cut -b0 f; echo $?; cut -b1,2-,0 f; echo $?
+cut -b 5-2 f; echo $?; cut -b1-0 f; echo $?; cut -f1--2 f; echo $?; cut -f1-2-3 f; echo $?; cut -b, f; echo $?; cut -c0-1 f; echo $?
+cut -b99999999999999999999999 f; echo $?; cut -ba f; echo $?; cut -c a f; echo $?; cut -c a-b f; echo $?; cut -d'; echo $?
+every: true
+' -f3 f; cut -f1 none f; echo $?; cut -f1 . ; echo $?; printf 'a:b' | cut -d: -f1; printf 'a:b' | cut -d: -f2; printf 'a:b' | cut -b1; printf ':' | cut -d: -f1; printf ':\n' | cut -d: -f2; printf '\n' | cut -f1; printf '' | cut -f1; printf 'a::b\n' | cut -d: -f2-; printf 'a::b\n' | cut -d: -f2,3 --output-delimiter=_; printf 'é\t€x\n' | cut -c1; printf 'é€x\n' | cut -b1-2; printf 'é€x\n' | cut -c 3-; printf 'aéb\n' | cut -d é -f1; cut -f1 -d; cut --fields=1 f; cut --bytes=1 f; cut --characters=1 f; cut --delimiter=b --fields=1 f; cut --only-delimited -f 1 f; cut --out=x -f1,2 f; cut -f1 f >/dev/full; echo $?; cut -w -f1 f; cut -f1 <&-; echo $?; cut -b1 -n f; cut -d: ; cut -s; cut -b 1-3 --output-delimiter=: f; cut -b 1-3,4-5 --output-delimiter=: f; cut -b 1-3,3-5 --output-delimiter=: f; cut -b 1,2,3 --output-delimiter=: f; cut -b 2-,1 --output-delimiter=: f; cut --complement -b 2-3 --output-delimiter=: f; cut --complement -f 2 --output-delimiter=: f;  cut --complement -f 1-3 f; cut -f 1-18446744073709551615 f; cut -f 18446744073709551615 f; cut -f 18446744073709551614 f; cut -f 18446744073709551616- f; echo $?
+every: printf 'a\tb\tc\nd\n' >f
+cut -b99999999999999999999999 f; echo $?; cut -c a-b f; echo $?; cut -d$'\n' -f1 f; echo $?; cut -d$'\n' -f2 f; echo $?; cut -d$'\n' -f1- f; echo $?; cut -s -d$'\n' -f3 f; echo $?
+cut -s -d$'\n' -f1 f; echo $?; cut -d$'\n' --output-delimiter=: -f1,2 f; echo $?; cut -d$'\n' -f3 f; echo $?; printf 'a\nb' | cut -d$'\n' -f2; echo $?; printf 'a\nb' | cut -d$'\n' -f1; echo $?; printf 'a' | cut -d$'\n' -f1; echo $?
+printf 'a' | cut -s -d$'\n' -f1; echo $?; cut -f1 none f; echo $?; cut -f1 .; echo $?; printf 'a:b' | cut -d: -f1; echo $?; printf 'a:b' | cut -b1; echo $?; printf ':' | cut -d: -f1; echo $?
+printf ':\n' | cut -d: -f2; echo $?; printf ':' | cut -d: -f2; echo $?; printf ':' | cut -d: -f3; echo $?; printf ':' | cut -s -d: -f3; echo $?; printf 'a::b\n' | cut -d: -f2-; echo $?; printf 'a::b\n' | cut -d: -f2,3 --output-delimiter=_; echo $?
+printf 'é€x\n' | cut -c 3-; echo $?; printf 'aéb\n' | cut -d é -f1; echo $?; cut -f1 -d; echo $?; cut -f1 f >/dev/full; echo $?; cut -w -f1 f; echo $?; cut -f1 <&-; echo $?
+cut -d:; echo $?; cut -s; echo $?; cut -b 1-3 --output-delimiter=: f; echo $?; cut -b 1-2,3-4 --output-delimiter=: f; echo $?; cut -b 1-2,2-3 --output-delimiter=: f; echo $?; cut -b 2-,1 --output-delimiter=: f; echo $?
+cut -b 1,3- --output-delimiter=: f; echo $?; cut --complement -b 2-3 --output-delimiter=: f; echo $?; cut --complement -f 2 --output-delimiter=: f; echo $?; cut --complement -f 1-3 f; echo $?; cut -f 1-18446744073709551615 f; echo $?; cut -f 18446744073709551615 f; echo $?
+cut -f 18446744073709551614 f; echo $?; cut -f 18446744073709551616- f; echo $?; cut -f -18446744073709551616 f; echo $?; cut --complement -f 1- f; echo $?; cut --complement -s -f 1- f; echo $?; cut -f 1 -c 1 f; echo $?
+cut -f 1x f; echo $?; cut -f 'x1' f; echo $?; cut -f 1,x f; echo $?; cut -f 1-2x f; echo $?; cut -f 1é f; echo $?; cut -b 0-2 f; echo $?
+cut -f 0-2 f; echo $?; cut -f -0 f; echo $?; cut -f 1: f; echo $?; cut -f ' 1' f; echo $?; cut -f $'1\t2' f; echo $?; cut -b- f; echo $?
+cut -f 1- -d '' f; echo $?; cut -z -d '' -f1 f; echo $?; cut -z -d$'\n' -f1 f; echo $?; cut -z -d$'\n' -f2 f; echo $?; cut -b1 --output-delimiter=é f; echo $?; cut -f1,2 --output-delimiter=é f; echo $?
+cut -f1,2 --output-delimiter=$'\n' f; echo $?; cut -f3- f; echo $?; cut -b2-3 f; echo $?; cut -b9 f; echo $?; cut -b9- f; echo $?; printf 'a\nbc' | cut -b2; echo $?
+printf 'a\nbc' | cut -b3; echo $?; printf '\n' | cut -b3; echo $?; printf 'abc' | cut -f2; echo $?; cut -s -c1 f; echo $?; cut -d: -c1 f; echo $?; cut -dé -c1 f; echo $?
+cut -d ab -f1 f; echo $?; cut --output-delimiter=x f; echo $?; cut -b1 -b2 f; echo $?; cut -b1 -c2 f; echo $?; cut -c1 -c2 f; echo $?
+every: printf 'a,b\nc,' >f; printf 'a\nb\n' >g; printf 'a\n' >h; printf 'a\nb\0c\n\0d\n' >z; printf 'xyz Abc 12\n' >t
+cut -d, -f2 f; echo $?; cut -z -d $'\n' -f 2 g | od -c; echo $?; cut -z -d $'\n' -f 2 h | od -c; echo $?; cut -z -d $'\n' -f 1 h | od -c; echo $?; cut -z -d $'\n' -f 1- h | od -c; echo $?; cut -z -d $'\n' -f 2-3 h | od -c; echo $?
+cut -z -d $'\n' -f 2 z | od -c; echo $?; cut -z -d $'\n' -f 2 -s h | od -c; echo $?; cut -z -d $'\n' -f 3 h | od -c; echo $?; cut -z -d , -f 2 f | od -c; echo $?; printf 'c,' | cut -z -d , -f 2 | od -c; echo $?; printf 'c,' | cut -d , -f 2 | od -c; echo $?
+printf 'c,' | cut -d , -f 3 | od -c; echo $?; printf 'c,' | cut -d , -f 2 -s | od -c; echo $?; printf 'c,' | cut -d , -f 1 | od -c; echo $?; printf 'a\nb\n' | cut -d $'\n' -f 2 | od -c; echo $?; printf 'a\nb\n' | cut -d $'\n' -f 3 | od -c; echo $?; printf 'a\n' | cut -d $'\n' -f 2 | od -c; echo $?
+printf 'a\nb' | cut -d $'\n' -f 2 | od -c; echo $?; printf 'a\nb\n' | cut -d $'\n' -f 1- | od -c; echo $?; printf 'a\nb\n' | cut -d $'\n' -s -f 2 | od -c; echo $?; printf 'a\n' | cut -d $'\n' -s -f 2 | od -c; echo $?; printf 'a\n' | cut -d $'\n' -f 1-2 | od -c; echo $?; printf 'a\n\n' | cut -d $'\n' -f 2 | od -c; echo $?
+printf 'a\n\n' | cut -d $'\n' -f 3 | od -c; echo $?; printf 'a,' | cut -z -d , -f 1-2 | od -c; echo $?; printf 'a\n' | cut -z -d $'\n' --complement -f 1 | od -c; echo $?; printf 'a,' | cut -d , --complement -f 1 | od -c; echo $?; printf 'a\0b\n' | cut -z -d $'\n' -f 2 | od -c; echo $?
+every: true
+printf 'c,d' | cut -z -d, -f 3 | od -c; echo $?; printf 'c,d,' | cut -z -d, -f 3 | od -c; echo $?; printf 'c,d,' | cut -z -d, -f 4 | od -c; echo $?; printf 'c,d,' | cut -z -d, -f 5 | od -c; echo $?; printf 'c,d,' | cut -z -d, -f 5 -s | od -c; echo $?; printf ',' | cut -z -d, -f 1 | od -c; echo $?
+printf ',' | cut -z -d, -f 2 | od -c; echo $?; printf ',,' | cut -z -d, -f 2 | od -c; echo $?; printf ',,' | cut -z -d, -f 3 | od -c; echo $?; printf 'a\0c,' | cut -z -d, -f 2 -s | od -c; echo $?; printf 'a\0c,' | cut -z -d, -f 2 --output-delimiter=x | od -c; echo $?; printf 'c,d\n' | cut -z -d, -f 3 | od -c; echo $?
+printf 'c,\n' | cut -z -d, -f 3 | od -c; echo $?; printf 'c,d' | cut -d, -f 3 | od -c; echo $?; printf 'c,d,\0' | cut -z -d, -f 5 | od -c; echo $?; printf 'c,' | cut -z -d, --complement -f 1- | od -c; echo $?; printf 'c,d' | cut -z -d, --complement -f 1- | od -c; echo $?; printf 'c,d,' | cut -z -d, --complement -f 1- -s | od -c; echo $?
+printf 'c\nd\n' | cut -z -d $'\n' -f 3 | od -c; echo $?; printf 'a\0' | cut -z -d a -f 3 | od -c; echo $?

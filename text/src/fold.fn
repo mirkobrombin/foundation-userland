@@ -1,0 +1,146 @@
+package userland.text
+
+import std.array
+import userland.base
+import userland.kernel
+
+const foldHelp String = " [OPTION]... [FILE]...\nBreaks the lines of each FILE that are longer than 80 columns. Without a FILE, or for the name -, it reads the\ninput.\n\n  -b, --bytes       count bytes and not columns\n  -s, --spaces      break behind a space\n  -w, --width=N     use N columns and not 80\n      --help        show this help\n      --version     show the version\n"
+
+// The options for digits, in the old form -N.
+fn addDigits(&known array.Array<base.Known>, value i32) void {
+    for digit in zeroDigit..zeroDigit + 10 { known.Push($base.Letter(byteOf(digit), "", value)) }
+}
+
+// Breaks long lines.
+fn Fold(&call base.Call, words [String]) i32 {
+    var known = base.NoOptions()
+    known.Push($base.Letter(98, "bytes", base.No))
+    known.Push($base.Letter(115, "spaces", base.No))
+    known.Push($base.Letter(119, "width", base.Must))
+    addDigits(&known, base.May)
+    var read = base.ReadUsual(words, $known)
+    var bytes = false
+    var spaces = false
+    var width usize = 80
+    for given in read.Options {
+        const over = base.AnswerTo(&call, given, foldHelp, 1)
+        if over >= 0 return over
+        match given.Key {
+            98: { bytes = true }
+            115: { spaces = true }
+            _: {
+                var text = kernel.New()
+                if given.Key != 119 { text.Push(byteOf(usizeOfKey(given.Key))) }
+                text.Add(given.Value)
+                const amount = base.ReadAmount(text, "")
+                const small = amount.State == base.Fine && amount.Value == 0
+                if amount.State != base.Fine || small || amount.Value > 0xfffffffffffffff6 {
+                    var line = kernel.FromText("invalid number of columns: ")
+                    line.Add(call.Word(text))
+                    if amount.State != base.WrongAmount { line.AddText(": Numerical result out of range") }
+                    call.Warn(line)
+                    return 1
+                }
+                width = usizeOf(amount.Value)
+            }
+        }
+    }
+    if read.Names.IsEmpty() { read.Names.Push($kernel.FromText("-")) }
+    var out = base.NewWriter(call.Out)
+    var failed = false
+    var closed = false
+    for name in read.Names {
+        const file = call.OpenInput(name) else code {
+            out.Flush()
+            call.WarnFile(name, code)
+            failed = true
+            continue
+        }
+        const code = foldFile(&out, file, width, bytes, spaces)
+        call.CloseInput(file)
+        if code != 0 {
+            out.Flush()
+            call.WarnFile(name, code)
+            failed = true
+            if base.IsInput(name) && code == kernel.BadFile { closed = true }
+        }
+    }
+    const code = base.Ended(&call, &out)
+    if closed { call.WarnFile(kernel.FromText("-"), kernel.BadFile) }
+    1 if failed || code != 0 else 0
+}
+
+fn foldFile(&out base.Writer, file i32, width usize, bytes bool, spaces bool) i32 {
+    var from = newFeed(file, 10)
+    while out.Failed == 0 {
+        const one = from.next() else { break }
+        foldLine(&out, from.text, one, width, bytes, spaces)
+        if one.whole { out.Held.Push(10) }
+        out.Pass()
+    }
+    from.failed
+}
+
+// The column behind a byte that stands at a column.
+fn columnAfter(byte u8, column usize) usize {
+    match byte {
+        8: column - 1 if column > 0 else 0
+        13: 0
+        9: column - column % 8 + 8
+        _: column + 1
+    }
+}
+
+fn isPlainText(text kernel.Block, from usize, to usize) bool {
+    kernel.Find(text, from, to, 9) == to && kernel.Find(text, from, to, 8) == to && kernel.Find(text, from, to, 13) == to
+}
+
+fn foldLine(&out base.Writer, text kernel.Block, one line, width usize, bytes bool, spaces bool) void {
+    // Every byte takes one column, so the breaks are known.
+    if bytes || isPlainText(text, one.from, one.to) {
+        var at = one.from
+        while one.to - at > width {
+            var stop = at + width
+            if spaces {
+                const blank = lastBlank(text, at, stop)
+                if blank < stop { stop = blank + 1 }
+            }
+            out.Held.AddPart(text, at, stop)
+            out.Held.Push(10)
+            at = stop
+        }
+        out.Held.AddPart(text, at, one.to)
+        return
+    }
+    var start = one.from
+    var at = one.from
+    var column usize = 0
+    while at < one.to {
+        const next = columnAfter(text[at], column)
+        if next <= width || at == start {
+            column = next
+            at += 1
+            continue
+        }
+        var stop = at
+        if spaces {
+            const blank = lastBlank(text, start, at)
+            if blank < at { stop = blank + 1 }
+        }
+        out.Held.AddPart(text, start, stop)
+        out.Held.Push(10)
+        start = stop
+        column = 0
+        for index in start..at { column = columnAfter(text[index], column) }
+    }
+    out.Held.AddPart(text, start, one.to)
+}
+
+fn lastBlank(text kernel.Block, from usize, to usize) usize {
+    var at = to
+    while at > from {
+        at -= 1
+        if text[at] == 32 || text[at] == 9 return at
+    }
+    to
+}

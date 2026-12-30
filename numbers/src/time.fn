@@ -21,9 +21,11 @@ fn ReadTime(word kernel.Block) Option<Real> {
 }
 
 // Reads a number with the point of the language or, when that reads more, with a plain one.
-fn ReadNumber(word kernel.Block, from usize) Reading {
-    const signs = kernel.NumberSigns()
-    const first = ReadReal(word, from, len(word), signs.Point)
+fn ReadNumber(word kernel.Block, from usize) Reading { ReadNumberWith(word, from, kernel.NumberSigns().Point) }
+
+// The same with the point of the language, for who reads many numbers.
+fn ReadNumberWith(word kernel.Block, from usize, point kernel.Block) Reading {
+    const first = ReadReal(word, from, len(word), point)
     if first.End == len(word) return first
     const second = ReadReal(word, from, len(word), kernel.FromText("."))
     if second.End > first.End return second

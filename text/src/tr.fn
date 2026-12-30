@@ -1,0 +1,472 @@
+package userland.text
+
+import std.array
+import userland.base
+import userland.kernel
+
+const trHelp String = " [OPTION]... STRING1 [STRING2]\nReads the input and writes it with other bytes: those in STRING1 become those in STRING2.\n\n  -c, -C, --complement    take all bytes that are not in STRING1\n  -d, --delete            leave out the bytes in STRING1\n  -s, --squeeze-repeats   write one of several equal bytes in a row, for those in the last STRING\n  -t, --truncate-set1     cut STRING1 to the length of STRING2\n      --help              show this help\n      --version           show the version\n\nIn a STRING:\n  \\NNN         the byte with this octal number\n  \\\\ \\a \\b \\f \\n \\r \\t \\v    a backslash, bell, backspace, page, line, return, tab, vertical tab\n  A-B          all bytes from A to B\n  [A*]         in STRING2, as many A as STRING1 needs\n  [A*N]        N times A; N is octal when it starts with 0\n  [:alnum:] [:alpha:] [:blank:] [:cntrl:] [:digit:] [:graph:] [:lower:] [:print:] [:punct:]\n  [:space:] [:upper:] [:xdigit:]    all bytes of this kind\n  [=A=]        A\nWithout enough bytes in STRING2, its last one is repeated.\n"
+
+const oneByte i32 = 0
+const aRange i32 = 1
+const aKind i32 = 2
+const anEqual i32 = 3
+const aRepeat i32 = 4
+
+// One part of a string: a byte, a range, a kind such as [:upper:], or the same byte several times.
+struct piece {
+    kind i32
+    first u8
+    last u8
+    // For a repeated byte, 0 means as often as needed.
+    times u64
+}
+
+struct plainByte {
+    value u8
+    // It stood behind a backslash, so it means nothing special.
+    quoted bool
+}
+
+const kindLetters String = "alnum alpha blank cntrl digit graph lower print punct space upper xdigit "
+const kindLower u8 = 6
+const kindUpper u8 = 10
+const allBytes usize = 256
+const none usize = 0
+
+// Changes, drops or joins bytes.
+fn Tr(&call base.Call, words [String]) i32 {
+    var known = base.NoOptions()
+    known.Push($base.Letter(99, "complement", base.No))
+    known.Push($base.Letter(67, "", base.No))
+    known.Push($base.Letter(100, "delete", base.No))
+    known.Push($base.Letter(115, "squeeze-repeats", base.No))
+    known.Push($base.Letter(116, "truncate-set1", base.No))
+    const opening = base.OpenedFirst(&call, words, $known, trHelp, 1)
+    if opening.Over return opening.Code
+    var others = false
+    var drops = false
+    var joins = false
+    var cuts = false
+    for given in opening.Words.Options {
+        match given.Key {
+            100: { drops = true }
+            115: { joins = true }
+            116: { cuts = true }
+            _: { others = true }
+        }
+    }
+    const count = len(opening.Words.Names)
+    const least usize = 1 if drops != joins else 2
+    const most usize = 1 if drops && !joins else 2
+    if count == 0 {
+        base.MissingWord(&call)
+        return 1
+    }
+    if count < least {
+        var text = kernel.FromText("missing operand after ")
+        text.Add(call.Word(opening.Words.Names[0]))
+        text.AddText(
+            "\nTwo strings must be given when both deleting and squeezing repeats." if joins else "\nTwo strings must be given when translating."
+        )
+        call.Misused(text)
+        return 1
+    }
+    if count > most {
+        var text = kernel.FromText("extra operand ")
+        text.Add(call.Word(opening.Words.Names[most]))
+        if count == 2 { text.AddText("\nOnly one string may be given when deleting without squeezing repeats.") }
+        call.Misused(text)
+        return 1
+    }
+    var one = array.New<piece>()
+    var two = array.New<piece>()
+    if !readPieces(&call, opening.Words.Names[0], &one) return 1
+    if count == 2 && !readPieces(&call, opening.Words.Names[1], &two) return 1
+    const translates = count == 2 && !drops
+    if !isAllowed(&call, one, two, translates, count == 2) return 1
+    var first = bytesOf(one, 0)
+    const hasKind = holds(one, aKind)
+    if others { first = othersOf(first) }
+    var table [256]u8 = [0; 256]
+    for index in none..allBytes { table[index] = byteOf(index) }
+    if translates && !matchBytes(&call, one, two, others, cuts, hasKind, &first, &table) return 1
+    var gone = setOf(first)
+    const both = joins && count == 2
+    var joined = setOf(bytesOf(two, u64.From(len(first)))) if both else setOf(first)
+    if !drops { for index in none..allBytes { gone[index] = false } }
+    if !joins { for index in none..allBytes { joined[index] = false } }
+    var out = base.NewWriter(call.Out)
+    const code = passBytes(&out, call.In, table, gone, joined, translates, drops, joins)
+    if code != 0 {
+        out.Flush()
+        call.WarnCode("read error", code)
+        return 1
+    }
+    base.Ended(&call, &out)
+}
+
+fn byteOf(value usize) u8 {
+    const byte = u8.From(value & 255) else 0
+    byte
+}
+
+fn holds(pieces array.Array<piece>, kind i32) bool {
+    for one in pieces { if one.kind == kind return true }
+    false
+}
+
+// Reads the escapes of a string.
+fn readEscapes(&call base.Call, text kernel.Block) array.Array<plainByte> {
+    var bytes = array.New<plainByte>()
+    var at usize = 0
+    while at < len(text) {
+        const byte = text[at]
+        at += 1
+        if byte != 92 {
+            bytes.Push(plainByte { value = byte quoted = false })
+            continue
+        }
+        if at == len(text) {
+            call.WarnText("warning: an unescaped backslash at end of string is not portable")
+            bytes.Push(plainByte { value = 92 quoted = false })
+            continue
+        }
+        const next = text[at]
+        at += 1
+        var value = next
+        match next {
+            97: { value = 7 }
+            98: { value = 8 }
+            102: { value = 12 }
+            110: { value = 10 }
+            114: { value = 13 }
+            116: { value = 9 }
+            118: { value = 11 }
+            _: {
+                if next >= 48 && next < 56 {
+                    const start = at - 1
+                    var number = u32.From(next - 48)
+                    var places = 1
+                    while places < 3 && at < len(text) && text[at] >= 48 && text[at] < 56 {
+                        const more = number * 8 + u32.From(text[at] - 48)
+                        if more > 255 {
+                            var line = kernel.FromText("warning: the ambiguous octal escape \\")
+                            line.AddPart(text, start, at + 1)
+                            line.AddText(" is being\n\tinterpreted as the 2-byte sequence \\0")
+                            line.AddPart(text, start, at)
+                            line.AddText(", ")
+                            line.Push(text[at])
+                            call.Warn(line)
+                            break
+                        }
+                        number = more
+                        at += 1
+                        places += 1
+                    }
+                    value = byteOf(usize.From(number))
+                }
+            }
+        }
+        bytes.Push(plainByte { value = value quoted = true })
+    }
+    bytes
+}
+
+fn isSign(bytes array.Array<plainByte>, at usize, sign u8) bool {
+    at < len(bytes) && bytes[at].value == sign && !bytes[at].quoted
+}
+
+fn valuesOf(bytes array.Array<plainByte>, from usize, to usize) kernel.Block {
+    var text = kernel.New()
+    for index in from..to { text.Push(bytes[index].value) }
+    text
+}
+
+fn addShown(&text kernel.Block, value u8) void {
+    if value >= 32 && value < 127 {
+        text.Push(value)
+        return
+    }
+    text.Push(92)
+    text.Push(48 + (value >> 6))
+    text.Push(48 + (value >> 3 & 7))
+    text.Push(48 + (value & 7))
+}
+
+fn readPieces(&call base.Call, text kernel.Block, &pieces array.Array<piece>) bool {
+    const bytes = readEscapes(&call, text)
+    var at usize = 0
+    while at < len(bytes) {
+        if isSign(bytes, at, 91) && at + 2 < len(bytes) {
+            const sign = bytes[at + 1]
+            if !sign.quoted && (sign.value == 58 || sign.value == 61) {
+                var close = at + 2
+                while close + 1 < len(bytes) && !(isSign(bytes, close, sign.value) && isSign(bytes, close + 1, 93)) { close += 1 }
+                const isStar = isSign(bytes, at + 2, 42) && isRepeat(bytes, at)
+                if close + 1 < len(bytes) && !isStar {
+                    if !addNamed(&call, valuesOf(bytes, at + 2, close), sign.value == 58, &pieces) return false
+                    at = close + 2
+                    continue
+                }
+            }
+            if isSign(bytes, at + 2, 42) {
+                var close = at + 3
+                while close < len(bytes) && !isSign(bytes, close, 93) { close += 1 }
+                if close < len(bytes) {
+                    const digits = valuesOf(bytes, at + 3, close)
+                    const times = readTimes(digits) else {
+                        var line = kernel.FromText("invalid repeat count ")
+                        line.Add(call.Word(digits))
+                        line.AddText(" in [c*n] construct")
+                        call.Warn(line)
+                        return false
+                    }
+                    pieces.Push(piece { kind = aRepeat first = sign.value last = sign.value times = times })
+                    at = close + 1
+                    continue
+                }
+            }
+        }
+        const value = bytes[at].value
+        if isSign(bytes, at + 1, 45) && at + 2 < len(bytes) {
+            const last = bytes[at + 2].value
+            if last < value {
+                var line = kernel.FromText("range-endpoints of '")
+                addShown(&line, value)
+                line.Push(45)
+                addShown(&line, last)
+                line.AddText("' are in reverse collating sequence order")
+                call.Warn(line)
+                return false
+            }
+            pieces.Push(piece { kind = aRange first = value last = last times = 1 })
+            at += 3
+            continue
+        }
+        pieces.Push(piece { kind = oneByte first = value last = value times = 1 })
+        at += 1
+    }
+    true
+}
+
+// Whether [:*N] or [=*N] repeats the byte behind the bracket.
+fn isRepeat(bytes array.Array<plainByte>, at usize) bool {
+    var place = at + 3
+    while place < len(bytes) && !bytes[place].quoted && kernel.IsDigit(bytes[place].value) { place += 1 }
+    isSign(bytes, place, 93)
+}
+
+fn readTimes(digits kernel.Block) Option<u64> {
+    var value u64 = 0
+    const radix u64 = 8 if !digits.IsEmpty() && digits[0] == 48 else 10
+    for index in 0..len(digits) {
+        if !kernel.IsDigit(digits[index]) return .None
+        const digit = u64.From(digits[index] - 48)
+        if digit >= radix || value > (0xffffffffffffffff - digit) / radix return .None
+        value = value * radix + digit
+    }
+    .Some(value)
+}
+
+fn addNamed(&call base.Call, name kernel.Block, isKind bool, &pieces array.Array<piece>) bool {
+    if name.IsEmpty() {
+        call.WarnText("missing character class name '[::]'" if isKind else "missing equivalence class character '[==]'")
+        return false
+    }
+    if !isKind {
+        if len(name) > 1 {
+            var line = name.Copy()
+            line.AddText(": equivalence class operand must be a single character")
+            call.Warn(line)
+            return false
+        }
+        pieces.Push(piece { kind = anEqual first = name[0] last = name[0] times = 1 })
+        return true
+    }
+    const all = kernel.FromText(kindLetters)
+    var at usize = 0
+    var number u8 = 0
+    while at < len(all) {
+        const end = kernel.Find(all, at, len(all), 32)
+        if end - at == len(name) && kernel.Compare(all, at, end, name, 0, len(name)) == 0 {
+            pieces.Push(piece { kind = aKind first = number last = number times = 1 })
+            return true
+        }
+        at = end + 1
+        number += 1
+    }
+    var line = kernel.FromText("invalid character class ")
+    line.Add(call.Word(name))
+    call.Warn(line)
+    false
+}
+
+fn isOfKind(kind u8, byte u8) bool {
+    const lower = byte >= 97 && byte <= 122
+    const upper = byte >= 65 && byte <= 90
+    const digit = byte >= 48 && byte <= 57
+    const shown = byte > 32 && byte < 127
+    match kind {
+        0: lower || upper || digit
+        1: lower || upper
+        2: byte == 32 || byte == 9
+        3: byte < 32 || byte == 127
+        4: digit
+        5: shown
+        6: lower
+        7: shown || byte == 32
+        8: shown && !lower && !upper && !digit
+        9: byte == 32 || byte >= 9 && byte <= 13
+        10: upper
+        _: digit || byte >= 97 && byte <= 102 || byte >= 65 && byte <= 70
+    }
+}
+
+// All bytes of some pieces in their order. A byte that is repeated as often as needed fills up to `wanted`.
+fn bytesOf(pieces array.Array<piece>, wanted u64) kernel.Block {
+    var known u64 = 0
+    for one in pieces { known += lengthOf(one) }
+    var text = kernel.New()
+    for one in pieces {
+        match one.kind {
+            aKind: { for index in none..allBytes { if isOfKind(one.first, byteOf(index)) { text.Push(byteOf(index)) } } }
+            aRepeat: {
+                const times = one.times if one.times > 0 else (wanted - known if wanted > known else 0)
+                // Nothing needs more than there are bytes.
+                for index in 0..(usizeOf(times) if times < 65536 else 65536) { text.Push(one.first) }
+            }
+            _: { for value in usize.From(one.first)..usize.From(one.last) + 1 { text.Push(byteOf(value)) } }
+        }
+    }
+    text
+}
+
+fn lengthOf(one piece) u64 {
+    if one.kind == aRepeat return one.times
+    if one.kind == aRange return u64.From(one.last - one.first) + 1
+    if one.kind != aKind return 1
+    var count u64 = 0
+    for index in none..allBytes { if isOfKind(one.first, byteOf(index)) { count += 1 } }
+    count
+}
+
+fn setOf(bytes kernel.Block) [256]bool {
+    var set [256]bool = [false; 256]
+    for index in 0..len(bytes) { set[usize.From(bytes[index])] = true }
+    set
+}
+
+fn othersOf(bytes kernel.Block) kernel.Block {
+    const set = setOf(bytes)
+    var text = kernel.New()
+    for index in none..allBytes { if !set[index] { text.Push(byteOf(index)) } }
+    text
+}
+
+fn refuse(&call base.Call, why String) bool {
+    call.WarnText(why)
+    false
+}
+
+fn isAllowed(&call base.Call, one array.Array<piece>, two array.Array<piece>, translates bool, hasTwo bool) bool {
+    for part in one {
+        if part.kind == aRepeat && part.times == 0 return refuse(&call, "the [c*] repeat construct may not appear in string1")
+    }
+    if !hasTwo return true
+    var endless = 0
+    for part in two { if part.kind == aRepeat && part.times == 0 { endless += 1 } }
+    if endless > 1 return refuse(&call, "only one [c*] repeat construct may appear in string2")
+    if !translates {
+        if endless > 0 return refuse(&call, "the [c*] construct may appear in string2 only when translating")
+        return true
+    }
+    if holds(two, anEqual) return refuse(&call, "[=c=] expressions may not appear in string2 when translating")
+    for part in two {
+        if part.kind == aKind && part.first != kindLower && part.first != kindUpper {
+            return refuse(
+                &call, "when translating, the only character classes that may appear in\nstring2 are 'upper' and 'lower'"
+            )
+        }
+    }
+    true
+}
+
+const notToOne String = "when translating with complemented character classes,\nstring2 must map all characters in the domain to one"
+
+// Fills the table for a translation. False when the strings do not fit together.
+fn matchBytes(
+    &call base.Call, one array.Array<piece>, two array.Array<piece>, others bool, cuts bool, hasKind bool,
+    &first kernel.Block, &table [256]u8
+) bool {
+    var second = bytesOf(two, u64.From(len(first)))
+    if !others && !isAligned(one, two, u64.From(len(first))) {
+        return refuse(&call, "misaligned [:upper:] and/or [:lower:] construct")
+    }
+    // A kind of bytes in the first string asks for one byte that takes the place of all others.
+    if others && hasKind && cuts {
+        var fits = len(second) == len(first)
+        for index in 0..len(second) { if second[index] != second[0] { fits = false } }
+        if !fits return refuse(&call, notToOne)
+    }
+    if len(second) < len(first) {
+        if cuts { first.Truncate(len(second)) } else {
+            if second.IsEmpty() return refuse(&call, "when not truncating set1, string2 must be non-empty")
+            if two[len(two) - 1].kind == aKind {
+                return refuse(
+                    &call,
+                    "when translating with string1 longer than string2,\nthe latter string must not end with a character class"
+                )
+            }
+            const last = second[len(second) - 1]
+            while len(second) < len(first) { second.Push(last) }
+        }
+    }
+    if others && hasKind {
+        for index in 0..len(first) {
+            if second[index] != second[0] return refuse(&call, notToOne)
+        }
+    }
+    for index in 0..len(first) { table[usize.From(first[index])] = second[index] }
+    true
+}
+
+// Each [:upper:] or [:lower:] of the second string needs one at the same place of the first.
+fn isAligned(one array.Array<piece>, two array.Array<piece>, wanted u64) bool {
+    var known u64 = 0
+    for part in two { known += lengthOf(part) }
+    var at u64 = 0
+    for part in two {
+        // Behind the end of the first string nothing is translated.
+        if at > wanted return true
+        if part.kind == aKind {
+            var place u64 = 0
+            var found = false
+            for other in one {
+                if place == at && other.kind == aKind && (other.first == kindLower || other.first == kindUpper) { found = true }
+                place += lengthOf(other)
+            }
+            if !found return false
+        }
+        const endless = part.kind == aRepeat && part.times == 0
+        at += (wanted - known if wanted > known else 0) if endless else lengthOf(part)
+    }
+    true
+}
+
+fn passBytes(
+    &out base.Writer, file i32, table [256]u8, gone [256]bool, joined [256]bool, translates bool, drops bool, joins bool
+) i32 {
+    var text = kernel.New()
+    // The last byte that was written, if it is one that is joined.
+    var last usize = 256
+    while out.Failed == 0 {
+        text.Clear()
+        const size = kernel.Read(file, &text, partSize) else code { return code }
+        if size == 0 return 0
+        if translates { text.Replace(table) }
+        if drops { text.Drop(gone) }
+        if joins { last = text.Join(joined, last) }
+        out.Send(text)
+    }
+    0
+}

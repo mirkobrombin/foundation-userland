@@ -164,6 +164,13 @@ def short_cases(folder):
     yield "factor of 40 numbers of 90 bits", ["factor", "<" + large], "pipe", 1
     yield "factor of two primes of 40 bits", ["factor", "1208925819615728686333009"], null, 3
     yield "printf with 100000 words", ["printf", "%s %d %x\\n"] + ["17"] * 100000, "pipe", 5
+    for form, word in (
+        ("%s", "word"), ("%12s", "word"), ("%-8.2s", "word"), ("%d", "12345"), ("%08d", "12345"), ("%+12.6d", "-12345"),
+        ("%x", "48879"), ("%#10x", "48879"), ("%f", "17.25"), ("%.2f", "1234.567"), ("%12.3f", "3.14159"),
+        ("%e", "12345.678"), ("%14.3e", "0.00012345"), ("%g", "0.0001234"), ("%-16.10g", "1234567.891"),
+    ):
+        yield f"printf '{form}' with 30000 words", ["printf", form + "\\n"] + [word] * 30000, "pipe", 5
+        yield f"start: printf '{form}' {word}", ["printf", form + "\\n", word], "pipe", 100
     yield "echo with 100000 words", ["echo"] + ["word"] * 100000, "pipe", 5
     yield "expr with 100 digits", ["expr", "9" * 100, "*", "7" * 100], null, 200
 

@@ -1,0 +1,410 @@
+package userland.text
+
+import std.array
+import userland.base
+import userland.kernel
+
+const cutHelp String = " OPTION... [FILE]...\nWrites chosen parts of each line of each FILE. Without a FILE, or for the name -, it reads the input.\n\n  -b, --bytes=LIST        choose these bytes\n  -c, --characters=LIST   the same as -b\n  -d, --delimiter=BYTE    what stands between fields, and not a tab\n  -f, --fields=LIST       choose these fields; a line without a delimiter is written whole\n  -n                      accepted and without effect\n      --complement        choose all that LIST does not name\n  -s, --only-delimited    leave out lines without a delimiter\n      --output-delimiter=TEXT    write TEXT between the parts\n  -z, --zero-terminated   a line ends in a zero byte, not in a new line\n      --help              show this help\n      --version           show the version\n\nOnly one of -b, -c and -f can be given. LIST is one or several ranges with commas between them:\n  N     the part with this number; the first is 1\n  N-    from this one to the end of the line\n  N-M   from the one to the other\n  -M    from the first to this one\nThe parts are written once and in the order of the line.\n"
+
+const complementKey i32 = 300
+const betweenKey i32 = 301
+const farthest u64 = 0xffffffffffffffff
+
+// Parts of a line from one number to another. Both are included.
+struct stretch {
+    from u64
+    to u64
+}
+
+struct cutPlan {
+    parts array.Array<stretch>
+    fields bool
+    mark u8
+    // What is written between parts, if anything is.
+    between kernel.Block
+    onlyMarked bool
+    end u8
+}
+
+// Chooses parts of lines.
+fn Cut(&call base.Call, words [String]) i32 {
+    var known = base.NoOptions()
+    known.Push($base.Letter(98, "bytes", base.Must))
+    known.Push($base.Letter(99, "characters", base.Must))
+    known.Push($base.Letter(100, "delimiter", base.Must))
+    known.Push($base.Letter(102, "fields", base.Must))
+    known.Push($base.Letter(110, "", base.No))
+    known.Push($base.Letter(115, "only-delimited", base.No))
+    known.Push($base.Letter(122, "zero-terminated", base.No))
+    known.Push($base.Long(complementKey, "complement", base.No))
+    known.Push($base.Long(betweenKey, "output-delimiter", base.Must))
+    var read = base.ReadUsual(words, $known)
+    var plan = cutPlan {
+        parts = array.New<stretch>() fields = false mark = 9 between = kernel.New() onlyMarked = false end = 10
+    }
+    var list = kernel.New()
+    var chosen = false
+    var marked = false
+    var parted = false
+    var others = false
+    for given in read.Options {
+        const over = base.AnswerTo(&call, given, cutHelp, 1)
+        if over >= 0 return over
+        match given.Key {
+            100: {
+                if len(given.Value) > 1 {
+                    call.Misused(kernel.FromText("the delimiter must be a single character"))
+                    return 1
+                }
+                plan.mark = 0 if given.Value.IsEmpty() else given.Value[0]
+                marked = true
+            }
+            110: {}
+            115: { plan.onlyMarked = true }
+            122: { plan.end = 0 }
+            complementKey: { others = true }
+            betweenKey: {
+                parted = true
+                plan.between = given.Value.Copy()
+                if plan.between.IsEmpty() { plan.between.Push(0) }
+            }
+            _: {
+                if chosen {
+                    call.Misused(kernel.FromText("only one list may be specified"))
+                    return 1
+                }
+                chosen = true
+                plan.fields = given.Key == 102
+                list = given.Value.Copy()
+            }
+        }
+    }
+    if !chosen {
+        call.Misused(kernel.FromText("you must specify a list of bytes, characters, or fields"))
+        return 1
+    }
+    if !plan.fields && marked {
+        call.Misused(kernel.FromText("an input delimiter may be specified only when operating on fields"))
+        return 1
+    }
+    if !plan.fields && plan.onlyMarked {
+        call.Misused(kernel.FromText("suppressing non-delimited lines makes sense\n\tonly when operating on fields"))
+        return 1
+    }
+    if !readParts(&call, list, plan.fields, &plan.parts) return 1
+    joinParts(&plan.parts)
+    if others { plan.parts = remaining(plan.parts) }
+    if !parted && plan.fields { plan.between.Push(plan.mark) }
+    if read.Names.IsEmpty() { read.Names.Push($kernel.FromText("-")) }
+    var out = base.NewWriter(call.Out)
+    var failed = false
+    for name in read.Names {
+        const file = call.OpenInput(name) else code {
+            out.Flush()
+            call.WarnFile(name, code)
+            failed = true
+            continue
+        }
+        const code = cutFile(&out, file, plan)
+        if code != 0 {
+            out.Flush()
+            warnInput(&call, name, code)
+            failed = true
+        }
+        call.CloseInput(file)
+    }
+    const code = base.Ended(&call, &out)
+    1 if failed || code != 0 else 0
+}
+
+// Tells that a file could not be read. When the input is closed, the end of the command notices it again.
+fn warnInput(&call base.Call, name kernel.Block, code i32) void {
+    call.WarnFile(name, code)
+    if code == kernel.BadFile && base.IsInput(name) { call.WarnFile(name, code) }
+}
+
+fn wrongPart(&call base.Call, fields bool, field String, byte String, word kernel.Block) bool {
+    var text = kernel.FromText(field if fields else byte)
+    if !word.IsEmpty() { text.Add(call.Word(word)) }
+    call.Misused(text)
+    false
+}
+
+fn tooLargePart(&call base.Call, fields bool, word kernel.Block) bool {
+    var text = kernel.FromText("field number " if fields else "byte/character offset ")
+    text.Add(call.Word(word))
+    text.AddText(" is too large")
+    call.Misused(text)
+    false
+}
+
+fn readParts(&call base.Call, list kernel.Block, fields bool, &into array.Array<stretch>) bool {
+    const nothing = kernel.New()
+    var at usize = 0
+    var low u64 = 0
+    var value u64 = 0
+    var hasLow = false
+    var hasValue = false
+    var dash = false
+    while true {
+        const byte = list[at] if at < len(list) else 0
+        if at < len(list) && byte == 45 {
+            if dash return wrongPart(&call, fields, "invalid field range", "invalid byte or character range", nothing)
+            dash = true
+            at += 1
+            if hasValue && value == 0 return fromOne(&call, fields)
+            hasLow = hasValue
+            low = value if hasValue else 1
+            hasValue = false
+            value = 0
+            continue
+        }
+        if at == len(list) || byte == 44 || byte == 32 || byte == 9 {
+            if dash {
+                if !hasLow && !hasValue {
+                    call.Misused(kernel.FromText("invalid range with no endpoint: -"))
+                    return false
+                }
+                if hasValue && value < low {
+                    call.Misused(kernel.FromText("invalid decreasing range"))
+                    return false
+                }
+                into.Push(stretch { from = low to = value if hasValue else farthest })
+            } else {
+                if value == 0 return fromOne(&call, fields)
+                into.Push(stretch { from = value to = value })
+            }
+            if at == len(list) return true
+            at += 1
+            dash = false
+            hasLow = false
+            hasValue = false
+            value = 0
+            continue
+        }
+        if kernel.IsDigit(byte) {
+            const start = at
+            hasValue = true
+            while at < len(list) && kernel.IsDigit(list[at]) {
+                const digit = u64.From(list[at] - 48)
+                var far = value > (farthest - digit) / 10
+                if !far {
+                    value = value * 10 + digit
+                    far = value == farthest
+                }
+                if far {
+                    var stop = start
+                    while stop < len(list) && kernel.IsDigit(list[stop]) { stop += 1 }
+                    return tooLargePart(&call, fields, list.Part(start, stop))
+                }
+                at += 1
+            }
+            continue
+        }
+        return wrongPart(
+            &call, fields, "invalid field value ", "invalid byte/character position ", list.Part(at, len(list))
+        )
+    }
+    true
+}
+
+fn fromOne(&call base.Call, fields bool) bool {
+    call.Misused(kernel.FromText(
+            "fields are numbered from 1" if fields else "byte/character positions are numbered from 1"
+        ))
+    false
+}
+
+// Puts the parts in order and joins those that share something.
+fn joinParts(&parts array.Array<stretch>) void {
+    var sorted = array.New<stretch>()
+    for one in parts {
+        var place = len(sorted)
+        while place > 0 && sorted[place - 1].from > one.from { place -= 1 }
+        sorted.Push(one)
+        var at = len(sorted) - 1
+        while at > place {
+            sorted[at] = sorted[at - 1]
+            at -= 1
+        }
+        sorted[place] = one
+    }
+    var joined = array.New<stretch>()
+    for one in sorted {
+        const last = len(joined)
+        if last > 0 && one.from <= joined[last - 1].to {
+            if one.to > joined[last - 1].to { joined[last - 1].to = one.to }
+            continue
+        }
+        joined.Push(one)
+    }
+    parts = $joined
+}
+
+// All that some parts leave.
+fn remaining(parts array.Array<stretch>) array.Array<stretch> {
+    var left = array.New<stretch>()
+    var from u64 = 1
+    for one in parts {
+        if one.from > from { left.Push(stretch { from = from to = one.from - 1 }) }
+        if one.to == farthest return left
+        from = one.to + 1
+    }
+    left.Push(stretch { from = from to = farthest })
+    left
+}
+
+// Whether the file ends behind the first delimiter of its last line. With -z GNU has special results for it.
+fn endsOpen(text kernel.Block, one line, plan cutPlan) bool {
+    kernel.Find(text, one.from, one.to, plan.mark) == one.to - 1
+}
+
+fn cutFile(&out base.Writer, file i32, plan cutPlan) i32 {
+    var from = newFeed(file, plan.end)
+    if plan.fields && plan.mark == plan.end {
+        cutLines(&out, &from, plan)
+        return from.failed
+    }
+    // One part of each line needs no list.
+    const alone = len(plan.parts) == 1
+    while out.Failed == 0 {
+        const one = from.next() else { break }
+        if plan.fields {
+            const open = plan.end == 0 && !one.whole && endsOpen(from.text, one, plan)
+            const first = !plan.parts.IsEmpty() && plan.parts[0].from == 1
+            if open && !first && !plan.onlyMarked { continue }
+            if alone { cutField(&out, from.text, one, plan) } else { cutFields(&out, from.text, one, plan) }
+            // Nothing ends the line that was written.
+            if open && first && plan.onlyMarked { out.Held.Truncate(len(out.Held) - 1) }
+        } else {
+            cutBytes(&out, from.text, one, plan)
+        }
+        out.Pass()
+    }
+    from.failed
+}
+
+fn cutBytes(&out base.Writer, text kernel.Block, one line, plan cutPlan) void {
+    const size = u64.From(one.to - one.from)
+    var any = false
+    for part in plan.parts {
+        if part.from > size { break }
+        if any && !plan.between.IsEmpty() { out.Held.Add(plan.between) }
+        any = true
+        const to = part.to if part.to < size else size
+        out.Held.AddPart(text, one.from + usizeOf(part.from - 1), one.from + usizeOf(to))
+    }
+    out.Held.Push(plan.end)
+}
+
+// Writes one stretch of fields of a line.
+fn cutField(&out base.Writer, text kernel.Block, one line, plan cutPlan) void {
+    const part = plan.parts[0]
+    var number u64 = 1
+    var at = one.from
+    while number < part.from {
+        const next = kernel.Find(text, at, one.to, plan.mark)
+        if next == one.to {
+            if number == 1 {
+                if plan.onlyMarked return
+                out.Held.AddPart(text, one.from, one.to)
+            }
+            out.Held.Push(plan.end)
+            return
+        }
+        at = next + 1
+        number += 1
+    }
+    const single = plan.between[0] == plan.mark && len(plan.between) == 1
+    if part.to == farthest && single {
+        const bare = plan.onlyMarked && part.from == 1 && kernel.Find(text, at, one.to, plan.mark) == one.to
+        if bare return
+        out.Held.AddPart(text, at, one.to)
+        out.Held.Push(plan.end)
+        return
+    }
+    const first = at
+    while true {
+        const next = kernel.Find(text, at, one.to, plan.mark)
+        if next == one.to && number == 1 && plan.onlyMarked return
+        if !single { out.Held.AddPart(text, at, next) }
+        if next == one.to || number == part.to {
+            if single { out.Held.AddPart(text, first, next) }
+            break
+        }
+        if !single { out.Held.Add(plan.between) }
+        at = next + 1
+        number += 1
+    }
+    out.Held.Push(plan.end)
+}
+
+fn cutFields(&out base.Writer, text kernel.Block, one line, plan cutPlan) void {
+    var number u64 = 1
+    var at = one.from
+    var index usize = 0
+    var any = false
+    while index < len(plan.parts) {
+        const next = kernel.Find(text, at, one.to, plan.mark)
+        if next == one.to && number == 1 {
+            if plan.onlyMarked return
+            out.Held.AddPart(text, one.from, one.to)
+            break
+        }
+        if number >= plan.parts[index].from {
+            if any { out.Held.Add(plan.between) }
+            any = true
+            out.Held.AddPart(text, at, next)
+            if number == plan.parts[index].to { index += 1 }
+        }
+        if next == one.to { break }
+        at = next + 1
+        number += 1
+    }
+    // A list without any part, as --complement can leave it, still writes lines without a delimiter.
+    if plan.parts.IsEmpty() {
+        if kernel.Find(text, one.from, one.to, plan.mark) == one.to {
+            if plan.onlyMarked return
+            out.Held.AddPart(text, one.from, one.to)
+        }
+    }
+    out.Held.Push(plan.end)
+}
+
+// Chooses whole lines: what stands between fields is the end of a line.
+fn cutLines(&out base.Writer, &from feed, plan cutPlan) void {
+    var number u64 = 0
+    var index usize = 0
+    var any = false
+    // The first line waits until it is clear whether there is another one.
+    var first = kernel.New()
+    var whole = false
+    while out.Failed == 0 {
+        const one = from.next() else { break }
+        number += 1
+        if number == 1 {
+            first = from.text.Part(one.from, one.to)
+            whole = one.whole
+            continue
+        }
+        if number == 2 && !plan.parts.IsEmpty() && plan.parts[0].from == 1 {
+            out.Held.Add(first)
+            any = true
+            if plan.parts[0].to == 1 { index += 1 }
+        }
+        while index < len(plan.parts) && plan.parts[index].to < number { index += 1 }
+        if index < len(plan.parts) && plan.parts[index].from <= number {
+            if any { out.Held.Add(plan.between) }
+            any = true
+            out.Held.AddPart(from.text, one.from, one.to)
+            out.Pass()
+        }
+    }
+    if number == 0 return
+    if number == 1 {
+        const wanted = !plan.parts.IsEmpty() && plan.parts[0].from == 1
+        if plan.onlyMarked && (!whole || !wanted) return
+        if !whole || wanted { out.Held.Add(first) }
+    }
+    out.Held.Push(plan.end)
+}

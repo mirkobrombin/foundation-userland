@@ -1,0 +1,319 @@
+package userland.core
+
+import std.array
+import userland.base
+import userland.kernel
+
+const readlinkHelp String = " [OPTION]... FILE...\nPrints what symbolic links hold, or the full name of each FILE.\n\n  -f, --canonicalize   the full name without links; all but the last part must be there\n  -e, --canonicalize-existing  the same, and all of it must be there\n  -m, --canonicalize-missing   the same, and nothing has to be there\n  -n, --no-newline     no new line after a single name\n  -q, --quiet, -s, --silent  leave out most messages; this is usual\n  -v, --verbose        tell what went wrong\n  -z, --zero           end each name with a zero byte\n      --help           show this help\n      --version        show the version\n"
+
+const realpathHelp String = " [OPTION]... FILE...\nPrints the full name of each FILE, without links. All but its last part must be there.\n\n  -e, --canonicalize-existing  all of it must be there\n  -m, --canonicalize-missing   nothing has to be there\n  -L, --logical        take away parts with .. before links are followed\n  -P, --physical       follow links as they come; this is usual\n  -q, --quiet          leave out most messages\n      --relative-to=FOLDER    print names as seen from FOLDER\n      --relative-base=FOLDER  only names below FOLDER are printed as seen from it\n  -s, --strip, --no-symlinks  do not follow links\n  -z, --zero           end each name with a zero byte\n      --help           show this help\n      --version        show the version\n"
+
+const partsMost i32 = 0
+const partsAll i32 = 1
+const partsNone i32 = 2
+
+const keyRelativeTo i32 = 2010
+const keyRelativeBase i32 = 2011
+
+// The full name of a file. `parts` says how much of it must be there, and without `links` none is followed.
+fn Resolve(folder i32, name kernel.Block, parts i32, links bool) Result<kernel.Block, i32> {
+    if name.IsEmpty() return .Err(kernel.NoEntry)
+    var out = kernel.FromText("/")
+    if name[0] != 47 {
+        const here = kernel.FolderPath(folder) else code { return .Err(code) }
+        out = here.Copy()
+    }
+    var rest = name.Copy()
+    // The links that were followed, each with what was left of the name, to find those that lead in a circle.
+    var seen = array.New<kernel.Block>()
+    var at usize = 0
+    while true {
+        while at < len(rest) && rest[at] == 47 { at += 1 }
+        if at == len(rest) { break }
+        const end = kernel.Find(rest, at, len(rest), 47)
+        const size = end - at
+        if size == 1 && rest[at] == 46 {
+            at = end
+            continue
+        }
+        if size == 2 && rest[at] == 46 && rest[at + 1] == 46 {
+            var cut = len(out)
+            while cut > 1 && out[cut - 1] != 47 { cut -= 1 }
+            while cut > 1 && out[cut - 1] == 47 { cut -= 1 }
+            out.Truncate(cut)
+            at = end
+            continue
+        }
+        const before = len(out)
+        if out[before - 1] != 47 { out.Push(47) }
+        out.AddPart(rest, at, end)
+        at = end
+        var next = end
+        while next < len(rest) && rest[next] == 47 { next += 1 }
+        const isLast = next == len(rest)
+        if links {
+            match kernel.LinkTarget(kernel.Here, out) {
+                Ok(target): {
+                    var key = out.Copy()
+                    key.Push(0)
+                    key.AddPart(rest, at, len(rest))
+                    var again = false
+                    for one in seen { if one.Same(key) { again = true } }
+                    if !again {
+                        seen.Push($key)
+                        var longer = target
+                        longer.AddPart(rest, at, len(rest))
+                        rest = $longer
+                        at = 0
+                        out.Truncate(before)
+                        if rest[0] == 47 { out.Truncate(1) }
+                        continue
+                    }
+                    if parts != partsNone return .Err(kernel.Loop)
+                }
+                Err(code): {
+                    const mayMiss = parts == partsNone || parts == partsMost && isLast && code == kernel.NoEntry
+                    if code != kernel.Invalid && !mayMiss return .Err(code)
+                }
+            }
+        }
+        if parts == partsNone { continue }
+        // What stands before a slash at the end, `.` or `..` must be a folder.
+        const isFolder = next > end && (isLast || pointsUp(rest, next))
+        if isFolder {
+            const code = folderCode(out)
+            if code != 0 && !(isLast && parts == partsMost && code == kernel.NoEntry) return .Err(code)
+        } else {
+            if isLast && !links {
+                match kernel.AboutName(kernel.Here, out, true) {
+                    Ok(_): {}
+                    Err(code): { if parts == partsAll || code != kernel.NoEntry return .Err(code) }
+                }
+            }
+        }
+    }
+    .Ok($out)
+}
+
+// Whether `.` or `..` stands at a place of a name.
+fn pointsUp(name kernel.Block, at usize) bool {
+    const end = kernel.Find(name, at, len(name), 47)
+    if end - at == 1 return name[at] == 46
+    end - at == 2 && name[at] == 46 && name[at + 1] == 46
+}
+
+// 0 for a folder, or the number of the error that it is not one.
+fn folderCode(name kernel.Block) i32 {
+    const facts = kernel.AboutName(kernel.Here, name, true) else code { return code }
+    0 if facts.IsFolder() else kernel.NotFolder
+}
+
+// Whether a full name is a folder or below it.
+fn isUnder(name kernel.Block, folder kernel.Block) bool {
+    const size = len(folder)
+    if size == 1 return true
+    if len(name) < size || kernel.Compare(name, 0, size, folder, 0, size) != 0 return false
+    len(name) == size || name[size] == 47
+}
+
+// A full name as it is seen from a folder.
+fn SeenFrom(name kernel.Block, folder kernel.Block) kernel.Block {
+    // How much of both is the same, up to a slash or an end.
+    var same usize = 0
+    var at usize = 0
+    while at < len(name) && at < len(folder) && name[at] == folder[at] {
+        at += 1
+        if at < len(name) && name[at] == 47 || at < len(folder) && folder[at] == 47 || at == len(name) ||
+            at == len(folder) {
+            const endsHere = (at == len(name) || name[at] == 47) && (at == len(folder) || folder[at] == 47)
+            if endsHere { same = at }
+        }
+    }
+    var out = kernel.New()
+    var place = same
+    while place < len(folder) {
+        while place < len(folder) && folder[place] == 47 { place += 1 }
+        if place == len(folder) { break }
+        if len(out) > 0 { out.Push(47) }
+        out.AddText("..")
+        place = kernel.Find(folder, place, len(folder), 47)
+    }
+    place = same
+    while place < len(name) && name[place] == 47 { place += 1 }
+    if place < len(name) {
+        if len(out) > 0 { out.Push(47) }
+        out.AddPart(name, place, len(name))
+    }
+    if out.IsEmpty() { out.Push(46) }
+    out
+}
+
+// Prints what links hold.
+fn Readlink(&call base.Call, words [String]) i32 {
+    var known = base.NoOptions()
+    known.Push($base.Letter(102, "canonicalize", base.No))
+    known.Push($base.Letter(101, "canonicalize-existing", base.No))
+    known.Push($base.Letter(109, "canonicalize-missing", base.No))
+    known.Push($base.Letter(110, "no-newline", base.No))
+    known.Push($base.Letter(113, "quiet", base.No))
+    known.Push($base.Letter(115, "silent", base.No))
+    known.Push($base.Letter(118, "verbose", base.No))
+    known.Push($base.Letter(122, "zero", base.No))
+    const opening = base.Opened(&call, words, $known, readlinkHelp, 1)
+    if opening.Over return opening.Code
+    var parts i32 = -1
+    var bare = false
+    var tell = false
+    var end u8 = 10
+    for given in opening.Words.Options {
+        match given.Key {
+            102: { parts = partsMost }
+            101: { parts = partsAll }
+            109: { parts = partsNone }
+            110: { bare = true }
+            118: { tell = true }
+            122: { end = 0 }
+            _: { tell = false }
+        }
+    }
+    if opening.Words.Names.IsEmpty() {
+        base.MissingWord(&call)
+        return 1
+    }
+    if bare && len(opening.Words.Names) > 1 {
+        call.WarnText("ignoring --no-newline with multiple arguments")
+        bare = false
+    }
+    var code i32 = 0
+    for name in opening.Words.Names {
+        const found = kernel.LinkTarget(call.Folder, name) if parts < 0 else Resolve(call.Folder, name, parts, true)
+        match found {
+            Ok(text): {
+                call.Text(text)
+                if !bare { call.Byte(end) }
+            }
+            Err(failed): {
+                code = 1
+                if tell { call.WarnFile(name, failed) }
+            }
+        }
+    }
+    call.EndLines(code)
+}
+
+// How realpath looks for names.
+struct nameFinder {
+    parts i32
+    links bool
+    logical bool
+
+    fn find(self, call base.Call, name kernel.Block) Result<kernel.Block, i32> {
+        const first = Resolve(call.Folder, name, self.parts, self.links) else code { return .Err(code) }
+        if !self.logical return .Ok($first)
+        Resolve(call.Folder, first, self.parts, true)
+    }
+}
+
+// Prints full names.
+fn Realpath(&call base.Call, words [String]) i32 {
+    var known = base.NoOptions()
+    known.Push($base.Letter(101, "canonicalize-existing", base.No))
+    known.Push($base.Letter(109, "canonicalize-missing", base.No))
+    known.Push($base.Letter(76, "logical", base.No))
+    known.Push($base.Letter(80, "physical", base.No))
+    known.Push($base.Letter(113, "quiet", base.No))
+    known.Push($base.Letter(115, "strip", base.No))
+    known.Push($base.Long(115, "no-symlinks", base.No))
+    known.Push($base.Letter(122, "zero", base.No))
+    known.Push($base.Long(keyRelativeTo, "relative-to", base.Must))
+    known.Push($base.Long(keyRelativeBase, "relative-base", base.Must))
+    const opening = base.Opened(&call, words, $known, realpathHelp, 1)
+    if opening.Over return opening.Code
+    var finder = nameFinder { parts = partsMost links = true logical = false }
+    var quiet = false
+    var end u8 = 10
+    var from = kernel.New()
+    var hasFrom = false
+    var within = kernel.New()
+    var hasWithin = false
+    for given in opening.Words.Options {
+        match given.Key {
+            101: { finder.parts = partsAll }
+            109: { finder.parts = partsNone }
+            76: {
+                finder.links = false
+                finder.logical = true
+            }
+            80: {
+                finder.links = true
+                finder.logical = false
+            }
+            115: {
+                finder.links = false
+                finder.logical = false
+            }
+            113: { quiet = true }
+            122: { end = 0 }
+            _: {
+                if given.Key == keyRelativeTo {
+                    from = given.Value.Copy()
+                    hasFrom = true
+                } else {
+                    within = given.Value.Copy()
+                    hasWithin = true
+                }
+            }
+        }
+    }
+    if opening.Words.Names.IsEmpty() {
+        base.MissingWord(&call)
+        return 1
+    }
+    if hasFrom {
+        const full = folderNamed(&call, finder, from) else { return 1 }
+        from = full.Copy()
+    }
+    if hasWithin {
+        const full = folderNamed(&call, finder, within) else { return 1 }
+        within = full.Copy()
+        if hasFrom {
+            if !isUnder(from, within) {
+                hasFrom = false
+                hasWithin = false
+            }
+        } else {
+            from = within.Copy()
+            hasFrom = true
+        }
+    }
+    var code i32 = 0
+    for name in opening.Words.Names {
+        match finder.find(call, name) {
+            Ok(full): {
+                call.Text(SeenFrom(full, from) if hasFrom && (!hasWithin || isUnder(full, within)) else full)
+                call.Byte(end)
+            }
+            Err(failed): {
+                code = 1
+                if !quiet { call.WarnFile(name, failed) }
+            }
+        }
+    }
+    call.EndLines(code)
+}
+
+// The full name of a folder that other names are seen from. None after a message.
+fn folderNamed(&call base.Call, finder nameFinder, name kernel.Block) Option<kernel.Block> {
+    const full = finder.find(call, name) else code {
+        call.WarnFile(name, code)
+        return .None
+    }
+    if finder.parts == partsAll {
+        const code = folderCode(full)
+        if code != 0 {
+            call.WarnFile(name, code)
+            return .None
+        }
+    }
+    .Some($full)
+}

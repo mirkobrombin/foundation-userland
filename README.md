@@ -1,10 +1,10 @@
 # Foundation Userland
 
-`ls`, `cp`, `grep`, `sort` and 30 other Linux commands, written in [Foundation](https://github.com/mirkobrombin/foundation-lang), a compiled language I made. They take the options of GNU Coreutils 9.7 and GNU grep 3.12 and give the same output, messages and exit codes. [docs/differences.md](docs/differences.md) lists the exceptions.
+`ls`, `cp`, `grep`, `sort` and 40 other Linux commands, written in [Foundation](https://github.com/mirkobrombin/foundation-lang), a compiled language I made. They take the options of GNU Coreutils 9.7 and GNU grep 3.12 and give the same output, messages and exit codes. [docs/differences.md](docs/differences.md) lists the exceptions.
 
 ## Commands
 
-`[` `arch` `basename` `cat` `cp` `dirname` `echo` `env` `expr` `false` `grep` `groups` `hostid` `id` `link` `logname` `ls` `nice` `nohup` `nproc` `printenv` `printf` `pwd` `sleep` `sort` `sync` `test` `true` `tty` `uname` `unlink` `wc` `whoami` `yes`
+`[` `arch` `basename` `cat` `comm` `cp` `cut` `dirname` `echo` `env` `expr` `false` `fold` `grep` `groups` `head` `hostid` `id` `link` `logname` `ls` `nice` `nl` `nohup` `nproc` `paste` `printenv` `printf` `pwd` `seq` `sleep` `sort` `sync` `tee` `test` `true` `tsort` `tty` `uname` `unexpand` `unlink` `wc` `whoami` `yes`
 
 ## Build
 
@@ -34,8 +34,6 @@ Times in milliseconds, on one processor of an Intel Core i7-13700H. [uutils](htt
 | `sort` | 962 | 421 | 609 |
 | `sort -n` | 1703 | 1089 | 3026 |
 | `grep -i`, no match | 299 | 67 | |
-
-`printf` is slower than GNU with `%f`, with widths and with many arguments. I am working on it.
 
 The other measurements, the input files and the command to repeat them are in [docs/speed.md](docs/speed.md).
 

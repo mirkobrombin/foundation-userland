@@ -1,0 +1,10 @@
+package userland.program.paste
+
+import userland.base
+import userland.text
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("paste")
+    const code = text.Paste(&call, words)
+    base.Finish(&call, code, 1)
+}

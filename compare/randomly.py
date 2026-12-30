@@ -928,3 +928,97 @@ def make_numfmt(source, sets, folder, environment):
         fields = [source.choice(("", "", "", " ", "  ", "\t")) + amount(source) + ("" if mark else source.choice(("", "", "", " "))) for _ in range(source.randrange(1, 4))]
         given.append((mark or source.choice((" ", "  ", "\t"))).join(fields))
     return both(sets, folder, environment, "numfmt", words, language(source), "\n".join(given).encode() + source.choice((b"\n", b"\n", b"")))
+
+
+# Folders and files of all kinds for the commands that change or follow names. Nothing here leads out of the folder.
+TREE = [
+    "echo aa >a", "seq 30 >b", "mkdir -p d/e/f", "mkdir -p g/1 g/2", "touch d/x d/.y d/e/z", "touch g/1/a g/2/b", "ln -s a l", "ln -s d k",
+    "ln -s nothing m", "ln -s o o", "mkfifo p", "touch 'x y'", "ln -s ../a d/up", "ln -s ../g d/side", "ln -s l ll", "ln -s d/e/f deep",
+    "chmod 500 d/e", "chmod 0 g/1", "chmod 640 a", "chmod 4755 b", "chmod 2750 g", "chmod 1777 d", "ln b h", "ln -s d/ s",
+]
+# The rights of all files, and then rights that let them be removed.
+SHOW_TREE = "stat -c '%a %u %g %n' * .[a-z]* d/* d/.y d/e/* g/* g/1/* 2>/dev/null; chmod -R u+rwx . 2>/dev/null; true"
+TREE_NAMES = ["a", "b", "d", "g", "l", "k", "m", "o", "p", "'x y'", "d/x", "d/e", "d/up", "d/side", "ll", "deep", "none", "d/", "k/", "a/",
+              "none/x", "''", "./d", "d//e", "s", "g/1", "new", "new/", "deep/z"]
+
+
+def in_tree(source, name, words, least=1, most=3, reply=""):
+    """A line that makes some files and runs a command on some names."""
+    parts = [one for one in TREE if source.random() < 0.5]
+    # Folders that are shut at the start are shut after everything is in them.
+    parts.sort(key=lambda one: one.startswith("chmod"))
+    names = [source.choice(TREE_NAMES) for _ in range(source.randint(least, most))]
+    parts.append(source.choice(("umask 022", "umask 077", "umask 0", "umask 027")))
+    parts.append(" ".join([reply + name] + words + names) + "; echo $?; " + SHOW_TREE)
+    return "; ".join(parts)
+
+
+def made_mode(source):
+    """The text of a mode for chmod."""
+    if source.random() < 0.35:
+        return source.choice(("", "", "", "+", "-", "=")) + source.choice(("0", "644", "755", "4755", "1777", "2750", "0755", "00755", "7", "70", "8", "10000"))
+    clauses = []
+    for _ in range(source.choice((1, 1, 1, 2, 3))):
+        who = "".join(source.sample("ugoa", source.randrange(0, 3)))
+        for _ in range(source.choice((1, 1, 2))):
+            who += source.choice("+-=") + source.choice(("", "r", "w", "x", "X", "s", "t", "rw", "rwx", "u", "g", "o", "rX", "st", "xs", "z"))
+        clauses.append(who)
+    return ",".join(clauses)
+
+
+def line_mkdir(source):
+    words = source.sample(["-p", "-p", "-v", "--parents", "--verbose", "-m " + made_mode(source), "--mode=" + made_mode(source), "-Z"], source.randrange(0, 4))
+    if source.random() < 0.3:
+        words.append(source.choice(("n1/n2/n3", "d/n/m", "a/n", "./n/../q", "n//m/", "'n 1'")))
+    return in_tree(source, "mkdir", words)
+
+
+def line_rmdir(source):
+    return in_tree(source, "rmdir", source.sample(["-p", "-v", "--ignore-fail-on-non-empty", "--parents", "--verbose"], source.randrange(0, 3)))
+
+
+def line_chmod(source):
+    words = source.sample(["-R", "-R", "-v", "-c", "-f", "--changes", "-H", "-L", "-P", "--no-preserve-root", "-h"], source.randrange(0, 4))
+    words.append(source.choice((made_mode(source), made_mode(source), made_mode(source), "--reference=" + source.choice(TREE_NAMES))))
+    return in_tree(source, "chmod", words)
+
+
+def line_chown(source):
+    words = source.sample(["-R", "-R", "-v", "-c", "-f", "-h", "-H", "-L", "-P", "--dereference", "--from=root", "--from=:0", "--from=7"], source.randrange(0, 4))
+    words.append(source.choice(("0", "0:0", ":0", "root", "root:root", "7:8", "7", ":8", "+7:+8", "root:", "nobody9", "0:nogroup9", ":", "''", "7:x", "1.2",
+                                "--reference=" + source.choice(TREE_NAMES))))
+    return in_tree(source, "chown", words)
+
+
+def line_chgrp(source):
+    words = source.sample(["-R", "-R", "-v", "-c", "-f", "-h", "-H", "-L", "-P", "--dereference"], source.randrange(0, 4))
+    words.append(source.choice(("0", "root", "8", "+8", "nogroup9", "''", "0:0", "--reference=" + source.choice(TREE_NAMES))))
+    return in_tree(source, "chgrp", words)
+
+
+def line_rm(source):
+    words = source.sample(["-r", "-r", "-R", "-f", "-v", "-v", "-d", "-i", "-I", "--interactive=once", "--interactive=never", "--one-file-system",
+                           "---presume-input-tty"], source.randrange(0, 5))
+    return in_tree(source, "rm", words, 1, 5, source.choice(("yes | ", "yes n | ", ": | ", "printf 'y\\ny\\nn\\ny\\ny\\nn\\n' | ", "printf 'y\\nn\\ny\\ny\\ny\\ny\\ny\\n' | ")))
+
+
+def line_readlink(source):
+    return in_tree(source, "readlink", source.sample(["-f", "-e", "-m", "-n", "-q", "-s", "-v", "-v", "-v", "-z"], source.randrange(0, 4)))
+
+
+def line_realpath(source):
+    words = source.sample(["-e", "-m", "-L", "-P", "-q", "-s", "-z", "--relative-to=" + source.choice(TREE_NAMES + [".", "/", ".."]),
+                           "--relative-base=" + source.choice(TREE_NAMES + [".", "/", ".."])], source.randrange(0, 4))
+    if source.random() < 0.3:
+        words.append(source.choice(("d/..", "k/..", "k/../a", "d/e/../../l", "side/..", "/", "//usr", "/usr/bin/../lib", ".", "./.", "d/.", "a/.", "a/..", "d/side/1")))
+    return in_tree(source, "realpath", words)
+
+
+def line_mkfifo(source):
+    return in_tree(source, "mkfifo", source.choice(([], [], ["-m", made_mode(source)], ["--mode=" + made_mode(source)], ["-Z"])))
+
+
+def line_mknod(source):
+    words = source.choice(([], [], ["-m", made_mode(source)]))
+    kind = source.choice(("p", "p", "p", "p 1", "c 1 3", "b 7 0", "c 1", "x", "c 0x1 07", "u 1 3", "c a 1", "c 1 -1"))
+    return in_tree(source, "mknod", words, 1, 1).replace("; echo $?;", " " + kind + "; echo $?;", 1)

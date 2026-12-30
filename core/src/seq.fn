@@ -231,6 +231,7 @@ fn Seq(&call base.Call, words [String]) i32 {
     if !formatted && !equal && single && isAllDigits(names[0]) && isAllDigits(names[len(names) - 1]) {
         const step = smallStep(names)
         if step > 0 {
+            if step > 1 && countPlaces(&out, names, 0, made, separator) return base.Ended(&call, &out)
             const from = withoutZeros(names[0]) if len(names) > 1 else kernel.FromText("1")
             countDigits(&out, from, withoutZeros(names[len(names) - 1]), false, step, separator[0])
             return base.Ended(&call, &out)
@@ -272,10 +273,9 @@ fn Seq(&call base.Call, words [String]) i32 {
             made.shape.Zeros = true
             made.shape.Width = widest(first, last, places)
         }
-        const exact = known && !last.unknown && countPlaces(
-            &out, names, places, made.shape.Width, made.shape.Signs.Point, separator
-        )
-        if exact return base.Ended(&call, &out)
+        if known && !last.unknown && countPlaces(&out, names, places, made, separator) return base.Ended(&call, &out)
+    } else {
+        if countLayout(&out, names, places, made, separator) return base.Ended(&call, &out)
     }
     countReals(&out, first.value, step.value, last.value, made, separator)
     base.Ended(&call, &out)
@@ -334,15 +334,14 @@ fn countDigits(&out base.Writer, from kernel.Block, last kernel.Block, endless b
             countBlocks(&out, &now, last, endless, separator)
             continue
         }
+        out.Pass()
         out.Held.Add(now)
         out.Held.Push(separator)
-        out.Pass()
         addTo(&now, step)
     }
     if !any return
     // The last number has a new line behind it.
     if separator != 10 {
-        if out.Held.IsEmpty() return
         out.Held.Truncate(len(out.Held) - 1)
         out.Held.Push(10)
     }
@@ -427,9 +426,9 @@ fn scaled(word kernel.Block, places usize, up bool) Option<i64> {
     const minus = at < len(word) && word[at] == 45
     if minus { at += 1 }
     var value i64 = 0
-    var behind usize = 0
+    var behind i64 = 0
     var isBehind = false
-    var cut = false
+    var any = false
     while at < len(word) {
         const byte = word[at]
         at += 1
@@ -437,19 +436,30 @@ fn scaled(word kernel.Block, places usize, up bool) Option<i64> {
             isBehind = true
             continue
         }
-        if !isDigit(byte) return .None
-        if isBehind && behind == places {
-            if byte != 48 { cut = true }
-            continue
+        if (byte == 101 || byte == 69) && any {
+            const power = base.WholeNumber(word.Part(at, len(word))) else { return .None }
+            if power.Value > 100 return .None
+            const shift = i64Of(power.Value)
+            behind += shift if power.Below else 0 - shift
+            break
         }
+        if !isDigit(byte) return .None
+        any = true
         if isBehind { behind += 1 }
-        if value >= 10000000000000000 return .None
+        if value >= largestUnit return .None
         value = value * 10 + i64.From(byte - 48)
     }
-    while behind < places {
-        if value >= 10000000000000000 return .None
+    const wanted = i64Of(u64.From(places))
+    while behind < wanted {
+        if value >= largestUnit return .None
         value = value * 10
         behind += 1
+    }
+    var cut = false
+    while behind > wanted {
+        if value % 10 != 0 { cut = true }
+        value = value / 10
+        behind -= 1
     }
     if minus {
         // A zero below zero keeps its sign, which only the other way knows.
@@ -463,57 +473,207 @@ fn scaled(word kernel.Block, places usize, up bool) Option<i64> {
     .Some(value)
 }
 
+// Up to here one more digit fits, and long double, in which GNU counts, still shows every place right.
+const largestUnit i64 = 10000000000000000
+
+fn i64Of(value u64) i64 {
+    const same = i64.From(value) else { return 0 }
+    same
+}
+
+// Prints numbers in a format of the user, when they can be counted in the smallest unit that is shown.
+fn countLayout(&out base.Writer, names array.Array<kernel.Block>, places usize, made layout, separator kernel.Block) bool {
+    if made.shape.Grouped return false
+    const precision usize = made.shape.Precision if made.shape.HasPrecision else 6
+    if made.kind == 102 return precision >= places && precision < 17 && countPlaces(&out, names, precision, made, separator)
+    // With g a whole number is written as with f while it has no more digits than the precision.
+    if made.kind != 103 || made.shape.Whole || places > 0 return false
+    const most = powerOf(precision if precision > 0 else 1)
+    const count = len(names)
+    const last = scaled(names[count - 1], 0, false) else { return false }
+    if last >= most || last <= 0 - most return false
+    if count > 1 {
+        const first = scaled(names[0], 0, false) else { return false }
+        if first >= most || first <= 0 - most return false
+    }
+    countPlaces(&out, names, 0, made, separator)
+}
+
+// Ten to a power, or the largest one that is needed.
+fn powerOf(count usize) i64 {
+    var value i64 = 1
+    for _ in 0..(count if count < 18 else 18) { value = value * 10 }
+    value
+}
+
 // Prints numbers of few digits, counted in the smallest unit that is shown. False when there are too many
 // digits for that.
-fn countPlaces(
-    &out base.Writer, names array.Array<kernel.Block>, places usize, width usize, point kernel.Block, separator kernel.Block
-) bool {
+fn countPlaces(&out base.Writer, names array.Array<kernel.Block>, places usize, made layout, separator kernel.Block) bool {
     const one = kernel.FromText("1")
     const count = len(names)
-    const first = scaled(names[0].Copy() if count > 1 else one.Copy(), places, false) else { return false }
-    const step = scaled(names[1].Copy() if count == 3 else one, places, false) else { return false }
+    const step = scaled(names[1].Copy() if count == 3 else one.Copy(), places, false) else { return false }
+    const first = scaled(names[0].Copy() if count > 1 else one, places, false) else { return false }
     const last = scaled(names[count - 1], places, step < 0) else { return false }
+    if step == 0 return false
     if step > 0 && first > last || step < 0 && first < last return true
+    const size = magnitude(step)
     var now = first
+    // How many numbers come behind the one that is next.
+    var left = magnitude(last - first) / size
     while out.Failed == 0 {
-        addPlaced(&out.Held, now, places, width, point)
-        out.Pass()
-        now += step
-        if step > 0 && now > last || step < 0 && now < last { break }
-        out.Held.Add(separator)
+        var line = made.before.Copy()
+        const from = len(line)
+        const padded = addPlaced(&line, now, places, made)
+        const end = len(line)
+        line.Add(made.behind)
+        line.Add(separator)
+        // While as many digits are needed and the sign stays, only the digits change.
+        const digits = countDigitsIn(line, from, end)
+        const value = magnitude(now)
+        const up = (now < 0) == (step < 0)
+        var room i64 = 0
+        if up { room = (powerOf(digits) - 1 - value) / size } else {
+            var least i64 = 1 if now < 0 else 0
+            if !padded && digits > places + 1 { least = powerOf(digits - 1) }
+            room = (value - least) / size
+        }
+        if digits > 17 { room = 0 }
+        if room > left { room = left }
+        addLines(&out, line, from, end, size, up, room)
+        if left == room { break }
+        left -= room + 1
+        now += step * (room + 1)
     }
+    if out.Failed != 0 return true
+    // The last number has a new line behind it.
+    out.Held.Truncate(len(out.Held) - len(separator))
     out.Held.Push(10)
     true
 }
 
-fn addPlaced(&out kernel.Block, value i64, places usize, width usize, point kernel.Block) void {
-    var digits [24]u8 = [48; 24]
-    var left = u64OfWide(0 - value if value < 0 else value)
-    var at usize = 24
-    while left > 0 {
+const linesAtOnce i64 = 1024
+
+fn magnitude(value i64) i64 { 0 - value if value < 0 else value }
+
+fn countDigitsIn(line kernel.Block, from usize, end usize) usize {
+    var count usize = 0
+    for index in from..end { if isDigit(line[index]) { count += 1 } }
+    count
+}
+
+// Prints a line and as many more as are asked for, each with a number that is larger or smaller by a step.
+// The digits of the number stand between two places of the line, and stay as many.
+fn addLines(&out base.Writer, line kernel.Block, from usize, end usize, step i64, up bool, more i64) void {
+    // Where the digits stand, and what is added to each, from the last one.
+    var places [24]usize = [0; 24]
+    var adds [24]u8 = [0; 24]
+    var count usize = 0
+    var rest = step
+    var wanted usize = 0
+    var at = end
+    while at > from {
         at -= 1
-        digits[at] = 48 + digitByte(left % 10)
-        left = left / 10
+        if isDigit(line[at]) && count < 24 {
+            places[count] = at
+            adds[count] = digitByte(u64OfWide(rest % 10))
+            count += 1
+            if rest > 0 { wanted = count }
+            rest = rest / 10
+        }
     }
-    // One digit stands before the point at least.
-    const room usize = 24
-    var size = room - at
-    if size < places + 1 { size = places + 1 }
-    const minus usize = 1 if value < 0 else 0
-    var all = size + minus
-    if places > 0 { all += len(point) }
-    if minus == 1 { out.Push(45) }
-    if width > all { numbers.AddMany(&out, 48, width - all) }
-    while size > 24 {
-        out.Push(48)
-        size -= 1
-        if size == places { out.Add(point) }
+    var now = line.Copy()
+    // The last line stays with the writer, because its end can change.
+    out.Pass()
+    out.Held.Add(now)
+    var left = more
+    // The bytes that change at once: the last digits, up to eight with a point of one byte among them.
+    var start = end
+    var group usize = 0
+    var points usize = 0
+    while start > from && end - start < 8 {
+        if !isDigit(line[start - 1]) {
+            if points > 0 || group == 0 || start - 1 == from || !isDigit(line[start - 2]) { break }
+            points += 1
+        } else { group += 1 }
+        start -= 1
     }
-    while size > 0 {
-        out.Push(digits[room - size])
-        size -= 1
-        if size == places && places > 0 { out.Add(point) }
+    const all = powerOf(group)
+    const wide = step < all && group > 0 && isDigit(line[end - 1])
+    while left > 0 && out.Failed == 0 {
+        if wide {
+            // As many lines as come before a digit further up changes.
+            var value i64 = 0
+            for index in 0..group { value = value * 10 + i64.From(now[places[group - 1 - index]] - 48) }
+            var lines = (all - 1 - value if up else value) / step
+            if lines > left { lines = left }
+            left -= lines
+            var steps = kernel.NewSteps(now, start, end, u64OfWide(step), up)
+            while lines > 0 && out.Failed == 0 {
+                const turn = lines if lines < linesAtOnce else linesAtOnce
+                out.Pass()
+                out.Held.AddSteps(&now, &steps, usizeOf(u64OfWide(turn)))
+                lines -= turn
+            }
+            if left == 0 { break }
+        }
+        var carry u8 = 0
+        var index usize = 0
+        while index < count && (index < wanted || carry > 0) {
+            const place = places[index]
+            const change = adds[index] + carry
+            var digit = now[place]
+            carry = 0
+            if up {
+                digit += change
+                if digit > 57 {
+                    digit -= 10
+                    carry = 1
+                }
+            } else {
+                digit -= change
+                if digit < 48 {
+                    digit += 10
+                    carry = 1
+                }
+            }
+            now[place] = digit
+            index += 1
+        }
+        out.Pass()
+        out.Held.Add(now)
+        left -= 1
     }
+}
+
+// Writes a number that is counted in units of its last place. True when zeros fill it up to its width.
+fn addPlaced(&out kernel.Block, value i64, places usize, made layout) bool {
+    var digits = kernel.New()
+    digits.AddNumber(u64OfWide(magnitude(value)), 1)
+    if len(digits) <= places {
+        var longer = kernel.New()
+        numbers.AddMany(&longer, 48, places + 1 - len(digits))
+        longer.Add(digits)
+        digits = longer.Copy()
+    }
+    var all = len(digits)
+    var sign u8 = 0
+    if made.shape.Space { sign = 32 }
+    if made.shape.Plus { sign = 43 }
+    if value < 0 { sign = 45 }
+    if sign != 0 { all += 1 }
+    const pointed = places > 0 || made.shape.Whole
+    if pointed { all += len(made.shape.Signs.Point) }
+    const fill usize = made.shape.Width - all if made.shape.Width > all else 0
+    const zeros = made.shape.Zeros && !made.shape.Left
+    if !zeros && !made.shape.Left { numbers.AddMany(&out, 32, fill) }
+    if sign != 0 { out.Push(sign) }
+    if zeros { numbers.AddMany(&out, 48, fill) }
+    const point = len(digits) - places
+    out.AddPart(digits, 0, point)
+    if pointed { out.Add(made.shape.Signs.Point) }
+    out.AddPart(digits, point, len(digits))
+    if made.shape.Left { numbers.AddMany(&out, 32, fill) }
+    zeros && fill > 0
 }
 
 fn countReals(
@@ -521,10 +681,11 @@ fn countReals(
 ) void {
     var now = first.Copy()
     if isBeyond(now, step, last) return
+    // Used again for each number, so that its memory is asked for once.
+    var text = kernel.New()
     var turn u64 = 0
-    var old = kernel.New()
     while out.Failed == 0 {
-        var text = kernel.New()
+        text.Clear()
         numbers.AddReal(&text, now, made.kind, made.shape)
         if turn > 0 { out.Held.Add(separator) }
         out.Held.Add(made.before)

@@ -87,6 +87,17 @@ fn SetNameRights(folder i32, name Block, mode u32) Result<void, i32> {
 // Stands for the user or the group that a file has already.
 const SameOwner u32 = 0xffffffff
 
+// Gives a folder its rights, also one that nobody may read. A link in its place is not followed.
+fn SetFolderRights(folder i32, name Block, mode u32) Result<void, i32> {
+    const file = Open(folder, name, OnlyFolder | NoFollow | OnlyPlace, 0) else code { return .Err(code) }
+    var path = FromText("/proc/self/fd/")
+    const number = u64.From(file) else 0
+    path.AddNumber(number, 0)
+    const result = SetNameRights(Here, path, mode)
+    discard Close(file)
+    result
+}
+
 fn SetOwner(file i32, user u32, group u32) Result<void, i32> {
     // SAFETY: abi: only numbers cross.
     unsafe { return quiet(outcome(syscall("fchown", file, user, group))) }
@@ -97,6 +108,13 @@ fn SetNameOwner(folder i32, name Block, user u32, group u32) Result<void, i32> {
     const path = ended(name)
     // SAFETY: abi: the name ends in a zero.
     unsafe { return quiet(outcome(syscall("fchownat", folder, path.items, user, group, 0x100))) }
+}
+
+// Changes the owner of what a name leads to.
+fn SetTargetOwner(folder i32, name Block, user u32, group u32) Result<void, i32> {
+    const path = ended(name)
+    // SAFETY: abi: the name ends in a zero.
+    unsafe { return quiet(outcome(syscall("fchownat", folder, path.items, user, group, 0))) }
 }
 
 fn timesOf(read Moment, written Moment) [4]i64 {
@@ -268,14 +286,15 @@ fn ListByNumber(folder i32) Result<Listing, i32> {
     match List(folder) {
         Ok(found): {
             var listing = found
-            sortByNumber(&listing)
+            SortByNumber(&listing)
             .Ok($listing)
         }
         Err(code): .Err(code)
     }
 }
 
-fn sortByNumber(&listing Listing) void {
+// Puts the names of a folder in the order of the numbers of their files.
+fn SortByNumber(&listing Listing) void {
     var sorted = true
     for index in 1..len(listing.Entries) {
         if listing.Entries[index - 1].Number > listing.Entries[index].Number { sorted = false }

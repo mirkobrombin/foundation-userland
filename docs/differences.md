@@ -54,6 +54,10 @@ differs is a bug.
 - A range that starts or ends with a name, such as `[[.a.]-c]`, follows the order of the language like
   `[a-c]`. GNU takes other characters into it, or refuses it, in languages with an order of their own.
 
+## tsort
+
+- It names the same loops as GNU for simple ones. When loops share names, it may name another one of them.
+
 ## Not possible yet
 
 - Choosing AVX2 code when the program starts. The compiler can build for processors that have it, with

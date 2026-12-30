@@ -1,0 +1,1062 @@
+package userland.text
+
+import std.array
+import userland.base
+import userland.kernel
+
+const prHelp String = " [OPTION]... [FILE]...\nWrites each FILE in pages for a printer, with a header and a footer of five lines each. Without a FILE, or for\nthe name -, it reads the input.\n\n  +FIRST[:LAST], --pages=FIRST[:LAST]\n                          write only these pages\n  -COLUMN, --columns=COLUMN\n                          so many columns on a page, filled from top to bottom\n  -a, --across            fill the columns from left to right\n  -c, --show-control-chars\n                          write ^X for control characters and octal numbers such as \\303 for others\n  -d, --double-space      an empty line behind each line\n  -D, --date-format=FORMAT\n                          write the date in the header with this format of date\n  -e, --expand-tabs[=CHAR[WIDTH]]\n                          write blanks for each CHAR of the input (tab), up to the next multiple of WIDTH (8)\n  -F, -f, --form-feed     end pages with a form feed, not with empty lines\n  -h, --header=TEXT       write TEXT in the header, not the name of the file\n  -i, --output-tabs[=CHAR[WIDTH]]\n                          write CHAR (tab) for blanks that reach the next multiple of WIDTH (8)\n  -J, --join-lines        whole lines in columns that are not aligned\n  -l, --length=N          a page has N lines, usually 66; up to 10 there is no header and no footer\n  -m, --merge             write all files next to each other, one in each column\n  -n, --number-lines[=MARK[DIGITS]]\n                          number the lines with DIGITS (5) digits, and MARK (tab) behind them\n  -N, --first-line-number=N\n                          the number of the first line that is written\n  -o, --indent=N          N blanks before each line\n  -r, --no-file-warnings  say nothing about a file that cannot be opened\n  -s, --separator[=TEXT]  write TEXT (tab) between columns, without other blanks and without cutting lines,\n                          except with -w\n  -S, --sep-string[=TEXT] write TEXT between columns\n  -t, --omit-header       no header and no footer\n  -T, --omit-pagination   the same, and leave out the form feeds of the input\n  -v, --show-nonprinting  write octal numbers such as \\001 for what cannot be printed\n  -w, --width=N           a page has N columns, usually 72; only when it has several columns of text\n  -W, --page-width=N      a page has N columns always, and longer lines are cut\n      --help              show this help\n      --version           show the version\n"
+
+const pagesKey i32 = 300
+const columnsKey i32 = 301
+
+// How characters that cannot be printed are shown.
+const showNothing i32 = 0
+const showControl i32 = 1
+const showOctal i32 = 2
+
+const lastPage u64 = 0xffffffffffffffff
+const mostCount i64 = 2147483647
+const nothing i64 = 0
+
+// A character that stands for blanks, and how wide it is.
+struct prTab {
+    char u8
+    width usize
+}
+
+struct prPlan {
+    columns usize = 1
+    // The option for columns was there, even if it asked for one.
+    counted bool = false
+    across bool = false
+    merge bool = false
+    double bool = false
+    expands bool = false
+    input prTab
+    packs bool = false
+    output prTab
+    feeds bool = false
+    title kernel.Block
+    titled bool = false
+    form kernel.Block
+    dated bool = false
+    length usize = 66
+    numbered bool = false
+    // The sign behind a number and the count of its digits.
+    behind prTab
+    first i32 = 1
+    firstGiven bool = false
+    margin usize = 0
+    silent bool = false
+    mark kernel.Block
+    marked bool = false
+    joined bool = false
+    // -s, -S and -J were given.
+    separated bool = false
+    parted bool = false
+    joins bool = false
+    bare bool = false
+    stripped bool = false
+    shows i32 = showNothing
+    width usize = 72
+    widened bool = false
+    cuts bool = false
+    from u64 = 0
+    to u64 = lastPage
+}
+
+fn prOptions() array.Array<base.Known> {
+    var known = base.NoOptions()
+    known.Push($base.Long(pagesKey, "pages", base.Must))
+    known.Push($base.Long(columnsKey, "columns", base.Must))
+    known.Push($base.Letter(97, "across", base.No))
+    known.Push($base.Letter(98, "", base.No))
+    known.Push($base.Letter(99, "show-control-chars", base.No))
+    known.Push($base.Letter(100, "double-space", base.No))
+    known.Push($base.Letter(68, "date-format", base.Must))
+    known.Push($base.Letter(101, "expand-tabs", base.May))
+    known.Push($base.Letter(102, "form-feed", base.No))
+    known.Push($base.Letter(70, "", base.No))
+    known.Push($base.Letter(104, "header", base.Must))
+    known.Push($base.Letter(105, "output-tabs", base.May))
+    known.Push($base.Letter(74, "join-lines", base.No))
+    known.Push($base.Letter(108, "length", base.Must))
+    known.Push($base.Letter(109, "merge", base.No))
+    known.Push($base.Letter(110, "number-lines", base.May))
+    known.Push($base.Letter(78, "first-line-number", base.Must))
+    known.Push($base.Letter(111, "indent", base.Must))
+    known.Push($base.Letter(114, "no-file-warnings", base.No))
+    known.Push($base.Letter(115, "separator", base.May))
+    known.Push($base.Letter(83, "sep-string", base.May))
+    known.Push($base.Letter(116, "omit-header", base.No))
+    known.Push($base.Letter(84, "omit-pagination", base.No))
+    known.Push($base.Letter(118, "show-nonprinting", base.No))
+    known.Push($base.Letter(119, "width", base.Must))
+    known.Push($base.Letter(87, "page-width", base.Must))
+    addDigits(&known, base.No)
+    known
+}
+
+// Writes files in pages.
+fn Pr(&call base.Call, words [String]) i32 {
+    var read = base.ReadUsual(words, $prOptions())
+    var plan = prPlan {
+        input = prTab { char = 9 width = 8 } output = prTab { char = 9 width = 8 } behind = prTab { char = 9 width = 5 }
+        title = kernel.New() form = kernel.New() mark = kernel.New()
+    }
+    var digits = kernel.New()
+    for given in read.Options {
+        const over = base.AnswerTo(&call, given, prHelp, 1)
+        if over >= 0 return over
+        if given.Key >= 48 && given.Key <= 57 {
+            digits.Push(byteOf(usizeOfKey(given.Key)))
+            continue
+        }
+        // The digits of -COLUMN may stand apart, but only next to each other.
+        if !digits.IsEmpty() {
+            if !readColumns(&call, digits, &plan) return 1
+            digits.Clear()
+        }
+        if !prOption(&call, given, &plan) return 1
+    }
+    if !digits.IsEmpty() && !readColumns(&call, digits, &plan) return 1
+    var names = array.New<kernel.Block>()
+    for index in 0..len(read.Names) {
+        const name = read.Names[index].Copy()
+        if index < read.Before && plan.from == 0 && len(name) > 0 && name[0] == 43 {
+            const text = name.Part(1, len(name))
+            const found = readPages(text, &plan)
+            if found == pagesWrong {
+                var message = kernel.FromText("invalid + argument ")
+                message.Add(call.Quoted(text))
+                call.Warn(message)
+                return 1
+            }
+            if found == pagesLarge {
+                var message = kernel.FromText("+ argument ")
+                message.Add(call.Quoted(text))
+                message.AddText(" too large")
+                call.Warn(message)
+                return 1
+            }
+            if found == pagesFine { continue }
+        }
+        names.Push($name)
+    }
+    if plan.merge && plan.counted {
+        call.WarnText("cannot specify number of columns when printing in parallel")
+        return 1
+    }
+    if plan.merge && plan.across {
+        call.WarnText("cannot specify both printing across and printing in parallel")
+        return 1
+    }
+    if names.IsEmpty() { names.Push($kernel.FromText("-")) }
+    prFiles(&call, &plan, names)
+}
+
+fn prOption(&call base.Call, given base.Given, &plan prPlan) bool {
+    match given.Key {
+        pagesKey: {
+            const found = readPages(given.Value, &plan)
+            if found == pagesFine return true
+            var message = kernel.New()
+            if found == pagesOutside {
+                message.AddText("invalid page range ")
+                message.Add(call.Word(given.Value))
+            } else {
+                message.AddText("invalid --pages argument " if found == pagesWrong else "--pages argument ")
+                message.Add(call.Quoted(given.Value))
+                if found == pagesLarge { message.AddText(" too large") }
+            }
+            call.Warn(message)
+            return false
+        }
+        columnsKey: { return readColumns(&call, given.Value, &plan) }
+        97: { plan.across = true }
+        98: {}
+        99: { plan.shows = showControl }
+        100: { plan.double = true }
+        68: {
+            plan.form = given.Value.Copy()
+            plan.dated = true
+        }
+        101: {
+            plan.expands = true
+            if given.HasValue return readTab(&call, "-e", given.Value, &plan.input)
+        }
+        102 | 70: { plan.feeds = true }
+        104: {
+            plan.title = given.Value.Copy()
+            plan.titled = true
+        }
+        105: {
+            plan.packs = true
+            if given.HasValue return readTab(&call, "-i", given.Value, &plan.output)
+        }
+        74: { plan.joins = true }
+        108: {
+            var count i64 = 0
+            if !readCount(&call, "'-l PAGE_LENGTH' invalid number of lines: ", given.Value, 1, &count) return false
+            plan.length = countOf(count)
+        }
+        109: { plan.merge = true }
+        110: {
+            plan.numbered = true
+            if given.HasValue return readTab(&call, "-n", given.Value, &plan.behind)
+        }
+        78: {
+            var count i64 = 0
+            if !readCount(&call, "'-N NUMBER' invalid starting line number: ", given.Value, -mostCount - 1, &count) return false
+            plan.first = narrow(count)
+            plan.firstGiven = true
+        }
+        111: {
+            var count i64 = 0
+            if !readCount(&call, "'-o MARGIN' invalid line offset: ", given.Value, 0, &count) return false
+            plan.margin = countOf(count)
+        }
+        114: { plan.silent = true }
+        115: {
+            plan.separated = true
+            // -S has the last word on what stands between columns.
+            if !plan.parted && !given.Value.IsEmpty() {
+                plan.mark = given.Value.Copy()
+                plan.marked = true
+            }
+        }
+        83: {
+            plan.parted = true
+            plan.mark = given.Value.Copy()
+            plan.marked = true
+        }
+        116: { plan.bare = true }
+        84: {
+            plan.bare = true
+            plan.stripped = true
+        }
+        118: { plan.shows = showOctal }
+        119: {
+            var count i64 = 0
+            if !readCount(&call, "'-w PAGE_WIDTH' invalid number of characters: ", given.Value, 1, &count) return false
+            plan.width = countOf(count)
+            plan.widened = true
+        }
+        _: {
+            var count i64 = 0
+            if !readCount(&call, "'-W PAGE_WIDTH' invalid number of characters: ", given.Value, 1, &count) return false
+            plan.width = countOf(count)
+            plan.widened = true
+            plan.cuts = true
+        }
+    }
+    true
+}
+
+fn readColumns(&call base.Call, text kernel.Block, &plan prPlan) bool {
+    var count i64 = 0
+    if !readCount(&call, "invalid number of columns: ", text, 1, &count) return false
+    plan.columns = countOf(count)
+    plan.counted = true
+    true
+}
+
+fn readCount(&call base.Call, what String, text kernel.Block, low i64, &into i64) bool {
+    var message = kernel.FromText(what)
+    message.Add(call.Word(text))
+    const whole = base.WholeNumber(text) else {
+        call.Warn(message)
+        return false
+    }
+    const most u64 = 0x80000000
+    if !whole.Large && whole.Value <= most {
+        const size = i64.From(whole.Value) else 0
+        const value = nothing - size if whole.Below else size
+        if value >= low && value <= mostCount {
+            into = value
+            return true
+        }
+        if value < low && low == 1 {
+            message.AddText(": Numerical result out of range")
+            call.Warn(message)
+            return false
+        }
+    }
+    const under = whole.Below && low == 1
+    message.AddText(": Numerical result out of range" if under else ": Value too large for defined data type")
+    call.Warn(message)
+    false
+}
+
+// Reads [CHAR][NUMBER].
+fn readTab(&call base.Call, option String, text kernel.Block, &tab prTab) bool {
+    var at usize = 0
+    if len(text) > 0 && !kernel.IsDigit(text[0]) {
+        tab.char = text[0]
+        at = 1
+    }
+    if at == len(text) return true
+    const rest = text.Part(at, len(text))
+    var message = kernel.FromText("'")
+    message.AddText(option)
+    message.AddText("' extra characters or invalid number in the argument: ")
+    message.Add(call.Word(rest))
+    const whole = base.WholeNumber(rest) else {
+        call.Misused(message)
+        return false
+    }
+    const size = usize.From(whole.Value)
+    if whole.Large || size > 2147483647 {
+        message.AddText(": Value too large for defined data type")
+        call.Misused(message)
+        return false
+    }
+    if whole.Below || size == 0 {
+        call.Misused(message)
+        return false
+    }
+    tab.width = size
+    true
+}
+
+const pagesFine i32 = 0
+// No number at all.
+const pagesWrong i32 = 1
+const pagesLarge i32 = 2
+// Numbers, but none of them can be the first and the last page.
+const pagesOutside i32 = 3
+
+fn readPages(text kernel.Block, &plan prPlan) i32 {
+    const colon = kernel.Find(text, 0, len(text), 58)
+    var first u64 = 0
+    var last = lastPage
+    // A letter behind the first number is found out only later.
+    var stop = colon
+    var at usize = 0
+    while at < colon && text[at] == 32 { at += 1 }
+    while at < colon && kernel.IsDigit(text[at]) { at += 1 }
+    const rest = at < colon && at > 0 && kernel.IsDigit(text[at - 1])
+    if rest { stop = at }
+    const state = readPage(text.Part(0, stop), &first)
+    if state != pagesFine return state
+    if rest return pagesOutside
+    if colon < len(text) {
+        const other = readPage(text.Part(colon + 1, len(text)), &last)
+        if other != pagesFine return other
+    }
+    if first == 0 || last < first return pagesOutside
+    plan.from = first
+    plan.to = last
+    pagesFine
+}
+
+fn readPage(text kernel.Block, &into u64) i32 {
+    const whole = base.WholeNumber(text) else { return pagesWrong }
+    if whole.Below return pagesWrong
+    if whole.Large return pagesLarge
+    into = whole.Value
+    pagesFine
+}
+
+fn prFiles(&call base.Call, &plan prPlan, names array.Array<kernel.Block>) i32 {
+    if plan.merge { plan.columns = len(names) }
+    if !plan.parted && !plan.joins && plan.separated && !plan.widened { plan.joined = true }
+    if plan.joins { plan.joined = true }
+    // GNU cuts lines as soon as there may be several columns, but not for -a alone.
+    if plan.merge || plan.counted { plan.cuts = true }
+    if plan.joined { plan.cuts = false }
+    if !plan.marked {
+        // The option -s without a sign and with a width asks for none.
+        if plan.joined && !(plan.separated && plan.widened) { plan.mark = kernel.FromText("\t") } else {
+            if !plan.separated { plan.mark = kernel.FromText(" ") }
+        }
+    } else {
+        if !plan.joined && len(plan.mark) == 1 && plan.mark[0] == 9 { plan.mark = kernel.FromText(" ") }
+    }
+    const many = plan.columns > 1
+    const named = plan.marked && len(plan.mark) > 0
+    const marks = named && plan.parted || plan.counted && plan.separated && (named || plan.widened)
+    // The columns that a number takes, with the sign behind it.
+    var lead usize = 0
+    if plan.numbered { lead = plan.behind.width + (8 - plan.behind.width % 8 if plan.behind.char == 9 else 1) }
+    const between = (plan.columns - 1) * len(plan.mark)
+    const taken = between + (lead if plan.merge else 0)
+    const wide = (plan.width - taken) / plan.columns if plan.width > taken else 0
+    if wide == 0 {
+        call.WarnText("page width too narrow")
+        return 1
+    }
+    var limit = wide
+    if !plan.merge { limit = wide - lead if wide > lead else 1 }
+    if !plan.cuts { limit = 0 }
+    if !plan.dated {
+        const old = kernel.HasVariable("POSIXLY_CORRECT") && kernel.IsPosixTime()
+        plan.form = kernel.FromText("%b %e %H:%M %Y" if old else "%Y-%m-%d %H:%M")
+    }
+    const headed = !plan.bare && plan.length > 10
+    var rows = plan.length - 10 if headed else plan.length
+    if plan.double { rows = rows / 2 if rows > 1 else 1 }
+    kernel.OpenZone()
+    var run = prRun {
+        out = base.NewWriter(call.Out) kinds = array.New<u8>() rows = rows headed = headed settles = many || marks
+        packs = many || plan.packs lead = lead wide = wide limit = limit number = plan.first language = kernel.OpenCollation()
+        date = kernel.New() name = kernel.New()
+    }
+    run.sortBytes(plan, plan.expands || many && !(plan.joined && len(plan.mark) == 1 && plan.mark[0] == 9))
+    var failed = false
+    if plan.merge { failed = run.together(&call, &plan, names) } else {
+        for name in names {
+            if !run.alone(&call, plan, name) { failed = true }
+            if run.halted { break }
+        }
+    }
+    run.out.Flush()
+    if run.out.Failed != 0 {
+        call.WarnCode("write error", run.out.Failed)
+        return 1
+    }
+    1 if failed else 0
+}
+
+struct prSource {
+    from feed
+    name kernel.Block
+    // Nothing more comes from it.
+    over bool
+}
+
+// A line of the input. A form feed ends the page, and a line with nothing before it is none.
+struct prLine {
+    from usize
+    to usize
+    feeds bool
+    none bool
+}
+
+// What a byte does to a line.
+const plainByte u8 = 0
+const blankByte u8 = 1
+const wideTab u8 = 2
+const rawTab u8 = 3
+const backByte u8 = 4
+const thinByte u8 = 5
+const shownByte u8 = 6
+
+struct prInput {
+    sources array.Array<prSource>
+    // The source of each column.
+    lines array.Array<usize>
+    // The columns whose page has ended before the others.
+    held array.Array<bool>
+}
+
+methods prInput {
+    fn open(&self, &call base.Call, &out base.Writer, silent bool, name kernel.Block) bool {
+        const file = call.OpenInput(name) else code {
+            if !silent {
+                out.Flush()
+                call.WarnFile(name, code)
+            }
+            return false
+        }
+        self.sources.Push($prSource { from = newFeed(file, 10) name = name.Copy() over = false })
+        true
+    }
+
+    // Ends all sources. False when one of them could not be read.
+    fn close(&self, &call base.Call, &out base.Writer) bool {
+        var fine = true
+        for index in 0..len(self.sources) {
+            const code = self.sources[index].from.failed
+            if code != 0 {
+                out.Flush()
+                call.WarnFile(self.sources[index].name, code)
+                fine = false
+            }
+            call.CloseInput(self.sources[index].from.file)
+        }
+        self.sources.Clear()
+        fine
+    }
+
+    // Whether the source of a column could not be read.
+    fn hasFailedAt(self, column usize) bool { self.sources[self.lines[column]].from.failed != 0 }
+
+    fn hasFailed(self) bool {
+        for index in 0..len(self.sources) { if self.sources[index].from.failed != 0 return true }
+        false
+    }
+
+    fn hasMore(&self) bool {
+        var found = false
+        for index in 0..len(self.sources) {
+            if self.sources[index].over { continue }
+            if self.sources[index].from.at == len(self.sources[index].from.text) && !self.sources[index].from.more() {
+                self.sources[index].over = true
+            } else { found = true }
+        }
+        found
+    }
+
+    // A form feed behind the last line of a full page ends no other page.
+    fn passFeed(&self, index usize) void {
+        if self.sources[index].over return
+        for column in 0..len(self.held) { if self.held[column] && self.lines[column] == index return }
+        if self.sources[index].from.at == len(self.sources[index].from.text) && !self.sources[index].from.more() return
+        if self.sources[index].from.text[self.sources[index].from.at] != 12 return
+        while !self.takeFeed(index, self.sources[index].from.at) {}
+    }
+
+    // Takes a form feed and the new line behind it. The answer is false when the bytes have moved instead.
+    fn takeFeed(&self, index usize, at usize) bool {
+        const size = len(self.sources[index].from.text)
+        if at + 1 == size && !self.sources[index].from.ended {
+            discard self.sources[index].from.more()
+            return false
+        }
+        const next = at + 1
+        const extra usize = 1 if next < size && self.sources[index].from.text[next] == 10 else 0
+        self.sources[index].from.at = next + extra
+        true
+    }
+
+    // Reads the next line of a source, or nothing at its end.
+    fn next(&self, index usize) Option<prLine> {
+        while true {
+            const from = self.sources[index].from.at
+            const count = len(self.sources[index].from.text)
+            var stop = kernel.Find(self.sources[index].from.text, from, count, 10)
+            const feeds = kernel.Find(self.sources[index].from.text, from, stop, 12)
+            if feeds < stop {
+                if !self.takeFeed(index, feeds) { continue }
+                return .Some(prLine { from = from to = feeds feeds = true none = feeds == from })
+            }
+            if stop < count {
+                self.sources[index].from.at = stop + 1
+                return .Some(prLine { from = from to = stop feeds = false none = false })
+            }
+            if self.sources[index].from.more() { continue }
+            self.sources[index].over = true
+            const start = self.sources[index].from.at
+            stop = len(self.sources[index].from.text)
+            if start == stop return .None
+            self.sources[index].from.at = stop
+            return .Some(prLine { from = start to = stop feeds = false none = false })
+        }
+        .None
+    }
+
+    fn isReady(self) bool {
+        for column in 0..len(self.lines) {
+            if !self.held[column] && !self.sources[self.lines[column]].over return true
+        }
+        false
+    }
+}
+
+struct prRun {
+    out base.Writer
+    kinds array.Array<u8>
+    rows usize
+    headed bool
+    // Whether the margin is written before the text is known.
+    settles bool
+    // Whether blanks are written as tabs where that is possible.
+    packs bool
+    lead usize
+    wide usize
+    // How many columns of a line are written, or 0 for all.
+    limit usize
+    number i32
+    language kernel.Collation
+    date kernel.Block
+    name kernel.Block
+    page u64 = 0
+    // Where the output stands, and where it would stand with the blanks that are not written yet. In a column
+    // that is too narrow for its number, the output may be ahead.
+    place usize = 0
+    goal usize = 0
+    // The rows and lines that this page has, and whether a form feed ended it.
+    row usize = 0
+    printed usize = 0
+    fed bool = false
+    cut bool = false
+    // Whether the page has no room for another line, and the column that is written.
+    filled bool = false
+    column usize = 0
+    // Whether an input could not be read, which ends everything.
+    halted bool = false
+}
+
+methods prRun {
+    // Notes what each byte does.
+    fn sortBytes(&self, plan prPlan, widens bool) void {
+        for value in 0..256 {
+            const byte = u8.From(value) else 0
+            var kind = plainByte
+            if byte < 32 || byte > 126 { kind = thinByte if plan.shows == showNothing else shownByte }
+            if byte == 8 && plan.shows == showNothing { kind = backByte }
+            if byte == 32 && self.packs { kind = blankByte }
+            if byte == 9 { kind = wideTab if widens else rawTab }
+            if plan.expands && byte == plan.input.char { kind = wideTab }
+            self.kinds.Push(kind)
+        }
+    }
+
+    fn setDate(&self, plan prPlan, time kernel.Moment) void {
+        var date = kernel.New()
+        match kernel.LocalDay(time.Seconds) {
+            Some(day): { base.AddDate(&date, plan.form, day, time.Nanos, self.language) }
+            None: { base.AddSeconds(&date, time.Seconds) }
+        }
+        self.date = $date
+    }
+
+    // Writes one file.
+    fn alone(&self, &call base.Call, plan prPlan, name kernel.Block) bool {
+        var input = prInput { sources = array.New<prSource>() lines = array.New<usize>() held = array.New<bool>() }
+        if !input.open(&call, &self.out, plan.silent, name) return false
+        self.name = plan.title.Copy() if plan.titled else kernel.New()
+        var time = kernel.Now()
+        if !base.IsInput(name) {
+            if !plan.titled { self.name = name.Copy() }
+            match kernel.About(input.sources[0].from.file) {
+                Ok(facts): { time = facts.Written }
+                Err(_): {}
+            }
+        }
+        self.setDate(plan, time)
+        for _ in 0..plan.columns { input.lines.Push(0) }
+        self.pages(&call, plan, &input)
+        input.close(&call, &self.out)
+    }
+
+    // Writes all files next to each other. True when one of them failed.
+    fn together(&self, &call base.Call, &plan prPlan, names array.Array<kernel.Block>) bool {
+        var failed = false
+        var input = prInput { sources = array.New<prSource>() lines = array.New<usize>() held = array.New<bool>() }
+        var shared = noInput
+        for name in names {
+            if base.IsInput(name) && shared != noInput {
+                input.lines.Push(shared)
+                continue
+            }
+            if !input.open(&call, &self.out, plan.silent, name) {
+                failed = true
+                continue
+            }
+            if base.IsInput(name) { shared = len(input.sources) - 1 }
+            input.lines.Push(len(input.sources) - 1)
+        }
+        plan.columns = len(input.lines)
+        if plan.titled { self.name = plan.title.Copy() }
+        self.setDate(plan, kernel.Now())
+        if plan.columns > 0 { self.pages(&call, plan, &input) }
+        !input.close(&call, &self.out) || failed
+    }
+
+    fn pages(&self, &call base.Call, plan prPlan, &input prInput) void {
+        self.number = plan.first if plan.from == 0 else 1
+        self.page = 1
+        self.fed = false
+        self.filled = false
+        const first = plan.from if plan.from > 0 else 1
+        while input.hasMore() && self.page <= plan.to && self.out.Failed == 0 {
+            if input.hasFailedAt(0) {
+                self.halted = true
+                return
+            }
+            const shows = self.page >= first
+            if shows && self.page == first && plan.firstGiven { self.number = plan.first }
+            if shows && self.headed { self.header(&call, plan) }
+            self.row = 0
+            self.printed = 0
+            self.fed = false
+            input.held.Clear()
+            for _ in 0..plan.columns { input.held.Push(false) }
+            if plan.columns > 1 && !plan.merge && !plan.across {
+                self.downward(plan, &input, shows)
+            } else {
+                while self.row < self.rows && self.across(plan, &input, shows) { self.row += 1 }
+                self.filled = self.row == self.rows
+                if self.filled {
+                    for index in 0..len(input.sources) { input.passFeed(index) }
+                }
+            }
+            if self.halted return
+            if shows { self.footer(plan) }
+            self.page += 1
+        }
+        if input.hasFailed() { self.halted = true }
+        var count = self.page - 1 if self.page > 1 else 1
+        // A form feed at the end opens one more page, even though nothing is on it, and so does a full page.
+        if (self.fed || self.filled) && self.page <= plan.to { count += 1 }
+        if count < first && !input.hasFailed() {
+            self.out.Flush()
+            var message = kernel.FromText("starting page number ")
+            message.AddNumber(first, 0)
+            message.AddText(" exceeds page count ")
+            message.AddNumber(count, 0)
+            call.Warn(message)
+        }
+    }
+
+    // Writes a row whose lines are read from left to right. False when there was none.
+    fn across(&self, plan prPlan, &input prInput, shows bool) bool {
+        var live = false
+        // The columns without a line that were not written yet.
+        var owed usize = 0
+        var ready = true
+        for column in 0..plan.columns {
+            const index = input.lines[column]
+            var empty = true
+            if !input.held[column] && !input.sources[index].over {
+                match input.next(index) {
+                    None: {}
+                    Some(one): {
+                        if one.feeds {
+                            self.fed = true
+                            if plan.merge { input.held[column] = true } else { for each in 0..plan.columns { input.held[each] = true } }
+                        }
+                        if !one.none {
+                            empty = false
+                            if shows {
+                                if !live { self.begin(plan) }
+                                // GNU drops the tab behind the number when only the first column has no line.
+                                if plan.joined && !live && column == 1 { self.goal = self.place }
+                                for back in 0..owed { self.between(plan, column - owed + back) }
+                                self.between(plan, column)
+                                if !plan.merge { self.count(plan) }
+                                discard self.text(plan, input.sources[index].from.text, one.from, one.to)
+                            }
+                            if plan.numbered && (!plan.merge || !live) { self.number = afterNumber(self.number) }
+                            live = true
+                            owed = 0
+                        }
+                    }
+                }
+            }
+            if input.hasFailedAt(column) {
+                if live && shows { for back in 0..owed { self.between(plan, column - owed + back) } }
+                self.halted = true
+                return false
+            }
+            if empty { owed += 1 }
+            ready = input.isReady()
+            if !ready { break }
+        }
+        if !live return false
+        if shows {
+            if plan.merge && ready { for back in 0..owed { self.between(plan, plan.columns - owed + back) } }
+            self.end(plan, ready)
+        }
+        true
+    }
+
+    // Reads the lines of a page and writes them in columns from top to bottom.
+    fn downward(&self, plan prPlan, &input prInput, shows bool) void {
+        const most = self.rows * plan.columns
+        var store = kernel.New()
+        var ends = array.New<usize>()
+        while len(ends) < most && !self.fed && !input.sources[0].over {
+            match input.next(0) {
+                None: {}
+                Some(one): {
+                    if one.feeds { self.fed = true }
+                    if !one.none {
+                        if shows { store.AddPart(input.sources[0].from.text, one.from, one.to) }
+                        ends.Push(len(store))
+                    }
+                }
+            }
+        }
+        if input.hasFailedAt(0) {
+            self.halted = true
+            return
+        }
+        const count = len(ends)
+        const first = self.number
+        self.filled = count == most
+        if self.filled && !self.fed { input.passFeed(0) }
+        // Lines that do not fill the page are shared between the columns, the first ones get one more.
+        const least = count / plan.columns
+        const more = count % plan.columns
+        const deep = least + 1 if more > 0 else least
+        if shows {
+            for row in 0..deep {
+                var start = row
+                // The columns that the line before took.
+                var taken usize = 0
+                for column in 0..plan.columns {
+                    const size = least + 1 if column < more else least
+                    if row < size {
+                        if column == 0 { self.begin(plan) }
+                        // GNU counts from the line before alone, as if none stood before that one.
+                        if column > 0 && plan.joined && self.place == self.goal {
+                            self.place = taken + (plan.margin if column == 1 else 0)
+                            self.goal = self.place
+                        }
+                        self.between(plan, column)
+                        self.number = laterNumber(first, start)
+                        self.count(plan)
+                        taken = self.text(plan, store, ends[start - 1] if start > 0 else 0, ends[start])
+                    }
+                    start += size
+                }
+                self.end(plan, row + 1 < deep || !self.fed && !input.sources[0].over)
+            }
+        }
+        self.row = deep
+        if plan.numbered { self.number = laterNumber(first, count) }
+    }
+
+    // Starts a line of the output.
+    fn begin(&self, plan prPlan) void {
+        self.place = 0
+        self.goal = 0
+        self.leave(plan, plan.margin)
+        if self.settles { self.settle(plan) }
+        if plan.merge { self.count(plan) }
+    }
+
+    // Leaves blanks. They wait when they may become tabs.
+    fn leave(&self, plan prPlan, size usize) void {
+        self.goal += size
+        if !self.packs { self.settle(plan) }
+    }
+
+    // Writes the blanks that wait.
+    fn settle(&self, plan prPlan) void {
+        if self.place >= self.goal return
+        while self.packs && self.goal > self.place + 1 {
+            const next = self.place + plan.output.width - self.place % plan.output.width
+            if next > self.goal { break }
+            self.out.Held.Push(plan.output.char)
+            self.place = next
+        }
+        while self.place < self.goal {
+            self.out.Held.Push(32)
+            self.place += 1
+        }
+    }
+
+    // Notes that so many columns were written.
+    fn pass(&self, size usize) void {
+        self.place += size
+        self.goal += size
+    }
+
+    // Goes on to a column.
+    fn between(&self, plan prPlan, column usize) void {
+        self.column = column
+        if column == 0 return
+        if !plan.joined {
+            self.goal = plan.margin + (self.lead if plan.merge else 0) + column * (self.wide + len(plan.mark)) - len(plan.mark)
+        }
+        for byte in plan.mark {
+            if byte == 32 { self.leave(plan, 1) } else {
+                self.settle(plan)
+                self.out.Held.Push(byte)
+                self.pass(1)
+            }
+        }
+        self.settle(plan)
+    }
+
+    // Writes the number of a line.
+    fn count(&self, plan prPlan) void {
+        if !plan.numbered return
+        var digits = kernel.New()
+        const number = i64.From(self.number)
+        const size = u64.From(nothing - number if number < 0 else number) else 0
+        if number < 0 { digits.Push(45) }
+        digits.AddNumber(size, 0)
+        const width = plan.behind.width
+        const from = len(digits) - width if len(digits) > width else 0
+        self.leave(plan, width - (len(digits) - from))
+        self.settle(plan)
+        self.out.Held.AddPart(digits, from, len(digits))
+        self.pass(len(digits) - from)
+        if plan.behind.char == 9 && plan.columns > 1 { self.leave(plan, self.lead - width) } else {
+            self.out.Held.Push(plan.behind.char)
+            // A tab stands on a stop of the output, wherever the margin ends.
+            const stop = plan.output.width - self.place % plan.output.width
+            self.pass(stop if plan.behind.char == 9 else self.lead - width)
+        }
+    }
+
+    // Writes a line, or as much of it as its column holds. The answer is how many columns it takes.
+    fn text(&self, plan prPlan, text kernel.Block, from usize, to usize) usize {
+        // Counted from the start of the column.
+        var column usize = 0
+        var limit = self.limit
+        // When lines are cut, everything behind the first byte counts from where the number of the line starts.
+        var shift = self.lead if limit > 0 && !plan.merge && (plan.behind.char != 9 || plan.columns > 1) else 0
+        var at = from
+        while at < to {
+            if at > from && shift > 0 {
+                column += shift
+                limit += shift
+                shift = 0
+            }
+            const kind = self.kinds[usize.From(text[at])]
+            if kind == plainByte {
+                var stop = at + 1
+                while stop < to && self.kinds[usize.From(text[stop])] == plainByte { stop += 1 }
+                const cut = limit > 0 && stop - at > limit - column
+                if cut { stop = at + (limit - column) }
+                if stop > at { self.settle(plan) }
+                self.out.Held.AddPart(text, at, stop)
+                self.pass(stop - at)
+                column += stop - at
+                if cut return column
+                at = stop
+                continue
+            }
+            if kind == blankByte {
+                if limit > 0 && column == limit return column
+                self.goal += 1
+                column += 1
+                at += 1
+                continue
+            }
+            if kind == wideTab || kind == rawTab {
+                const width = plan.input.width if plan.expands && text[at] == plan.input.char else 8
+                const size = width - column % width
+                if limit > 0 && size > limit - column return column
+                column += size
+                if kind == wideTab { self.leave(plan, size) } else {
+                    self.settle(plan)
+                    self.out.Held.Push(9)
+                    self.pass(plan.output.width)
+                }
+                at += 1
+                continue
+            }
+            if kind == backByte {
+                if column > 0 {
+                    self.settle(plan)
+                    self.out.Held.Push(8)
+                    self.place -= 1
+                    self.goal -= 1
+                    column -= 1
+                }
+                at += 1
+                continue
+            }
+            if kind == thinByte {
+                self.settle(plan)
+                self.out.Held.Push(text[at])
+                at += 1
+                continue
+            }
+            const byte = text[at]
+            const short = plan.shows == showControl && byte < 128
+            const size usize = 2 if short else 4
+            if limit > 0 && size > limit - column return column
+            self.settle(plan)
+            if short {
+                self.out.Held.Push(94)
+                self.out.Held.Push(byte ^ 64)
+            } else {
+                self.out.Held.Push(92)
+                self.out.Held.Push(48 + (byte >> 6))
+                self.out.Held.Push(48 + (byte >> 3 & 7))
+                self.out.Held.Push(48 + (byte & 7))
+            }
+            self.pass(size)
+            column += size
+            at += 1
+        }
+        column
+    }
+
+    // Ends a line of the output. With -d another one follows as long as there may be more text.
+    fn end(&self, plan prPlan, ready bool) void {
+        self.out.Held.Push(10)
+        self.printed += 1
+        self.cut = plan.double && !ready
+        if plan.double && ready {
+            self.out.Held.Push(10)
+            self.printed += 1
+        }
+        self.out.Pass()
+    }
+
+    fn header(&self, &call base.Call, plan prPlan) void {
+        self.place = 0
+        self.goal = 0
+        self.leave(plan, plan.margin)
+        self.settle(plan)
+        self.out.Held.AddText("\n\n")
+        for _ in 0..plan.margin { self.out.Held.Push(32) }
+        var page = kernel.FromText("Page ")
+        page.AddNumber(self.page, 0)
+        const date = self.date.Copy()
+        const name = self.name.Copy()
+        const taken = titleWidth(&call, date) + titleWidth(&call, name) + len(page)
+        const free = plan.width - taken if plan.width > taken else 0
+        const left = free / 2 if free > 1 else 1
+        const right = free - free / 2 if free > 1 else 1
+        self.out.Held.Add(date)
+        for _ in 0..left { self.out.Held.Push(32) }
+        self.out.Held.Add(name)
+        for _ in 0..right { self.out.Held.Push(32) }
+        self.out.Held.Add(page)
+        self.out.Held.AddText("\n\n\n")
+    }
+
+    fn footer(&self, plan prPlan) void {
+        if !self.headed {
+            if self.fed && (!plan.stripped || plan.length <= 10) { self.out.Held.Push(12) }
+            return
+        }
+        if plan.feeds {
+            if self.row == 0 { self.out.Held.Push(10) }
+            if plan.double && (self.row < self.rows || self.cut) { self.out.Held.Push(10) }
+            self.out.Held.Push(12)
+        } else {
+            const lines = self.rows * 2 if plan.double else self.rows
+            for _ in self.printed..lines + 5 { self.out.Held.Push(10) }
+        }
+        self.out.Pass()
+    }
+}
+
+// The columns of a text on a terminal. Bytes that are no letter of the language take one each.
+fn titleWidth(&call base.Call, text kernel.Block) usize {
+    var width = call.WidthOf(text, 0, len(text))
+    var at usize = 0
+    while at < len(text) {
+        if text[at] < 128 {
+            at += 1
+            continue
+        }
+        const rune = kernel.Decode(text, at, len(text))
+        if rune.Size == 0 || !call.Language.Wide {
+            width += 1
+            at += 1
+        } else { at += rune.Size }
+    }
+    width
+}
+
+// The number of the line behind this one. Behind the largest one comes the smallest.
+fn afterNumber(number i32) i32 { number + 1 if number < 2147483647 else -2147483647 - 1 }
+
+fn countOf(value i64) usize {
+    const count = usize.From(value) else 0
+    count
+}
+
+fn narrow(value i64) i32 {
+    const number = i32.From(value) else 0
+    number
+}
+
+fn laterNumber(number i32, lines usize) i32 {
+    const more = i64.From(lines) else 0
+    var value = i64.From(number) + more
+    while value > mostCount { value -= 4294967296 }
+    narrow(value)
+}

@@ -1,0 +1,50 @@
+every: seq 20 >f
+head f | tail -1; echo $?; head -3 f; echo $?; head -n3 f; echo $?; head -n +3 f; echo $?; head -n -17 f; echo $?; head -c 5 f; echo $?
+head -c -45 f; echo $?; head -c 1b f | wc -c; echo $?; head -c 1kB f | wc -c; echo $?; head -c 1K f | wc -c; echo $?; head -n 1x f; echo $?; head -n x f; echo $?
+head -c x f; echo $?; head -n '' f; echo $?; head -n - f; echo $?; head -n -0 f | tail -1; echo $?; head -n 99999999999999999999999 f | tail -1; echo $?; head -c 99999999999999999999999 f | tail -1; echo $?
+head -n -99999999999999999999999 f; echo $?; head -c 1Q f | tail -1; echo $?; head -n 1Kx f; echo $?; head -c 1KiB f | wc -c; echo $?; head -c 1R f |wc -c; echo $?; head -c 5 -n 2 f; echo $?
+head -n 2 -c 5 f; echo $?; head -n 2 -n 1 f; echo $?
+every: seq 3 >f
+head f f; echo $?; head -q f f; echo $?; head -v f; echo $?; head -v <f; echo $?; head - f <f; echo $?; head none f; echo $?
+head .; echo $?
+every: seq 3 >f; mkdir d
+head d f; echo $?; head -v none; echo $?; head -qv f; echo $?; head -vq f; echo $?; head -z f | od -c; echo $?; printf 'a\0b\0c' | head -z -n 2 | od -c; echo $?
+head -x; echo $?; head --lines=2 f; echo $?; head --bytes 2 f; echo $?; head --lin 1 f; echo $?; head --silent f f; echo $?; head --quiet f; echo $?
+head -n; echo $?; head --lines; echo $?
+every: seq 20 >f
+head -2q f f; echo $?; head -2v f; echo $?; head -2c f; echo $?; head -2b f | wc -c; echo $?; head -2k f | wc -c; echo $?; head -2m f | wc -c; echo $?
+head -2l f; echo $?; head -2x f; echo $?; head -2qv f; echo $?; head -2z f | od -c | head -3; echo $?; head -q -2 f; echo $?; head -2 -c3 f; echo $?
+head f -2; echo $?; head -02 f; echo $?; head -2cl f; echo $?; head -c2 -3 f; echo $?; head -1 -2 f; echo $?; head -2n f; echo $?
+head -2f f; echo $?; head -99999999999999999999999 f | tail -1; echo $?
+every: seq 100000 >f
+(head -n 2; head -n 1) <f; echo $?; (head -c 3; head -n 1) <f; echo $?; (head -n -99998; echo =; cat) <f; echo $?; (head -c -588890; echo =; cat) <f; echo $?; cat f | (head -c 5; head -n 1); echo $?; (head -n 0; head -n 1) <f; echo $?
+(head -c 0; head -n 1) <f; echo $?; head -n 5 f >/dev/full; echo $?; head -n 0 none; echo $?; head -n 0 .; echo $?; head -c 0 .; echo $?; head -n -1 .; echo $?
+head -c -1 .; echo $?; head -n 1 <&-; echo $?
+every: printf 'a\nb' >f
+head -n 2 f; echo $?; head -n -1 f; echo $?; head -n 1 f; echo $?
+every: printf 'a\nb' >f; printf '' >e
+head e f; echo $?; head e e; echo $?
+every: printf 'a\nb' >f; printf '' >e; chmod 000 f
+head f; echo $?; head -n -1 e; echo $?; cat e | head -n -1; echo $?; printf 'a\nb\nc' | head -n -1; echo $?; printf 'a\nb\nc\n' | head -n -1; echo $?; printf 'a\nb\nc' | head -c -1; echo $?
+seq 100000 | head -n -99997; echo $?; seq 100000 | head -c -588885; echo $?; seq 100000 | head -n -5 | md5sum; echo $?; seq 100000 | head -c -5 | md5sum; echo $?; seq 100000 | head -c -500000 | md5sum; echo $?
+every: seq 100000 >f
+(head -c 588890 >/dev/null; tail -n 5) <f; echo $?; (head -c 588890 >/dev/null; tail -c 50) <f; echo $?; (head -c 588880 >/dev/null; tail -n +2) <f; echo $?
+every: seq 25 >f; printf 'a b\nc d\ne f' >g; printf '12345678901234567890' >h; printf 'aaaaaaaaaaaaaaa\nbb\nc\n\ndddddddddddd\ne' >k
+(head -c 5 >/dev/null; split -n 3) <h; head x*; echo $?; (head -c 5 >/dev/null; split -b 8) <h; head x*; echo $?
+every: seq 20 >f; seq 5 >g
+head -q -2 f; echo $?; head f -2; echo $?; head -c2 -3 f; echo $?; head -1 -2 f; echo $?; head -n1 -q5 f; echo $?; head -z9 f; echo $?
+head -n 1 <&-; echo $?; head -n 1 - f <&-; echo $?; head -n 1 f - g <&-; echo $?; head -c 1 - - <&-; echo $?; head -n 0 <&-; echo $?; head -n -1 <&-; echo $?
+head -c -1 <&-; echo $?; head -v -n1 - f <&-; echo $?; head -5 f; echo $?; head -5q f; echo $?; head -05 f; echo $?; head -n 3 -- -2; echo $?
+every: seq 30 >f; seq 3 >g
+head -c -1 <&-; echo $?; head -n -1 <&-; echo $?; head -c -0 <&-; echo $?; head -n -0 <&-; echo $?; head -c 0 <&-; echo $?; head -c -1 - f <&-; echo $?
+head -n -1 - f <&-; echo $?; head -c -1 .; echo $?; head -n -1 .; echo $?; head -n -1 /dev/null; echo $?; env _POSIX2_VERSION=200112 head -2 f; echo $?; env POSIXLY_CORRECT=1 head -2 f; echo $?
+env POSIXLY_CORRECT=1 head f -2; echo $?
+head -n '- 28' f; echo $?; head -n -+28 f; echo $?; head -n --28 f; echo $?; head -n ' 2' f; echo $?; head -n '+ 2' f; echo $?; head -n - f; echo $?
+head -n + f; echo $?; head -c '- 70' f; echo $?; head -n ' -28' f; echo $?; head -n 0 f >/dev/full; echo $?; head -n 0 <&-; echo $?; head -n 0 - f <&-; echo $?
+head -n 0 none; echo $?; head -n 0 .; echo $?; head -c 0 .; echo $?; head -v -n 0 f g; echo $?
+every: seq 1000 >r; seq 40 >f; seq 5 >g
+head -c 0 r >e; shuf --random-source=e g; echo $?
+every: printf 'This is a line of text that goes on for a while, longer than the usual width of a line in a file.\nSecond line.  With two spaces after.\n\n  Indented paragraph here\n  goes on.\n    Deeper.\n\nlast  words  with   spaces\n' >f; printf '# a comment line one two three\n# more of it\n#other\nplain text\n# back\n' >c; printf 'para one first line\n   second line indented more\n   third line\n\n' >t; seq -s' ' 200 >n
+fmt f f | head -4; echo $?; fmt -w 75 -w 20 n | head -2; echo $?; fmt -20 -w 30 n | head -2; echo $?; fmt --width=20 n | head -2; echo $?; fmt -w 100 -g 90 n | head -2; echo $?; fmt -g 10 n | head -3; echo $?
+every: head -c 300 /dev/zero >z; printf x >>z; printf '\377\177\1\0' >u
+(head -c 7 >/dev/null; od -j 3 -N 4 -An -tu1) <z; echo $?

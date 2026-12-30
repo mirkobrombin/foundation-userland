@@ -1,0 +1,847 @@
+package userland.text
+
+import std.array
+import userland.base
+import userland.kernel
+import userland.numbers
+
+const odHelp String = " [OPTION]... [FILE]...\n  or:  od [-abcdfilosx]... [FILE] [[+]OFFSET[b]]\n  or:  od --traditional [OPTION]... [FILE] [[+]OFFSET[b] [+][LABEL][b]]\nShows the bytes of all FILEs, joined, in octal or in another form. Without a FILE, or for the name -, it reads\nthe input. Several forms are written below each other.\n\n  -A, --address-radix=BASE   how places are written: d, o, x, or n for none\n      --endian=ORDER         read numbers as big or little\n  -j, --skip-bytes=BYTES     leave out so many bytes first\n  -N, --read-bytes=BYTES     show no more than so many bytes\n  -S, --strings[=BYTES]      show the texts that end in a zero and have so many characters, usually 3\n  -t, --format=TYPE          the form, see below\n  -v, --output-duplicates    write equal lines too, and no *\n  -w, --width[=BYTES]        show so many bytes in a line, usually 16, or 32 without a number\n      --traditional          take the operands of the third line above\n      --help                 show this help\n      --version              show the version\n\nShort forms, which can be joined:\n  -a   the same as -t a       -b   the same as -t o1      -c   the same as -t c\n  -d   the same as -t u2      -f   the same as -t fF      -i   the same as -t dI\n  -l   the same as -t dL      -o   the same as -t o2      -s   the same as -t d2\n  -x   the same as -t x2\n\nTYPE is one or more of these, and z behind one of them adds the text at the end of the line:\n  a          names of characters, without the highest bit\n  c          characters, or \\ and a letter or number\n  d[SIZE]    whole numbers, u[SIZE] without a sign, o[SIZE] in octal, x[SIZE] in hexadecimal\n  f[SIZE]    numbers with a point\n\nSIZE is a number of bytes, or C, S, I, L for whole numbers and H, B, F, D, L for the others.\nBYTES is octal behind a 0 and hexadecimal behind 0x. A unit may follow: b is 512, KB 1000, K 1024, and so on.\n"
+
+const endianKey i32 = 300
+const traditionalKey i32 = 301
+const stringsKey i32 = 302
+const unknownBytes u64 = 0xffffffffffffffff
+
+const formName i32 = 0
+const formLetter i32 = 1
+const formOctal i32 = 2
+const formHex i32 = 3
+const formSigned i32 = 4
+const formPlain i32 = 5
+const formReal i32 = 6
+
+// One form in which the bytes are shown.
+struct odForm {
+    form i32
+    size usize
+    // How many bytes a number takes, with the space before it.
+    width usize
+    // For real numbers, their kind.
+    kind i32
+    texts bool
+    // For forms of one byte, the fields when nothing has to be put between them.
+    fields kernel.ByteFields
+}
+
+struct odPlan {
+    forms array.Array<odForm>
+    // The base of the places: 8, 10, 16, or 0 for none.
+    base u32
+    large bool
+    skip u64
+    most u64
+    // The least size of a text, or 0 when bytes are shown.
+    least u64
+    all bool
+    width usize
+    // What is added to a place for its second name.
+    label u64
+    labelled bool
+    offset u64
+}
+
+fn odOptions() array.Array<base.Known> {
+    var known = base.NoOptions()
+    known.Push($base.Letter(65, "address-radix", base.Must))
+    known.Push($base.Letter(83, "", base.Must))
+    known.Push($base.Long(stringsKey, "strings", base.May))
+    known.Push($base.Letter(78, "read-bytes", base.Must))
+    known.Push($base.Letter(106, "skip-bytes", base.Must))
+    known.Push($base.Letter(116, "format", base.Must))
+    known.Push($base.Letter(118, "output-duplicates", base.No))
+    known.Push($base.Letter(119, "width", base.May))
+    known.Push($base.Long(endianKey, "endian", base.Must))
+    known.Push($base.Long(traditionalKey, "traditional", base.No))
+    for letter in kernel.FromText("abcdefhiloxsBDFHILOX") { known.Push($base.Letter(letter, "", base.No)) }
+    known
+}
+
+// What a short form stands for.
+fn odShort(letter i32) String {
+    match letter {
+        97: "a"
+        98: "o1"
+        99: "c"
+        100: "u2"
+        101: "f8"
+        70: "f8"
+        102: "f4"
+        104: "x2"
+        120: "x2"
+        105: "d4"
+        108: "d8"
+        73: "d8"
+        76: "d8"
+        111: "o2"
+        66: "o2"
+        115: "d2"
+        68: "u4"
+        72: "x4"
+        88: "x4"
+        79: "o4"
+        _: ""
+    }
+}
+
+// Shows the bytes of files.
+fn Od(&call base.Call, words [String]) i32 {
+    var read = base.ReadUsual(words, $odOptions())
+    var plan = odPlan {
+        forms = array.New<odForm>() base = 8 large = false skip = 0 most = unknownBytes least = 0 all = false width = 16
+        label = 0 labelled = false offset = 0
+    }
+    var modern = false
+    var traditional = false
+    var hasWidth = false
+    var wanted u64 = 0
+    var wrong = false
+    for given in read.Options {
+        const over = base.AnswerTo(&call, given, odHelp, 1)
+        if over >= 0 return over
+        match given.Key {
+            65: {
+                modern = true
+                const letter = given.Value[0] if len(given.Value) > 0 else 0
+                match letter {
+                    100: { plan.base = 10 }
+                    111: { plan.base = 8 }
+                    120: { plan.base = 16 }
+                    110: { plan.base = 0 }
+                    _: {
+                        var text = kernel.FromText("invalid output address radix '")
+                        text.Push(letter)
+                        text.AddText("'; it must be one character from [doxn]")
+                        call.Warn(text)
+                        wrong = true
+                    }
+                }
+            }
+            106: {
+                modern = true
+                if !odAmount(&call, given, "-j", odUnits, &plan.skip) return 1
+            }
+            78: {
+                modern = true
+                if !odAmount(&call, given, "-N", odUnits, &plan.most) return 1
+            }
+            83 | stringsKey: {
+                modern = true
+                plan.least = 3
+                if given.HasValue && !odAmount(&call, given, "-S", odUnits, &plan.least) return 1
+                if plan.least == 0 { plan.least = 1 }
+            }
+            116: {
+                modern = true
+                if !odForms(&call, given.Value, &plan) { wrong = true }
+            }
+            118: {
+                modern = true
+                plan.all = true
+            }
+            119: {
+                modern = true
+                hasWidth = true
+                wanted = 32
+                if given.HasValue && !odAmount(&call, given, "-w", "", &wanted) return 1
+                if wanted == 0 {
+                    call.WarnText("invalid -w argument '0'")
+                    return 1
+                }
+            }
+            endianKey: {
+                const order = call.Choose("--endian", given.Value, ["little", "big"], [0, 1])
+                if order < 0 return 1
+                plan.large = order == 1
+            }
+            traditionalKey: { traditional = true }
+            _: { if !odForms(&call, kernel.FromText(odShort(given.Key)), &plan) { wrong = true } }
+        }
+    }
+    if wrong return 1
+    if plan.least > 0 && !plan.forms.IsEmpty() {
+        call.WarnText("no type may be specified when dumping strings")
+        return 1
+    }
+    if (!modern || traditional) && !odPlaces(&call, &read.Names, traditional, &plan) return 1
+    if read.Names.IsEmpty() { read.Names.Push($kernel.FromText("-")) }
+    if plan.forms.IsEmpty() { discard odForms(&call, kernel.FromText("o2"), &plan) }
+    var unit usize = 1
+    for form in plan.forms { if form.size > unit { unit = form.size } }
+    var from = joinedFiles { file = -1 next = 0 opened = false closed = false failed = false }
+    var out = base.NewWriter(call.Out)
+    const skipped = from.skip(&call, &out, read.Names, plan.skip)
+    if !skipped return 1
+    if hasWidth {
+        if wanted % u64.From(unit) == 0 { plan.width = usizeOf(wanted) } else {
+            plan.width = unit
+            var text = kernel.FromText("warning: invalid width ")
+            text.AddNumber(wanted, 0)
+            text.AddText("; using ")
+            text.AddNumber(u64.From(unit), 0)
+            text.AddText(" instead")
+            call.Warn(text)
+        }
+    }
+    if from.opened {
+        if plan.least > 0 { odTexts(&call, &out, &from, read.Names, plan) } else { odBytes(&call, &out, &from, read.Names, plan) }
+    }
+    const code = base.Ended(&call, &out)
+    if from.closed { call.WarnText("standard input: Bad file descriptor") }
+    1 if from.failed || code != 0 else 0
+}
+
+const odUnits String = "bkKmMGTPEZYRQ"
+
+// The long name of an option, for messages.
+fn odLongName(short String) String {
+    match short {
+        "-j": "--skip-bytes"
+        "-N": "--read-bytes"
+        "-S": "--strings"
+        _: "--width"
+    }
+}
+
+// Reads an amount, which may be octal or hexadecimal when it can have a unit.
+fn odAmount(&call base.Call, option base.Given, short String, units String, &value u64) bool {
+    const given = option.Value.Copy()
+    var plain = given.Copy()
+    var at usize = 0
+    while at < len(given) && isBlankByte(given[at]) { at += 1 }
+    if at < len(given) && given[at] == 43 { at += 1 }
+    var bad = at == len(given) || !kernel.IsDigit(given[at])
+    var state = base.Fine
+    var behind = false
+    if !bad {
+        var from = at
+        var unit u64 = 10
+        if units != "" && given[at] == 48 && at + 1 < len(given) {
+            unit = 8
+            if (given[at + 1] == 120 || given[at + 1] == 88) && at + 2 < len(given) && valueOfHex(given[at + 2]) != 255 {
+                unit = 16
+                from = at + 2
+            }
+        }
+        var sum u64 = 0
+        var far = false
+        at = from
+        while at < len(given) {
+            const digit = u64.From(valueOfHex(given[at]))
+            if digit >= unit { break }
+            if sum > (unknownBytes - digit) / unit { far = true } else { sum = sum * unit + digit }
+            at += 1
+        }
+        // The unit behind it is read as for a decimal number.
+        plain.Clear()
+        plain.AddNumber(sum, 0)
+        plain.AddPart(given, at, len(given))
+        // An 8 behind an octal number is no part of it.
+        if at < len(given) && kernel.IsDigit(given[at]) { plain.Push(63) }
+        const amount = base.ReadAmount(plain, units)
+        state = amount.State
+        behind = state == base.WrongAmount
+        value = amount.Value
+        if far && state == base.Fine { state = base.TooLarge }
+    }
+    if !bad && state == base.Fine return true
+    var text = kernel.New()
+    if bad || behind { text.AddText("invalid ") }
+    if behind { text.AddText("suffix in ") }
+    if option.IsLong { text.AddText(odLongName(short)) } else { text.AddText(short) }
+    text.AddText(" argument '")
+    text.Add(given)
+    text.AddText("'")
+    if !bad && !behind { text.AddText(" too large") }
+    call.Warn(text)
+    false
+}
+
+// Reads the forms of one word.
+fn odForms(&call base.Call, given kernel.Block, &plan odPlan) bool {
+    var at usize = 0
+    while at < len(given) {
+        const start = at
+        const letter = given[at]
+        at += 1
+        var one = odForm { form = formName size = 1 width = 4 kind = 0 texts = false fields = kernel.NoFields() }
+        match letter {
+            97: { one.form = formName }
+            99: { one.form = formLetter }
+            100: { one.form = formSigned }
+            102: { one.form = formReal }
+            111: { one.form = formOctal }
+            117: { one.form = formPlain }
+            120: { one.form = formHex }
+            _: {
+                odWrong(&call, letter, given)
+                return false
+            }
+        }
+        if one.form != formName && one.form != formLetter {
+            const real = one.form == formReal
+            one.size = 8 if real else 4
+            one.kind = numbers.Double
+            var size u64 = 0
+            const from = at
+            while at < len(given) && kernel.IsDigit(given[at]) {
+                size = size * 10 + u64.From(given[at] - 48) if size < 100000000000000000 else size
+                at += 1
+            }
+            if at > from {
+                const known = size == 2 || size == 4 || size == 8 || size == 16 if real else size == 1 || size == 2 || size == 4 || size == 8
+                if !known {
+                    var text = kernel.FromText("invalid type string ")
+                    text.Add(call.Word(given))
+                    text.AddText(";\nthis system doesn't provide a ")
+                    text.AddNumber(size, 0)
+                    text.AddText("-byte floating point type" if real else "-byte integral type")
+                    call.Warn(text)
+                    return false
+                }
+                one.size = usizeOf(size)
+                if size == 2 { one.kind = numbers.Half }
+                if size == 4 { one.kind = numbers.Single }
+                if size == 16 { one.kind = numbers.Extended }
+            } else {
+                if at < len(given) && odSize(given[at], &one) { at += 1 }
+            }
+        }
+        if at < len(given) && given[at] == 122 {
+            one.texts = true
+            at += 1
+        }
+        odWidth(&one)
+        plan.forms.Push($one)
+        if at == start { break }
+    }
+    true
+}
+
+// Reads the letter of a size.
+fn odSize(letter u8, &one odForm) bool {
+    if one.form == formReal {
+        match letter {
+            66: {
+                one.size = 2
+                one.kind = numbers.Brain
+            }
+            72: {
+                one.size = 2
+                one.kind = numbers.Half
+            }
+            70: {
+                one.size = 4
+                one.kind = numbers.Single
+            }
+            68: {
+                one.size = 8
+                one.kind = numbers.Double
+            }
+            76: {
+                one.size = 16
+                one.kind = numbers.Extended
+            }
+            _: { return false }
+        }
+        return true
+    }
+    match letter {
+        67: { one.size = 1 }
+        83: { one.size = 2 }
+        73: { one.size = 4 }
+        76: { one.size = 8 }
+        _: { return false }
+    }
+    true
+}
+
+// Finds how wide the fields are, and makes those of single bytes.
+fn odWidth(&one odForm) void {
+    const size = one.size
+    match one.form {
+        formOctal: { one.width = (size * 8 + 2) / 3 + 1 }
+        formHex: { one.width = size * 2 + 1 }
+        formPlain: { one.width = 4 if size == 1 else 6 if size == 2 else 11 if size == 4 else 21 }
+        formSigned: { one.width = 5 if size == 1 else 7 if size == 2 else 12 if size == 4 else 21 }
+        formReal: { one.width = 16 if size <= 4 else 25 if size == 8 else 30 }
+        _: {}
+    }
+    if size != 1 return
+    var all = kernel.New()
+    for byte in 0..256 {
+        const value = u8.From(byte) else 0
+        const width = one.width - 1
+        const wide = u64.From(value)
+        all.Push(32)
+        match one.form {
+            formOctal: { all.AddLowDigits(wide, 3, 3) }
+            formHex: { all.AddLowDigits(wide, 2, 4) }
+            formPlain: { all.AddRight(wide, false, width) }
+            formSigned: { all.AddRight(wide if value < 128 else 256 - wide, value >= 128, width) }
+            formName: { addRightText(&all, odName(value & 127), width) }
+            _: {
+                const text = odLetter(value)
+                if text.IsEmpty() { all.AddLowDigits(wide, 3, 3) } else { addRightText(&all, text, width) }
+            }
+        }
+    }
+    one.fields = kernel.NewByteFields(all, one.width)
+}
+
+fn addRightText(&all kernel.Block, text kernel.Block, width usize) void {
+    all.AddRun(32, width - len(text))
+    all.Add(text)
+}
+
+// The name of a byte below 128.
+fn odName(value u8) kernel.Block {
+    var name = kernel.New()
+    if value == 127 {
+        name.AddText("del")
+        return name
+    }
+    if value > 32 {
+        name.Push(value)
+        return name
+    }
+    const all = kernel.FromText("nulsohstxetxeotenqackbelbs ht nl vt ff cr so si dledc1dc2dc3dc4naksynetbcanem subescfs gs rs us sp ")
+    const at = usize.From(value) * 3
+    name.AddPart(all, at, at + (2 if all[at + 2] == 32 else 3))
+    name
+}
+
+// A byte as a character or an escape, or nothing when only its number can be shown.
+fn odLetter(value u8) kernel.Block {
+    var text = kernel.New()
+    if value >= 32 && value < 127 {
+        text.Push(value)
+        return text
+    }
+    var letter u8 = 0
+    match value {
+        0: { letter = 48 }
+        7: { letter = 97 }
+        8: { letter = 98 }
+        9: { letter = 116 }
+        10: { letter = 110 }
+        11: { letter = 118 }
+        12: { letter = 102 }
+        13: { letter = 114 }
+        _: { return text }
+    }
+    text.Push(92)
+    text.Push(letter)
+    text
+}
+
+fn odWrong(&call base.Call, letter u8, given kernel.Block) void {
+    var text = kernel.FromText("invalid character '")
+    text.Push(letter)
+    text.AddText("' in type string ")
+    text.Add(call.Word(given))
+    call.Warn(text)
+}
+
+// Reads the old operands: a place where to start, and with --traditional a second name for it.
+fn odPlaces(&call base.Call, &names array.Array<kernel.Block>, traditional bool, &plan odPlan) bool {
+    const count = len(names)
+    var first u64 = 0
+    var second u64 = 0
+    var kept = count
+    if count == 1 && (traditional || !names[0].IsEmpty() && names[0][0] == 43) && odPlace(names[0], &first) {
+        plan.skip = first
+        kept = 0
+    }
+    if count == 2 {
+        const last = names[1].Copy()
+        const plain = traditional || !last.IsEmpty() && (last[0] == 43 || kernel.IsDigit(last[0]))
+        if traditional && odPlace(names[0], &first) && odPlace(last, &second) {
+            plan.skip = first
+            plan.label = second
+            plan.labelled = true
+            kept = 0
+        } else {
+            if plain && odPlace(last, &second) {
+                plan.skip = second
+                kept = 1
+            }
+        }
+    }
+    if count == 3 && traditional && odPlace(names[1], &first) && odPlace(names[2], &second) {
+        plan.skip = first
+        plan.label = second
+        plan.labelled = true
+        kept = 1
+    }
+    if traditional && kept > 1 {
+        var text = kernel.FromText("extra operand ")
+        text.Add(call.Word(names[1]))
+        call.Warn(text)
+        call.Misused(kernel.FromText("compatibility mode supports at most one file"))
+        return false
+    }
+    while len(names) > kept { discard names.Pop() }
+    true
+}
+
+// Reads an octal or hexadecimal place such as +20, 0x1f or 3b.
+fn odPlace(given kernel.Block, &value u64) bool {
+    var at usize = 1 if len(given) > 0 && given[0] == 43 else 0
+    var unit u64 = 8
+    if at + 2 < len(given) && given[at] == 48 && (given[at + 1] == 120 || given[at + 1] == 88) {
+        unit = 16
+        at += 2
+    }
+    const from = at
+    var sum u64 = 0
+    while at < len(given) {
+        const digit = u64.From(valueOfHex(given[at]))
+        if digit >= unit { break }
+        if sum > (unknownBytes - digit) / unit return false
+        sum = sum * unit + digit
+        at += 1
+    }
+    if at == from return false
+    if at + 1 == len(given) && (given[at] == 98 || given[at] == 66) {
+        const block u64 = 1024 if given[at] == 66 else 512
+        if sum > unknownBytes / block return false
+        sum = sum * block
+        at += 1
+    }
+    if at < len(given) return false
+    value = sum
+    true
+}
+
+// Files that are read as one.
+struct joinedFiles {
+    file i32
+    // The name that is opened next.
+    next usize
+    // Whether any file could be opened.
+    opened bool
+    closed bool
+    failed bool
+}
+
+methods joinedFiles {
+    // Opens the next file that there is.
+    fn open(&self, &call base.Call, &out base.Writer, names array.Array<kernel.Block>) bool {
+        while self.next < len(names) {
+            const name = names[self.next].Copy()
+            self.next += 1
+            const file = call.OpenInput(name) else code {
+                // What was written before stands before the message.
+                out.Flush()
+                call.WarnFile(name, code)
+                self.failed = true
+                continue
+            }
+            self.file = file
+            self.opened = true
+            return true
+        }
+        self.file = -1
+        false
+    }
+
+    fn close(&self, call base.Call) void {
+        call.CloseInput(self.file)
+        self.file = -1
+    }
+
+    fn refuse(&self, &call base.Call, &out base.Writer, names array.Array<kernel.Block>, code i32) void {
+        out.Flush()
+        const name = names[self.next - 1].Copy()
+        self.failed = true
+        if base.IsInput(name) {
+            var text = call.Quoted(kernel.FromText("standard input"))
+            text.AddText(": ")
+            text.AddText(kernel.Message(code))
+            call.Warn(text)
+            if code == kernel.BadFile { self.closed = true }
+        } else {
+            call.WarnFile(name, code)
+        }
+    }
+
+    // Goes over the first bytes. False when there are not so many.
+    fn skip(&self, &call base.Call, &out base.Writer, names array.Array<kernel.Block>, count u64) bool {
+        var left = count
+        if !self.open(&call, &out, names) return left == 0 || !self.opened
+        var held = kernel.New()
+        while left > 0 {
+            // A file knows its size, so it need not be read.
+            const facts = kernel.About(self.file) else kernel.NoFacts()
+            if facts.IsFile() && facts.Size > 0 {
+                const at = kernel.Seek(self.file, 0, kernel.FromNow) else 0
+                const rest = facts.Size - at if facts.Size > at else 0
+                if left <= rest {
+                    discard kernel.SeekTo(self.file, at + left, kernel.FromStart)
+                    return true
+                }
+                left -= rest
+            } else {
+                while left > 0 {
+                    held.Clear()
+                    const most = odPart if left > 65536 else usizeOf(left)
+                    const got = kernel.Read(self.file, &held, most) else code {
+                        self.refuse(&call, &out, names, code)
+                        break
+                    }
+                    if got == 0 { break }
+                    left -= u64.From(got)
+                }
+                if left == 0 return true
+            }
+            self.close(call)
+            if !self.open(&call, &out, names) {
+                call.WarnText("cannot skip past end of combined input")
+                return false
+            }
+        }
+        true
+    }
+
+    // Adds up to `most` bytes. Returns none only when the last file has ended.
+    fn fill(&self, &call base.Call, &out base.Writer, names array.Array<kernel.Block>, &text kernel.Block, most usize) usize {
+        while self.file >= 0 {
+            const got = kernel.Read(self.file, &text, most) else code {
+                self.refuse(&call, &out, names, code)
+                0
+            }
+            if got > 0 return got
+            self.close(call)
+            discard self.open(&call, &out, names)
+        }
+        0
+    }
+}
+
+const odPart usize = 65536
+const odLeap usize = 4096
+
+fn odBytes(&call base.Call, &out base.Writer, &from joinedFiles, names array.Array<kernel.Block>, plan odPlan) void {
+    const width = plan.width
+    var show = newShown(plan)
+    const part = odPart / width * width if width < odPart else width
+    var text = kernel.New()
+    var place = plan.skip
+    var left = plan.most
+    // Where the line before starts, when it was a whole one.
+    var same = false
+    var starred = false
+    var kept usize = 0
+    const leaps = odLeap % width == 0
+    while out.Failed == 0 {
+        // The line before stays at the start, to be compared.
+        const most = part if left > u64.From(part) else usizeOf(left)
+        const got = from.fill(&call, &out, names, &text, most) if most > 0 else 0
+        left -= u64.From(got)
+        var at = kept
+        const end = len(text)
+        while at + width <= end && out.Failed == 0 {
+            if same && !plan.all && kernel.Compare(text, at - width, at, text, at, at + width) == 0 {
+                if !starred { out.Held.AddText("*\n") }
+                starred = true
+                // Many equal lines are gone over together.
+                while leaps && at + width + odLeap <= end &&
+                    kernel.Compare(text, at, at + odLeap, text, at + width, at + width + odLeap) == 0 {
+                    at += odLeap
+                    place += u64.From(odLeap)
+                }
+            } else {
+                show.line(&out.Held, text, at, width, width, place, plan)
+                starred = false
+                out.Pass()
+            }
+            same = true
+            at += width
+            place += u64.From(width)
+        }
+        if got == 0 {
+            if at < end && out.Failed == 0 {
+                const rest = end - at
+                for step in rest..width { text.Push(0) }
+                show.line(&out.Held, text, at, rest, width, place, plan)
+                place += u64.From(rest)
+            }
+            break
+        }
+        kept = width if at >= width else at
+        text.DropFirst(at - kept)
+    }
+    if plan.base != 0 || plan.labelled {
+        addPlace(&out.Held, place, plan)
+        out.Held.Push(10)
+    }
+}
+
+// How the lines look.
+struct odShown {
+    // For each form, the bytes that its line lacks to be as long as the longest.
+    lacks array.Array<usize>
+    indent usize
+    shower numbers.Shower
+}
+
+fn newShown(plan odPlan) odShown {
+    var longest usize = 0
+    for form in plan.forms {
+        const all = plan.width / form.size * form.width
+        if all > longest { longest = all }
+    }
+    var lacks = array.New<usize>()
+    for form in plan.forms { lacks.Push(longest - plan.width / form.size * form.width) }
+    var indent usize = 0
+    if plan.base != 0 { indent = 6 if plan.base == 16 else 7 }
+    odShown { lacks = $lacks indent = indent shower = numbers.NewShower() }
+}
+
+fn addPlace(&to kernel.Block, place u64, plan odPlan) void {
+    if plan.base != 0 { addPlaceNumber(&to, place, plan.base) }
+    if !plan.labelled return
+    // The second name stands there also without the first one.
+    to.AddText(" (" if plan.base != 0 else "(")
+    if plan.base != 0 { addPlaceNumber(&to, place - plan.skip + plan.label, plan.base) } else {
+        addPlaceNumber(&to, place, 8)
+    }
+    to.Push(41)
+}
+
+fn addPlaceNumber(&to kernel.Block, place u64, unit u32) void {
+    var digits usize = 6 if unit == 16 else 7
+    const by = u64.From(unit)
+    var over = place >> 24 if unit == 16 else place / (2097152 if unit == 8 else 10000000)
+    while over > 0 {
+        digits += 1
+        over = over / by
+    }
+    if unit != 10 {
+        to.AddLowDigits(place, digits, 4 if unit == 16 else 3)
+        return
+    }
+    const start = len(to)
+    to.AddRight(place, false, digits)
+    to.Swap(start, len(to), 32, 48)
+}
+
+methods odShown {
+    // Adds the lines of all forms for some bytes. Behind them the text has zeros up to the width.
+    fn line(&self, &to kernel.Block, text kernel.Block, at usize, count usize, width usize, place u64, plan odPlan) void {
+        for index in 0..len(plan.forms) {
+            if index == 0 { addPlace(&to, place, plan) } else { to.AddRun(32, self.indent) }
+            const lacks = self.lacks[index]
+            self.formLine(&to, text, at, count, width, plan.forms[index], lacks, plan.large)
+        }
+    }
+
+    fn formLine(
+        &self, &to kernel.Block, text kernel.Block, at usize, count usize, width usize, form odForm, lacks usize, large bool
+    ) void {
+        const fields = width / form.size
+        const shown = (count + form.size - 1) / form.size
+        if form.size == 1 && lacks == 0 { to.AddFields(text, at, at + count, form.fields) } else {
+            var spaces usize = 0
+            for field in 0..shown {
+                if lacks > 0 {
+                    const wanted = ((field + 1) * lacks + fields - 1) / fields
+                    to.AddRun(32, wanted - spaces)
+                    spaces = wanted
+                }
+                self.field(&to, text, at + field * form.size, form, large)
+            }
+        }
+        if form.texts {
+            const wanted = (shown * lacks + fields - 1) / fields
+            to.AddRun(32, (fields - shown) * form.width + lacks - wanted + 2)
+            to.Push(62)
+            for place in at..at + count {
+                const byte = text[place]
+                to.Push(byte if byte >= 32 && byte < 127 else 46)
+            }
+            to.Push(60)
+        }
+        to.Push(10)
+    }
+
+    fn field(&self, &to kernel.Block, text kernel.Block, at usize, form odForm, large bool) void {
+        const size = form.size
+        if size == 1 {
+            to.AddFields(text, at, at + 1, form.fields)
+            return
+        }
+        const width = form.width - 1
+        to.Push(32)
+        if form.form == formReal {
+            var low u64 = 0
+            var high u64 = 0
+            if size == 16 {
+                low = kernel.NumberAt(text, at + 8 if large else at, 8, large)
+                high = kernel.NumberAt(text, at if large else at + 8, 8, large)
+            } else {
+                low = kernel.NumberAt(text, at, size, large)
+            }
+            var number = kernel.New()
+            self.shower.Add(&number, low, high, form.kind)
+            to.AddRun(32, width - len(number) if width > len(number) else 0)
+            to.Add(number)
+            return
+        }
+        const value = kernel.NumberAt(text, at, size, large)
+        match form.form {
+            formOctal: { to.AddLowDigits(value, width, 3) }
+            formHex: { to.AddLowDigits(value, width, 4) }
+            formPlain: { to.AddRight(value, false, width) }
+            _: {
+                const top = u64.From(size * 8 - 1)
+                if value >> top == 0 { to.AddRight(value, false, width) } else {
+                    const unit u64 = 1
+                    const under = (unit << top) - (value - (unit << top))
+                    to.AddRight(under, true, width)
+                }
+            }
+        }
+    }
+}
+
+// Shows the texts that end in a zero.
+fn odTexts(&call base.Call, &out base.Writer, &from joinedFiles, names array.Array<kernel.Block>, plan odPlan) void {
+    var text = kernel.New()
+    var place = plan.skip
+    var left = plan.most
+    var held = kernel.New()
+    while out.Failed == 0 {
+        text.Clear()
+        const most = odPart if left > u64.From(odPart) else usizeOf(left)
+        const got = from.fill(&call, &out, names, &text, most) if most > 0 else 0
+        if got == 0 { break }
+        left -= u64.From(got)
+        for byte in text {
+            place += 1
+            if byte >= 32 && byte < 127 {
+                held.Push(byte)
+                continue
+            }
+            const size = u64.From(len(held))
+            if byte == 0 && size >= plan.least {
+                addPlace(&out.Held, place - 1 - size, plan)
+                if plan.base != 0 || plan.labelled { out.Held.Push(32) }
+                out.Held.Add(held)
+                out.Held.Push(10)
+                out.Pass()
+            }
+            held.Clear()
+        }
+    }
+}

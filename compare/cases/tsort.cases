@@ -1,0 +1,9 @@
+every: printf 'b a\nc b\nd d\n' >a; printf 'a b\nb a\n' >c; printf 'a b\nb c\nc a\nx y\ny x\n' >l
+tsort a; echo $?; tsort c; echo $?; tsort l; echo $?; printf 'a b c\n' | tsort; echo $?; printf '' | tsort; echo $?; printf 'a\n\n\tb c\0d d\n' | tsort; echo $?
+tsort a c; echo $?; tsort none; echo $?; tsort .; echo $?; tsort - <a; echo $?; tsort <&-; echo $?; tsort a >/dev/full; echo $?
+tsort -w a; echo $?; printf 'c a\nb a\na d\na e\n' | tsort; echo $?; printf 'z z\ny y\nm m\n' | tsort; echo $?; printf 'a b\nc d\ne f\nb x\nd x\n' | tsort; echo $?; printf 'é è\nb a\n' | tsort; echo $?; printf 'a c\na b\nb d\nc d\nd a\nd e\n' | tsort; echo $?
+printf '3 1\n2 1\n1 9\n1 8\n10 2\n' | tsort; echo $?; printf 'a a\n' | tsort; echo $?; printf 'b d\nb c\na d\na c\n' | tsort; echo $?; printf 'a b\na b\na b\nb a\n' | tsort; echo $?; printf 'x\0y z\n' | tsort; echo $?; printf 'a b\nb a\nc d\nd c\nb c\n' | tsort; echo $?
+tsort a; echo $?; tsort c; echo $?; tsort l; echo $?; printf 'a b c\n' | tsort; echo $?; printf '' | tsort; echo $?; printf 'a\n\n\tb c\0d d\n' | tsort; echo $?
+tsort a c; echo $?; tsort none; echo $?; tsort .; echo $?; tsort - <a; echo $?; tsort <&-; echo $?; tsort a >/dev/full; echo $?
+tsort -w a; echo $?; printf 'c a\nb a\na d\na e\n' | tsort; echo $?; printf 'z z\ny y\nm m\n' | tsort; echo $?; printf 'a b\nc d\ne f\nb x\nd x\n' | tsort; echo $?; printf 'é è\nb a\n' | tsort; echo $?; printf 'a c\na b\nb d\nc d\nd a\nd e\n' | tsort; echo $?
+printf '3 1\n2 1\n1 9\n1 8\n10 2\n' | tsort; echo $?; printf 'a a\n' | tsort; echo $?; printf 'b d\nb c\na d\na c\n' | tsort; echo $?; printf 'a b\na b\na b\nb a\n' | tsort; echo $?; printf 'x\0y z\n' | tsort; echo $?; printf 'a b\nb a\nc d\nd c\nb c\n' | tsort; echo $?

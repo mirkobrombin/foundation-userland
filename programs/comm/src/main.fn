@@ -1,0 +1,10 @@
+package userland.program.comm
+
+import userland.base
+import userland.text
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("comm")
+    const code = text.Comm(&call, words)
+    base.Finish(&call, code, 1)
+}

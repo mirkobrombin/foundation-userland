@@ -143,32 +143,12 @@ fn grepOptions() array.Array<base.Known> {
     known
 }
 
-// A whole number, or nothing when a text is none. Those that are too large become the largest one.
-fn wholeNumber(text kernel.Block, &below bool) Option<u64> {
-    var at usize = 0
-    while at < len(text) && (text[at] == 32 || text[at] >= 9 && text[at] <= 13) { at += 1 }
-    below = false
-    if at < len(text) && (text[at] == 43 || text[at] == 45) {
-        below = text[at] == 45
-        at += 1
-    }
-    if at == len(text) return .None
-    var value u64 = 0
-    while at < len(text) {
-        if text[at] < 48 || text[at] > 57 return .None
-        if value < 1000000000000000000 { value = value * 10 + u64.From(text[at] - 48) } else { value = noLimit }
-        at += 1
-    }
-    .Some(value)
-}
-
 // Reads a number of lines around a match. False after a message.
 fn contextLines(&call base.Call, text kernel.Block, &lines u64) bool {
-    var below = false
-    match wholeNumber(text, &below) {
-        Some(value): {
-            if !below || value == 0 {
-                lines = value
+    match base.WholeNumber(text) {
+        Some(whole): {
+            if !whole.Below || whole.Value == 0 {
+                lines = whole.Value
                 return true
             }
         }
@@ -312,12 +292,11 @@ fn Grep(&call base.Call, words [String]) i32 {
             120: { wholeLines = true }
             119: { wholeWords = true }
             109: {
-                var below = false
-                const most = wholeNumber(one.Value, &below) else {
+                const most = base.WholeNumber(one.Value) else {
                     call.WarnText("invalid max count")
                     return 2
                 }
-                rules.most = noLimit if below else most
+                rules.most = noLimit if most.Below else most.Value
             }
             104: { named = 1 }
             72: { named = 2 }

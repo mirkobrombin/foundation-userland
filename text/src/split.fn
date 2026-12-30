@@ -1,0 +1,870 @@
+package userland.text
+
+import std.array
+import userland.base
+import userland.kernel
+
+const splitHelp String = " [OPTION]... [FILE [PREFIX]]\nWrites the parts of a file to PREFIXaa, PREFIXab and so on. The usual size is 1000 lines, and the usual PREFIX is x.\nWithout a FILE, or for the name -, it reads the input.\n\n  -a, --suffix-length=N        how many letters the ends of the names have, and not 2\n      --additional-suffix=END  put END behind each name\n  -b, --bytes=SIZE             SIZE bytes for each part\n  -C, --line-bytes=SIZE        as many whole lines as fit in SIZE bytes\n  -d                           numbers for the ends of the names, from 0\n      --numeric-suffixes[=N]   the same, from N\n  -x                           hexadecimal numbers for the ends of the names, from 0\n      --hex-suffixes[=N]       the same, from N\n  -e, --elide-empty-files      with -n: make no empty parts\n      --filter=COMMAND         give each part to the shell COMMAND; the name is in $FILE\n  -l, --lines=N                N lines for each part\n  -n, --number=PARTS           make a number of parts, see below\n  -t, --separator=BYTE         what ends a line, and not a new line; '\\0' stands for a zero byte\n  -u, --unbuffered             with -n r/: write each line at once\n      --verbose                tell the name of each part\n      --help                   show this help\n      --version                show the version\n\nSIZE is a number with one of the letters K, M, G, T, P, E, Z, Y, R, Q for powers of 1024, or KB, MB and so on for\npowers of 1000. PARTS is one of:\n  N       N parts of the same size\n  K/N     write part K of N to the output\n  l/N     N parts without cutting lines\n  l/K/N   write part K of these to the output\n  r/N     one line for each part in turn\n  r/K/N   write part K of these to the output\n"
+
+const addedKey i32 = 300
+const elideKey i32 = 101
+const filterKey i32 = 302
+const splitVerboseKey i32 = 303
+const numericKey i32 = 304
+const hexKey i32 = 305
+const oldLinesKey i32 = 400
+
+const sizeUnits String = "bKkMmGTPEZYRQ"
+
+const byLines i32 = 1
+const byBytes i32 = 2
+const byLineBytes i32 = 3
+const byParts i32 = 4
+const byLineParts i32 = 5
+const byTurns i32 = 6
+
+struct splitPlan {
+    way i32
+    // Lines, bytes or parts.
+    size u64
+    // Which part goes to the output, or 0 for all of them to files.
+    only u64
+    end u8
+    elides bool
+    direct bool
+    verbose bool
+    filter kernel.Block
+    hasFilter bool
+    names partNames
+}
+
+// The names of the parts, one after the other.
+struct partNames {
+    prefix kernel.Block
+    added kernel.Block
+    letters kernel.Block
+    // The place in `letters` of each letter of the end.
+    places array.Array<usize>
+    // Whether the ends grow when there are no more of this length.
+    grows bool
+    started bool
+}
+
+methods partNames {
+    fn next(&self) Option<kernel.Block> {
+        if self.started {
+            var at = len(self.places)
+            while true {
+                if at == 0 return .None
+                at -= 1
+                if self.places[at] + 1 < len(self.letters) {
+                    self.places[at] += 1
+                    break
+                }
+                self.places[at] = 0
+            }
+            // The last letter at the first place says that longer ends follow, so the order of names stays.
+            if self.grows && self.places[0] + 1 == len(self.letters) {
+                const last = self.letters[len(self.letters) - 1]
+                self.prefix.Push(last)
+                const size = len(self.places) + 1
+                self.places.Clear()
+                for index in 0..size { self.places.Push(0) }
+            }
+        }
+        self.started = true
+        var name = self.prefix.Copy()
+        for place in self.places { name.Push(self.letters[place]) }
+        name.Add(self.added)
+        .Some($name)
+    }
+}
+
+fn splitOptions() array.Array<base.Known> {
+    var known = base.NoOptions()
+    known.Push($base.Letter(97, "suffix-length", base.Must))
+    known.Push($base.Long(addedKey, "additional-suffix", base.Must))
+    known.Push($base.Letter(98, "bytes", base.Must))
+    known.Push($base.Letter(108, "lines", base.Must))
+    known.Push($base.Letter(67, "line-bytes", base.Must))
+    known.Push($base.Letter(100, "", base.No))
+    known.Push($base.Long(numericKey, "numeric-suffixes", base.May))
+    known.Push($base.Letter(120, "", base.No))
+    known.Push($base.Long(hexKey, "hex-suffixes", base.May))
+    known.Push($base.Letter(101, "elide-empty-files", base.No))
+    known.Push($base.Long(filterKey, "filter", base.Must))
+    known.Push($base.Letter(110, "number", base.Must))
+    known.Push($base.Letter(116, "separator", base.Must))
+    known.Push($base.Letter(117, "unbuffered", base.No))
+    known.Push($base.Long(splitVerboseKey, "verbose", base.No))
+    var digit u8 = 48
+    while digit < 58 {
+        known.Push($base.Letter(digit, "", base.No))
+        digit += 1
+    }
+    known
+}
+
+// Writes the parts of a file to files of their own.
+fn Split(&call base.Call, words [String]) i32 {
+    var read = base.ReadUsual(words, $splitOptions())
+    var plan = splitPlan {
+        way = 0 size = 1000 only = 0 end = 10 elides = false direct = false verbose = false filter = kernel.New()
+        hasFilter = false names = partNames {
+            prefix = kernel.FromText("x") added = kernel.New() letters = kernel.FromText("abcdefghijklmnopqrstuvwxyz")
+            places = array.New<usize>() grows = true started = false
+        }
+    }
+    var width usize = 0
+    var start = kernel.New()
+    var hasEnd = false
+    var isOld = false
+    var oldWord usize = 0
+    for given in read.Options {
+        const over = base.AnswerTo(&call, given, splitHelp, 1)
+        if over >= 0 return over
+        match given.Key {
+            97: {
+                const amount = base.WholeNumber(given.Value) else {
+                    base.WrongWord(&call, "invalid suffix length: ", given.Value)
+                    return 1
+                }
+                if amount.Below && amount.Value > 0 || amount.Value > 0x7fffffffffffffff {
+                    var text = kernel.FromText("invalid suffix length: ")
+                    text.Add(call.Word(given.Value))
+                    text.AddText(": Value too large for defined data type")
+                    call.Warn(text)
+                    return 1
+                }
+                width = usizeOf(amount.Value)
+            }
+            addedKey: {
+                if kernel.Find(given.Value, 0, len(given.Value), 47) < len(given.Value) {
+                    var text = kernel.FromText("invalid suffix ")
+                    text.Add(call.Word(given.Value))
+                    text.AddText(", contains directory separator")
+                    call.Misused(text)
+                    return 1
+                }
+                plan.names.added = given.Value.Copy()
+            }
+            98: { if !splitSize(&call, given.Value, byBytes, "invalid number of bytes: ", &plan) return 1 }
+            67: { if !splitSize(&call, given.Value, byLineBytes, "invalid number of lines: ", &plan) return 1 }
+            108: { if !splitSize(&call, given.Value, byLines, "invalid number of lines: ", &plan) return 1 }
+            110: { if !splitParts(&call, given.Value, &plan) return 1 }
+            100: { plan.names.letters = kernel.FromText("0123456789") }
+            120: { plan.names.letters = kernel.FromText("0123456789abcdef") }
+            numericKey: {
+                plan.names.letters = kernel.FromText("0123456789")
+                if given.HasValue && !splitStart(&call, given.Value, plan.names.letters, "numerical", &start) return 1
+            }
+            hexKey: {
+                plan.names.letters = kernel.FromText("0123456789abcdef")
+                if given.HasValue && !splitStart(&call, given.Value, plan.names.letters, "hexadecimal", &start) return 1
+            }
+            elideKey: { plan.elides = true }
+            filterKey: {
+                plan.filter = given.Value.Copy()
+                plan.hasFilter = true
+            }
+            116: {
+                const end = separatorOf(&call, given.Value) else { return 1 }
+                if hasEnd && plan.end != end {
+                    call.WarnText("multiple separator characters specified")
+                    return 1
+                }
+                hasEnd = true
+                plan.end = end
+            }
+            117: { plan.direct = true }
+            splitVerboseKey: { plan.verbose = true }
+            _: {
+                // The old form -N: digits that share a word are one number.
+                if plan.way != 0 && !isOld return tooManyWays(&call)
+                if !isOld || oldWord != given.Word { plan.size = 0 }
+                isOld = true
+                oldWord = given.Word
+                plan.way = byLines
+                const digit = u64.From(byteOf(usizeOfKey(given.Key)) - 48)
+                plan.size = 0xffffffffffffffff if plan.size > 1844674407370955160 else plan.size * 10 + digit
+            }
+        }
+        if given.Key == 108 && isOld return tooManyWays(&call)
+    }
+    if plan.way == 0 { plan.way = byLines }
+    if plan.size == 0 {
+        var text = kernel.FromText("invalid number of lines: ")
+        text.Add(call.Word(kernel.FromText("0")))
+        call.Misused(text)
+        return 1
+    }
+    if plan.hasFilter && plan.only > 0 {
+        call.Misused(kernel.FromText("--filter does not process a chunk extracted to stdout"))
+        return 1
+    }
+    if !plan.names.prepare(&call, plan.size if plan.way >= byParts else 0, width, start) return 1
+    if len(read.Names) > 2 {
+        base.ExtraWord(&call, read.Names[2])
+        return 1
+    }
+    const name = read.Names[0].Copy() if !read.Names.IsEmpty() else kernel.FromText("-")
+    if len(read.Names) == 2 { plan.names.prefix = read.Names[1].Copy() }
+    if plan.hasFilter { match call.Apart() {
+            Some(code): { return code }
+            None: {}
+        } }
+    const file = call.OpenInput(name) else code {
+        var text = kernel.FromText("cannot open ")
+        text.Add(call.Named(name) if false else call.Quoted(name))
+        text.AddText(" for reading: ")
+        text.AddText(kernel.Message(code))
+        call.Warn(text)
+        return 1
+    }
+    var facts = kernel.NoFacts()
+    match kernel.About(file) {
+        Ok(found): { facts = found }
+        Err(code): {
+            call.WarnFile(name, code)
+            return 1
+        }
+    }
+    const pipeSignal = kernel.IsIgnored(kernel.BrokenPipe)
+    if plan.hasFilter { discard kernel.SetSignal(kernel.BrokenPipe, kernel.IgnoreSignal) }
+    var run = splitRun {
+        plan = $plan file = file name = name.Copy() input = facts wrong = 0 signal = pipeSignal
+        pieces = array.New<splitPiece>()
+    }
+    const code = run.work(&call)
+    call.CloseInput(file)
+    call.Leave(call.EndLines(code))
+}
+
+fn tooManyWays(&call base.Call) i32 {
+    call.Misused(kernel.FromText("cannot split in more than one way"))
+    1
+}
+
+fn splitSize(&call base.Call, text kernel.Block, way i32, what String, &plan splitPlan) bool {
+    if plan.way != 0 {
+        discard tooManyWays(&call)
+        return false
+    }
+    plan.way = way
+    const amount = base.ReadAmount(text, "" if way == byLines else sizeUnits)
+    if amount.State == base.WrongAmount || amount.Value == 0 {
+        base.WrongWord(&call, what, text)
+        return false
+    }
+    plan.size = amount.Value
+    true
+}
+
+// Reads the value of -n.
+fn splitParts(&call base.Call, text kernel.Block, &plan splitPlan) bool {
+    if plan.way != 0 {
+        discard tooManyWays(&call)
+        return false
+    }
+    plan.way = byParts
+    var at usize = 0
+    while at < len(text) && isBlankByte(text[at]) { at += 1 }
+    if len(text) - at > 1 && text[at + 1] == 47 && (text[at] == 108 || text[at] == 114) {
+        plan.way = byLineParts if text[at] == 108 else byTurns
+        at += 2
+    }
+    const rest = text.Part(at, len(text))
+    const slash = kernel.Find(rest, 0, len(rest), 47)
+    var count = rest.Copy()
+    var first = kernel.New()
+    if slash < len(rest) {
+        first = rest.Part(0, slash)
+        const isNumber = base.ReadAmount(first, "").State != base.WrongAmount
+        if isNumber { count = rest.Part(slash + 1, len(rest)) }
+    }
+    const amount = base.ReadAmount(count, "")
+    if amount.State == base.WrongAmount || amount.Value == 0 {
+        base.WrongWord(&call, "invalid number of chunks: ", count)
+        return false
+    }
+    plan.size = amount.Value
+    if slash == len(rest) return true
+    const chosen = base.ReadAmount(first, "")
+    if chosen.Value == 0 || chosen.Value > plan.size {
+        base.WrongWord(&call, "invalid chunk number: ", first)
+        return false
+    }
+    plan.only = chosen.Value
+    true
+}
+
+fn splitStart(&call base.Call, text kernel.Block, letters kernel.Block, kind String, &start kernel.Block) bool {
+    for byte in text {
+        if kernel.Find(letters, 0, len(letters), byte) < len(letters) { continue }
+        var line = call.Word(text)
+        line.AddText(": invalid start value for " + kind + " suffix")
+        call.Misused(line)
+        return false
+    }
+    var at usize = 0
+    while at + 1 < len(text) && text[at] == 48 { at += 1 }
+    start = text.Part(at, len(text))
+    true
+}
+
+fn separatorOf(&call base.Call, text kernel.Block) Option<u8> {
+    if text.IsEmpty() {
+        call.WarnText("empty record separator")
+        return .None
+    }
+    if len(text) == 1 return .Some(text[0])
+    if text.Same(kernel.FromText("\\0")) return .Some(0)
+    base.WrongWord(&call, "multi-character separator ", text)
+    .None
+}
+
+methods partNames {
+    // Finds how long the ends of the names are, and sets the first of them.
+    fn prepare(&self, &call base.Call, parts u64, given usize, start kernel.Block) bool {
+        const count = u64.From(len(self.letters))
+        self.grows = given == 0 && start.IsEmpty()
+        var width usize = given if given > 0 else 2
+        if parts > 0 {
+            self.grows = false
+            var last = parts - 1
+            // A start below the number of parts moves the last name on.
+            var first u64 = 0
+            for byte in start {
+                const place = u64.From(kernel.Find(self.letters, 0, len(self.letters), byte))
+                first = first * count + place if first < 0xffffffffffffff else first
+            }
+            if first < parts && last < 0xffffffffffffffff - first { last += first }
+            var needed usize = 1
+            while last >= count {
+                last = last / count
+                needed += 1
+            }
+            if given > 0 && given < needed {
+                var text = kernel.FromText("the suffix length needs to be at least ")
+                text.AddNumber(u64.From(needed), 0)
+                call.Warn(text)
+                return false
+            }
+            if needed > width { width = needed }
+        }
+        if len(start) > width {
+            call.Misused(kernel.FromText("numerical suffix start value is too large for the suffix length"))
+            return false
+        }
+        for index in 0..width - len(start) { self.places.Push(0) }
+        for byte in start { self.places.Push(kernel.Find(self.letters, 0, len(self.letters), byte)) }
+        true
+    }
+}
+
+// A part that is being written.
+struct splitPiece {
+    file i32
+    name kernel.Block
+    process i32
+    held kernel.Block
+    // Whether the file was made. With -e that waits for the first byte.
+    made bool
+    // The reader of a filter went away, and wants no more.
+    closed bool
+}
+
+struct splitRun {
+    plan splitPlan
+    file i32
+    name kernel.Block
+    input kernel.Facts
+    // The exit code when it was wrong, or 0.
+    wrong i32
+    // Whether the signal of a pipe without a reader was ignored before.
+    signal bool
+    pieces array.Array<splitPiece>
+}
+
+const splitPart usize = 262144
+
+methods splitRun {
+    fn work(&self, &call base.Call) i32 {
+        match self.plan.way {
+            byLines: { self.lines(&call) }
+            byBytes: { self.bytes(&call) }
+            byLineBytes: { self.lineBytes(&call) }
+            byTurns: { self.turns(&call) }
+            _: { self.parts(&call) }
+        }
+        self.wrong
+    }
+
+    fn fails(&self, &call base.Call, name kernel.Block, code i32) void {
+        call.WarnFile(name, code)
+        self.wrong = 1
+    }
+
+    fn failsInput(&self, &call base.Call, code i32) void {
+        call.WarnFile(self.name, code)
+        self.wrong = 1
+    }
+
+    // Opens the next part. False after a message.
+    fn open(&self, &call base.Call, &one splitPiece) bool {
+        const name = self.plan.names.next() else {
+            call.WarnText("output file suffixes exhausted")
+            self.wrong = 1
+            return false
+        }
+        one.name = $name
+        one.made = true
+        if self.plan.hasFilter return self.start(&call, &one)
+        if self.plan.verbose {
+            var line = kernel.FromText("creating file ")
+            line.Add(call.Quoted(one.name))
+            call.Line(line)
+        }
+        const file = kernel.Open(call.Folder, one.name, kernel.WriteOnly | kernel.Create | kernel.CloseOnRun, kernel.PlainRights) else code {
+            self.fails(&call, one.name, code)
+            return false
+        }
+        one.file = file
+        const facts = kernel.About(file) else code {
+            self.fails(&call, one.name, code)
+            return false
+        }
+        if facts.SameFile(self.input) {
+            var line = call.Quoted(one.name)
+            line.AddText(" would overwrite input; aborting")
+            call.Warn(line)
+            self.wrong = 1
+            return false
+        }
+        if facts.IsFile() && facts.Size > 0 { discard kernel.SetSize(file, 0) }
+        true
+    }
+
+    // Starts the command of --filter with a pipe as its input.
+    fn start(&self, &call base.Call, &one splitPiece) bool {
+        if self.plan.verbose {
+            var line = kernel.FromText("executing with FILE=")
+            line.Add(call.Named(one.name))
+            call.Line(line)
+        }
+        const ends = kernel.MakePipe() else code {
+            call.WarnCode("failed to create pipe", code)
+            self.wrong = 1
+            return false
+        }
+        const process = kernel.Fork() else code {
+            call.WarnCode("fork system call failed", code)
+            self.wrong = 1
+            return false
+        }
+        if process == 0 {
+            if !self.signal { discard kernel.SetSignal(kernel.BrokenPipe, kernel.UsualSignal) }
+            discard kernel.Duplicate(ends.From, 0)
+            var shell = kernel.VariableBytes("SHELL")
+            if shell.IsEmpty() { shell = kernel.FromText("/bin/sh") }
+            var words = array.New<kernel.Block>()
+            words.Push($shell.Part(kernel.FindLast(shell, 0, len(shell), 47) + 1 if kernel.Find(shell, 0, len(shell), 47) < len(shell) else 0, len(shell)))
+            words.Push($kernel.FromText("-c"))
+            words.Push($self.plan.filter.Copy())
+            var variables = array.New<kernel.Block>()
+            var mine = kernel.FromText("FILE=")
+            for variable in kernel.Environment() {
+                if len(variable) >= 5 && kernel.Compare(variable, 0, 5, mine, 0, 5) == 0 { continue }
+                variables.Push($variable.Copy())
+            }
+            mine.Add(one.name)
+            variables.Push($mine)
+            const code = kernel.Execute(shell, words, variables)
+            var text = kernel.FromText("failed to run command: \"")
+            text.Add(shell)
+            text.AddText(" -c ")
+            text.Add(self.plan.filter)
+            text.AddText("\": ")
+            text.AddText(kernel.Message(code))
+            call.Warn(text)
+            kernel.Exit(1)
+        }
+        discard kernel.Close(ends.From)
+        one.file = ends.To
+        one.process = process
+        true
+    }
+
+    // Ends a part. False after a message.
+    fn close(&self, &call base.Call, &one splitPiece) bool {
+        if !one.made return true
+        one.made = false
+        match kernel.Close(one.file) {
+            Ok: {}
+            Err(code): {
+                self.fails(&call, one.name, code)
+                return false
+            }
+        }
+        if one.process == 0 return true
+        const ending = kernel.WaitFor(one.process)
+        one.process = 0
+        if ending.Signal == kernel.BrokenPipe || ending.Signal == 0 && ending.Code == 0 return true
+        var text = kernel.FromText("with FILE=")
+        text.Add(one.name)
+        text.AddText(", exit " if ending.Signal == 0 else ", signal ")
+        if ending.Signal == 0 {
+            const code = u64.From(ending.Code) else 0
+            text.AddNumber(code, 0)
+        } else {
+            text.Add(base.SignalName(ending.Signal))
+        }
+        text.AddText(" from command: ")
+        text.Add(self.plan.filter)
+        call.Warn(text)
+        self.wrong = ending.Code if ending.Signal == 0 else 128 + ending.Signal
+        false
+    }
+
+    // Writes bytes to a part, and makes it when it is not there. False after a message.
+    fn put(&self, &call base.Call, &one splitPiece, text kernel.Block, from usize, to usize) bool {
+        if !one.made && !self.open(&call, &one) return false
+        if one.closed || from == to return true
+        match kernel.Write(one.file, text, from, to) {
+            Ok: {}
+            Err(code): {
+                if one.process > 0 && code == brokenPipe {
+                    one.closed = true
+                    return true
+                }
+                self.fails(&call, one.name, code)
+                return false
+            }
+        }
+        true
+    }
+
+    // Reads the next bytes. 0 at the end, or after a message.
+    fn more(&self, &call base.Call, &text kernel.Block, most usize) usize {
+        const size = kernel.Read(self.file, &text, most) else code {
+            self.failsInput(&call, code)
+            return 0
+        }
+        size
+    }
+
+    fn lines(&self, &call base.Call) void {
+        var text = kernel.New()
+        var one = newPiece()
+        var left = self.plan.size
+        while true {
+            text.Clear()
+            const size = self.more(&call, &text, splitPart)
+            if size == 0 { break }
+            var at usize = 0
+            while at < size {
+                const end = afterLines(text, at, size, self.plan.end, &left)
+                if !self.put(&call, &one, text, at, end) return
+                at = end
+                if left == 0 {
+                    if !self.close(&call, &one) return
+                    one.closed = false
+                    left = self.plan.size
+                }
+            }
+        }
+        if self.wrong == 0 { discard self.close(&call, &one) }
+    }
+
+    fn bytes(&self, &call base.Call) void {
+        var text = kernel.New()
+        var one = newPiece()
+        var left = self.plan.size
+        // Between two files the system can copy without passing the bytes to this program.
+        var inside = !self.plan.hasFilter && self.input.IsFile() && self.input.Size > 0 && self.plan.size >= 65536
+        while true {
+            if inside {
+                if !self.hasMore() { break }
+                if !one.made && !self.open(&call, &one) return
+                const most = usizeOf(left) if left < 0x40000000 else 0x40000000
+                match kernel.CopyRange(one.file, self.file, most) {
+                    Ok(size): { if size > 0 { left -= u64.From(size) } else { inside = false } }
+                    Err(_): { inside = false }
+                }
+            } else {
+                text.Clear()
+                const size = self.more(&call, &text, splitPart)
+                if size == 0 { break }
+                var at usize = 0
+                while at < size {
+                    const rest = size - at
+                    const some = usizeOf(left) if left < u64.From(rest) else rest
+                    if !self.put(&call, &one, text, at, at + some) return
+                    at += some
+                    left -= u64.From(some)
+                    if left == 0 {
+                        if !self.close(&call, &one) return
+                        one.closed = false
+                        left = self.plan.size
+                    }
+                }
+            }
+            if left == 0 {
+                if !self.close(&call, &one) return
+                left = self.plan.size
+            }
+        }
+        if self.wrong == 0 { discard self.close(&call, &one) }
+    }
+
+    fn hasMore(self) bool {
+        const place = kernel.Seek(self.file, 0, kernel.FromNow) else { return true }
+        const facts = kernel.About(self.file) else { return true }
+        const size = u64.From(facts.Size)
+        place < size
+    }
+
+    // Each part has as many whole lines as fit. A longer line is cut.
+    fn lineBytes(&self, &call base.Call) void {
+        const size = usizeOf(self.plan.size) if self.plan.size < 0x7fffffffffff else 0x7fffffffffff
+        const step = size if size > splitPart else splitPart
+        var text = kernel.New()
+        var at usize = 0
+        var ended = false
+        while true {
+            while !ended && len(text) - at < size {
+                if at > 0 {
+                    text.DropFirst(at)
+                    at = 0
+                }
+                const most = splitPart if step > splitPart else step
+                if self.more(&call, &text, most) == 0 { ended = true }
+            }
+            if self.wrong != 0 || at == len(text) return
+            var end = len(text)
+            // A last line that nothing ends takes one byte more than it has, as in GNU.
+            const open = end - at == size && text[end - 1] != self.plan.end
+            if end - at > size || open {
+                end = at + size
+                const last = kernel.FindLast(text, at, end, self.plan.end)
+                if last < end { end = last + 1 }
+            }
+            var one = newPiece()
+            if !self.put(&call, &one, text, at, end) || !self.close(&call, &one) return
+            at = end
+        }
+    }
+
+    // Gives one line to each part in turn.
+    fn turns(&self, &call base.Call) void {
+        const count = usizeOf(self.plan.size)
+        const most = kernel.MostFiles()
+        const few = self.plan.hasFilter || u64.From(count) + 16 < most
+        var names = array.New<kernel.Block>()
+        if self.plan.only == 0 {
+            for index in 0..count {
+                var one = newPiece()
+                if !self.plan.elides {
+                    if !self.open(&call, &one) return
+                    if !few { discard kernel.Close(one.file) }
+                }
+                self.pieces.Push($one)
+            }
+        }
+        var out = base.NewWriter(call.Out)
+        var from = newFeed(self.file, self.plan.end)
+        var turn usize = 0
+        const only = usizeOf(self.plan.only)
+        while true {
+            const one = from.next() else { break }
+            const end = one.to + 1 if one.whole else one.to
+            if only > 0 {
+                if turn + 1 == only {
+                    out.Held.AddPart(from.text, one.from, end)
+                    if self.plan.direct { out.Flush() } else { out.Pass() }
+                    if out.Failed != 0 { break }
+                }
+            } else {
+                self.pieces[turn].held.AddPart(from.text, one.from, end)
+                if self.plan.direct || len(self.pieces[turn].held) >= 65536 { if !self.pass(&call, turn, few) return }
+            }
+            turn += 1
+            if turn == count { turn = 0 }
+        }
+        if from.failed != 0 {
+            self.failsInput(&call, from.failed)
+            return
+        }
+        if only > 0 {
+            self.wrong = base.Ended(&call, &out)
+            return
+        }
+        for index in 0..count {
+            if !self.pass(&call, index, few) return
+            if few {
+                var one = replace self.pieces[index] with newPiece()
+                if !self.close(&call, &one) return
+            }
+        }
+    }
+
+    // Writes what a part holds. With more parts than files that can be open, the file is opened each time.
+    fn pass(&self, &call base.Call, index usize, few bool) bool {
+        var one = replace self.pieces[index] with newPiece()
+        var fine = true
+        if !one.held.IsEmpty() {
+            const isNew = !one.made
+            const held = replace one.held with kernel.New()
+            if !few && !isNew {
+                const file = kernel.Open(call.Folder, one.name, kernel.WriteOnly | kernel.Append, 0) else code {
+                    self.fails(&call, one.name, code)
+                    return false
+                }
+                one.file = file
+            }
+            fine = self.put(&call, &one, held, 0, len(held))
+            if !few { discard kernel.Close(one.file) }
+        }
+        self.pieces[index] = $one
+        fine
+    }
+
+    // Makes a number of parts of the same size, with or without cutting lines.
+    fn parts(&self, &call base.Call) void {
+        var start u64 = 0
+        var size u64 = 0
+        const place = kernel.Seek(self.file, 0, kernel.FromNow) else 0xffffffffffffffff
+        const known = u64.From(self.input.Size)
+        if self.input.IsFolder() {
+            var text = call.Named(self.name)
+            text.AddText(": cannot determine file size: Is a directory")
+            call.Warn(text)
+            self.wrong = 1
+            return
+        }
+        if place != 0xffffffffffffffff && self.input.IsFile() && known > 0 {
+            start = place
+            size = known - place if known > place else 0
+        } else {
+            // The size of a pipe shows only at its end, so all of it is kept in a file without a name.
+            var folder = kernel.VariableBytes("TMPDIR")
+            if folder.IsEmpty() { folder = kernel.FromText("/tmp") }
+            const spare = kernel.Spare(folder) else code {
+                self.fails(&call, folder, code)
+                return
+            }
+            var text = kernel.New()
+            while true {
+                text.Clear()
+                const count = self.more(&call, &text, splitPart)
+                if count == 0 { break }
+                size += u64.From(count)
+                match kernel.Write(spare, text, 0, count) {
+                    Ok: {}
+                    Err(code): {
+                        self.fails(&call, folder, code)
+                        return
+                    }
+                }
+            }
+            if self.wrong != 0 return
+            self.file = spare
+        }
+        const each = size / self.plan.size
+        const longer = size % self.plan.size
+        var from u64 = 0
+        var index u64 = 0
+        while index < self.plan.size {
+            // The first parts are one byte longer when it does not come out even.
+            const more = index + 1 if index + 1 < longer else longer
+            const end = each * (index + 1) + more
+            index += 1
+            var to = end if end > from else from
+            if self.plan.way == byLineParts && end > from && end < size { to = self.lineEnd(start, end - 1, size) }
+            if self.plan.only > 0 {
+                if index < self.plan.only {
+                    from = to
+                    continue
+                }
+                var out = newPiece()
+                out.made = true
+                out.file = call.Out
+                out.name = kernel.FromText("write error")
+                discard self.copy(&call, &out, start + from, to - from)
+                return
+            }
+            if self.plan.elides && to == from { continue }
+            var one = newPiece()
+            if !self.open(&call, &one) || !self.copy(&call, &one, start + from, to - from) || !self.close(&call, &one) return
+            from = to
+        }
+    }
+
+    // Where the line ends that has the byte at a place.
+    fn lineEnd(self, start u64, place u64, size u64) u64 {
+        var text = kernel.New()
+        var at = place
+        while at < size {
+            text.Clear()
+            const count = kernel.ReadAt(self.file, &text, 65536, start + at) else 0
+            if count == 0 return size
+            const found = kernel.Find(text, 0, count, self.plan.end)
+            if found < count return at + u64.From(found) + 1
+            at += u64.From(count)
+        }
+        size
+    }
+
+    fn copy(&self, &call base.Call, &one splitPiece, from u64, size u64) bool {
+        var left = size
+        var at = from
+        if size >= 65536 && !self.plan.hasFilter && self.plan.only == 0 {
+            discard kernel.SeekTo(self.file, from, kernel.FromStart)
+            while left > 0 {
+                const most = usizeOf(left) if left < 0x40000000 else 0x40000000
+                const count = kernel.CopyRange(one.file, self.file, most) else 0
+                if count == 0 { break }
+                left -= u64.From(count)
+                at += u64.From(count)
+            }
+        }
+        var text = kernel.New()
+        while left > 0 {
+            text.Clear()
+            const most = usizeOf(left) if left < u64.From(splitPart) else splitPart
+            const count = kernel.ReadAt(self.file, &text, most, at) else code {
+                self.failsInput(&call, code)
+                return false
+            }
+            if count == 0 return true
+            if !self.put(&call, &one, text, 0, count) return false
+            left -= u64.From(count)
+            at += u64.From(count)
+        }
+        true
+    }
+}
+
+const brokenPipe i32 = 32
+
+fn newPiece() splitPiece { splitPiece { file = -1 name = kernel.New() process = 0 held = kernel.New() made = false closed = false } }
+
+// The place behind the next lines, up to `left` of them, which goes down by those that were found.
+fn afterLines(text kernel.Block, from usize, to usize, end u8, &left u64) usize {
+    var at = from
+    while at < to {
+        const stop = to if to - at < 4096 else at + 4096
+        const count = kernel.Count(text, at, stop, end)
+        if count < left {
+            left -= count
+            at = stop
+            continue
+        }
+        while left > 0 {
+            at = kernel.Find(text, at, stop, end) + 1
+            left -= 1
+        }
+        return at
+    }
+    to
+}

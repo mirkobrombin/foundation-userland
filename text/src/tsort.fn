@@ -1,0 +1,278 @@
+package userland.text
+
+import std.array
+import userland.base
+import userland.kernel
+
+const tsortHelp String = " [OPTION] [FILE]\nReads pairs of words and writes all of them in an order in which the first word of each pair comes before the\nsecond. Without a FILE, or for the name -, it reads the input.\n\n      --help       show this help\n      --version    show the version\n"
+
+const noWord usize = 0xffffffffffffffff
+
+struct sorted {
+    from usize
+    to usize
+    // How many pairs have this word as the second and wait for their first.
+    waits usize
+    // The last of the pairs that have this word as the first.
+    pair usize
+    // The word that comes behind this one in the line of words that are ready.
+    next usize
+    done bool
+}
+
+struct sortedPair {
+    first usize
+    second usize
+    // The pair with the same first word that was read before.
+    before usize
+    gone bool
+}
+
+struct sortedWords {
+    text kernel.Block
+    all array.Array<sorted>
+    pairs array.Array<sortedPair>
+    // Places of words by their hash. The number is one more than the place, and 0 is empty.
+    table array.Array<usize>
+}
+
+methods sortedWords {
+    fn hashOf(self, from usize, to usize) usize {
+        var hash u32 = 2166136261
+        for at in from..to {
+            const mixed = u64.From(hash ^ u32.From(self.text[at])) * 16777619
+            const low = u32.From(mixed & 0xffffffff) else 0
+            hash = low
+        }
+        usize.From(hash ^ hash >> 15)
+    }
+
+    // The place of a word, which is added when it is new.
+    fn placeOf(&self, from usize, to usize) usize {
+        if len(self.all) * 2 >= len(self.table) { self.grow() }
+        const mask = len(self.table) - 1
+        var at = self.hashOf(from, to) & mask
+        while self.table[at] != 0 {
+            const found = self.table[at] - 1
+            if kernel.Compare(self.text, from, to, self.text, self.all[found].from, self.all[found].to) == 0 return found
+            at = at + 1 & mask
+        }
+        const place = len(self.all)
+        self.all.Push(sorted { from = from to = to waits = 0 pair = noWord next = noWord done = false })
+        self.table[at] = place + 1
+        place
+    }
+
+    fn grow(&self) void {
+        const size = len(self.table) * 2 if len(self.table) > 0 else 1024
+        var table = array.New<usize>()
+        for index in 0..size { table.Push(0) }
+        for place in 0..len(self.all) {
+            var at = self.hashOf(self.all[place].from, self.all[place].to) & size - 1
+            while table[at] != 0 { at = at + 1 & size - 1 }
+            table[at] = place + 1
+        }
+        self.table = $table
+    }
+
+    fn write(self, &out kernel.Block, place usize) void {
+        // A zero byte ends a word for those who read it.
+        const word = self.all[place]
+        out.AddPart(self.text, word.from, kernel.Find(self.text, word.from, word.to, 0))
+        out.Push(10)
+    }
+}
+
+// Writes words in an order that keeps to all pairs.
+fn Tsort(&call base.Call, words [String]) i32 {
+    var read = base.ReadUsual(words, $base.NoOptions())
+    for given in read.Options {
+        const over = base.AnswerTo(&call, given, tsortHelp, 1)
+        if over >= 0 return over
+    }
+    if len(read.Names) > 1 {
+        base.ExtraWord(&call, read.Names[1])
+        return 1
+    }
+    if read.Names.IsEmpty() { read.Names.Push($kernel.FromText("-")) }
+    const name = read.Names[0].Copy()
+    const file = call.OpenInput(name) else code {
+        call.WarnFile(name, code)
+        return 1
+    }
+    var held = sortedWords { text = kernel.New() all = array.New<sorted>() pairs = array.New<sortedPair>() table = array.New<usize>() }
+    while true {
+        const size = kernel.Read(file, &held.text, 262144) else code {
+            var text = call.Named(name)
+            text.AddText(": read error: ")
+            text.AddText(kernel.Message(code))
+            call.Warn(text)
+            return 1
+        }
+        if size == 0 { break }
+    }
+    call.CloseInput(file)
+    var at usize = 0
+    var first = noWord
+    while true {
+        while at < len(held.text) && isBetween(held.text[at]) { at += 1 }
+        if at == len(held.text) { break }
+        const from = at
+        while at < len(held.text) && !isBetween(held.text[at]) { at += 1 }
+        const place = held.placeOf(from, kernel.Find(held.text, from, at, 0))
+        if first == noWord {
+            first = place
+            continue
+        }
+        if first != place {
+            held.pairs.Push(sortedPair { first = first second = place before = held.all[first].pair gone = false })
+            held.all[first].pair = len(held.pairs) - 1
+            held.all[place].waits += 1
+        }
+        first = noWord
+    }
+    if first != noWord {
+        var text = call.Named(name)
+        text.AddText(": input contains an odd number of tokens")
+        call.Warn(text)
+        return 1
+    }
+    var out = base.NewWriter(call.Out)
+    const loops = order(&call, &out, &held, name)
+    const code = base.Ended(&call, &out)
+    1 if loops || code != 0 else 0
+}
+
+fn isBetween(byte u8) bool { byte == 32 || byte == 9 || byte == 10 }
+
+// Writes the words. True when the pairs went round in a loop.
+fn order(&call base.Call, &out base.Writer, &held sortedWords, name kernel.Block) bool {
+    // The words by name, since the ones that are ready at the same time come in that order.
+    var entries = array.New<kernel.Entry>()
+    for place in 0..len(held.all) {
+        const word = held.all[place]
+        const size = u32.From(word.to - word.from) else { panic("word too long") }
+        const line = u32.From(place) else { panic("too many words") }
+        entries.Push(kernel.Entry { Head = 0 At = word.from Size = size Line = line })
+    }
+    kernel.Order(&entries, held.text, 1)
+    var places = array.New<usize>()
+    for entry in entries { places.Push(usize.From(entry.Line)) }
+    var search = loopSearch { reasons = array.New<reason>() last = array.New<usize>() seen = array.New<usize>() }
+    var left = len(places)
+    var loops = false
+    var start usize = 0
+    while left > 0 {
+        var head = noWord
+        var tail = noWord
+        while start < len(places) && held.all[places[start]].done { start += 1 }
+        for index in start..len(places) {
+            const place = places[index]
+            if held.all[place].waits > 0 || held.all[place].done { continue }
+            if head == noWord { head = place } else { held.all[tail].next = place }
+            tail = place
+        }
+        while head != noWord {
+            const word = head
+            held.write(&out.Held, word)
+            out.Pass()
+            held.all[word].done = true
+            left -= 1
+            var pair = held.all[word].pair
+            while pair != noWord {
+                if !held.pairs[pair].gone {
+                    const second = held.pairs[pair].second
+                    held.all[second].waits -= 1
+                    if held.all[second].waits == 0 {
+                        held.all[tail].next = second
+                        tail = second
+                    }
+                }
+                pair = held.pairs[pair].before
+            }
+            head = held.all[word].next
+        }
+        if left == 0 || out.Failed != 0 return loops
+        loops = true
+        out.Flush()
+        var text = call.Named(name)
+        text.AddText(": input contains a loop:")
+        call.Warn(text)
+        search.breakLoop(&call, &held, places, start)
+    }
+    loops
+}
+
+// A pair seen from its second word.
+struct reason {
+    pair usize
+    before usize
+}
+
+struct loopSearch {
+    reasons array.Array<reason>
+    // For each word, the last of the reasons why it waits.
+    last array.Array<usize>
+    // For each word, how many steps the search had made when it came here, or 0.
+    seen array.Array<usize>
+}
+
+methods loopSearch {
+    // Lists for each word the pairs that it waits for, the first words of these in the order of their names.
+    fn prepare(&self, held sortedWords, places array.Array<usize>) void {
+        for place in 0..len(held.all) {
+            self.last.Push(noWord)
+            self.seen.Push(0)
+        }
+        var at = len(places)
+        while at > 0 {
+            at -= 1
+            var pair = held.all[places[at]].pair
+            while pair != noWord {
+                const second = held.pairs[pair].second
+                self.reasons.Push(reason { pair = pair before = self.last[second] })
+                self.last[second] = len(self.reasons) - 1
+                pair = held.pairs[pair].before
+            }
+        }
+    }
+
+    // Goes from the first word that waits to one that it waits for, and so on, until it meets a word again.
+    // Tells the words of this loop and takes away the pair that closes it.
+    fn breakLoop(&self, &call base.Call, &held sortedWords, places array.Array<usize>, start usize) void {
+        if self.last.IsEmpty() { self.prepare(held, places) }
+        var word = noWord
+        for index in start..len(places) {
+            const place = places[index]
+            if !held.all[place].done && held.all[place].waits > 0 {
+                word = place
+                break
+            }
+        }
+        var path = array.New<usize>()
+        while self.seen[word] == 0 {
+            var at = self.last[word]
+            while held.pairs[self.reasons[at].pair].gone || held.all[held.pairs[self.reasons[at].pair].first].done {
+                at = self.reasons[at].before
+            }
+            self.last[word] = at
+            path.Push(self.reasons[at].pair)
+            self.seen[word] = len(path)
+            word = held.pairs[self.reasons[at].pair].first
+        }
+        // The path went backwards, so the loop is told from its end.
+        const from = self.seen[word] - 1
+        var at = len(path)
+        while at > from {
+            at -= 1
+            var text = kernel.New()
+            const one = held.all[held.pairs[path[at]].first]
+            text.AddPart(held.text, one.from, one.to)
+            call.Warn(text)
+        }
+        const closing = path[from]
+        held.pairs[closing].gone = true
+        held.all[held.pairs[closing].second].waits -= 1
+        for pair in path { self.seen[held.pairs[pair].second] = 0 }
+    }
+}

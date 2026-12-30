@@ -1,0 +1,10 @@
+package userland.program.seq
+
+import userland.base
+import userland.core
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("seq")
+    const code = core.Seq(&call, words)
+    base.Finish(&call, code, 1)
+}

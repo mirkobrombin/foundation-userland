@@ -1,0 +1,68 @@
+package userland.text
+
+import userland.base
+import userland.kernel
+
+const feedPart usize = 65536
+
+// A file that is read line by line. The bytes of a line stay where they are until the next line is asked for.
+struct feed {
+    file i32
+    text kernel.Block
+    at usize
+    ended bool
+    // The number of the error that stopped the reading, or 0.
+    failed i32
+    // The byte that ends a line.
+    end u8
+}
+
+// A line without the byte that ends it.
+struct line {
+    from usize
+    to usize
+    // The byte that ends it was there.
+    whole bool
+}
+
+fn newFeed(file i32, end u8) feed { feed { file = file text = kernel.New() at = 0 ended = false failed = 0 end = end } }
+
+methods feed {
+    // Reads more bytes behind the ones that are left. False when there are no more.
+    fn more(&self) bool {
+        if self.ended return false
+        if self.at > 0 {
+            self.text.DropFirst(self.at)
+            self.at = 0
+        }
+        const size = kernel.Read(self.file, &self.text, feedPart) else code {
+            self.failed = code
+            0
+        }
+        if size == 0 { self.ended = true }
+        size > 0
+    }
+
+    fn next(&self) Option<line> {
+        var seen = self.at
+        while true {
+            const count = len(self.text)
+            const stop = kernel.Find(self.text, seen, count, self.end)
+            if stop < count {
+                const from = self.at
+                self.at = stop + 1
+                return .Some(line { from = from to = stop whole = true })
+            }
+            const held = count - self.at
+            if !self.more() {
+                const from = self.at
+                const to = len(self.text)
+                self.at = to
+                if from == to return .None
+                return .Some(line { from = from to = to whole = false })
+            }
+            seen = self.at + held
+        }
+        .None
+    }
+}

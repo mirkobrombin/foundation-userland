@@ -115,7 +115,7 @@ def same(sets, folder, line, language, together, any_order=False):
             seen = [turn(programs, 60) for programs in sets]
     # Debian added this warning to the program of GNU.
     note = rb"\S+: warning: behavior of -n is non-portable[^\n]*\n"
-    seen = [(one[0],) + tuple(part and re.sub(note, b"", part) for part in one[1:3]) + one[3:] for one in seen]
+    seen = [(one[0],) + tuple(re.sub(note, b"", part) if b"non-portable" in (part or b"") else part for part in one[1:3]) + one[3:] for one in seen]
     # What is copied before a folder meets itself depends on the numbers that its files got.
     if b"into itself" in (seen[0][1] if together else seen[0][2]):
         seen = [(one[0], b"", b"" if together else one[2], []) for one in seen]

@@ -1,0 +1,733 @@
+package userland.text
+
+import std.array
+import userland.base
+import userland.kernel
+import userland.numbers
+
+const numfmtHelp String = " [OPTION]... [NUMBER]...\nWrites each NUMBER, or those in the lines of the input, for people or for programs.\n\n      --debug              tell what is odd about the options and the numbers\n  -d, --delimiter=BYTE     what stands between fields, and not blanks\n      --field=FIELDS       work on these fields, and not on the first one; as with cut\n      --format=FORMAT      write a number as printf does, such as %8.2f\n      --from=UNIT          read numbers with these units\n      --from-unit=N        what a number without a unit counts, and not 1\n      --grouping           write signs between thousands, as the language wants them\n      --header[=N]         write the first N lines as they are; 1 when N is missing\n      --invalid=MODE       what to do with text that is no number: abort, fail, warn or ignore\n      --padding=N          write at least N columns, with blanks before, or behind when N is below 0\n      --round=METHOD       how to round: up, down, from-zero, towards-zero or nearest\n      --suffix=TEXT        write TEXT behind numbers, and take it when one is read\n      --to=UNIT            write numbers with these units\n      --to-unit=N          what one counts in the output, and not 1\n  -z, --zero-terminated    lines end in a zero byte, not in a new line\n      --help               show this help\n      --version            show the version\n\nUNIT is one of:\n  none   no units\n  si     1K is 1000, 1M is 1000000 and so on\n  iec    1K is 1024, 1M is 1048576 and so on\n  iec-i  1Ki is 1024, 1Mi is 1048576 and so on\n  auto   1K is 1000 and 1Ki is 1024; only for --from\nNumbers are rounded away from zero. The first text that is no number ends the command with the exit code 2.\nWith --invalid=fail the code is the same, but the work goes on. With warn and ignore it is 0.\n"
+
+const numDebugKey i32 = 310
+const numFieldKey i32 = 311
+const numFormatKey i32 = 312
+const numFromKey i32 = 313
+const numFromUnitKey i32 = 314
+const numGroupKey i32 = 315
+const numHeaderKey i32 = 316
+const numInvalidKey i32 = 317
+const numPaddingKey i32 = 318
+const numRoundKey i32 = 319
+const numSuffixKey i32 = 320
+const numToKey i32 = 321
+const numToUnitKey i32 = 322
+
+const noUnits i32 = 0
+const autoUnits i32 = 1
+const siUnits i32 = 2
+const iecUnits i32 = 3
+const iecMarkedUnits i32 = 4
+
+const stopAtWrong i32 = 0
+const failAtWrong i32 = 1
+const warnAtWrong i32 = 2
+const passWrong i32 = 3
+
+// So many digits fit into a number that is counted exactly enough.
+const mostPlaces usize = 18
+
+struct numPlan {
+    from i32
+    to i32
+    fromUnit u64
+    toUnit u64
+    round i32
+    invalid i32
+    // Of the output, or 0. Left says that the blanks stand behind.
+    width usize
+    left bool
+    // For the digits alone, which are filled with zeros.
+    zeroWidth usize
+    hasPlaces bool
+    places usize
+    grouped bool
+    debug bool
+    // Between fields, or blanks when `hasMark` is false.
+    hasMark bool
+    mark u8
+    end u8
+    header u64
+    parts array.Array<stretch>
+    suffix kernel.Block
+    before kernel.Block
+    behind kernel.Block
+    signs kernel.Signs
+}
+
+// Writes numbers for people, and reads them.
+fn Numfmt(&call base.Call, words [String]) i32 {
+    var known = base.NoOptions()
+    known.Push($base.Letter(100, "delimiter", base.Must))
+    known.Push($base.Letter(122, "zero-terminated", base.No))
+    known.Push($base.Long(numDebugKey, "debug", base.No))
+    known.Push($base.Long(numFieldKey, "field", base.Must))
+    known.Push($base.Long(numFormatKey, "format", base.Must))
+    known.Push($base.Long(numFromKey, "from", base.Must))
+    known.Push($base.Long(numFromUnitKey, "from-unit", base.Must))
+    known.Push($base.Long(numGroupKey, "grouping", base.No))
+    known.Push($base.Long(numHeaderKey, "header", base.May))
+    known.Push($base.Long(numInvalidKey, "invalid", base.Must))
+    known.Push($base.Long(numPaddingKey, "padding", base.Must))
+    known.Push($base.Long(numRoundKey, "round", base.Must))
+    known.Push($base.Long(numSuffixKey, "suffix", base.Must))
+    known.Push($base.Long(numToKey, "to", base.Must))
+    known.Push($base.Long(numToUnitKey, "to-unit", base.Must))
+    var read = base.ReadUsual(words, $known)
+    var plan = numPlan {
+        from = noUnits to = noUnits fromUnit = 1 toUnit = 1 round = numbers.RoundAway invalid = stopAtWrong width = 0 left = false
+        zeroWidth = 0 hasPlaces = false places = 0 grouped = false debug = false hasMark = false mark = 0 end = 10 header = 0
+        parts = array.New<stretch>() suffix = kernel.New() before = kernel.New() behind = kernel.New() signs = kernel.PlainSigns()
+    }
+    var format = kernel.New()
+    var hasFormat = false
+    for given in read.Options {
+        const over = base.AnswerTo(&call, given, numfmtHelp, 1)
+        if over >= 0 return over
+        match given.Key {
+            100: {
+                if len(given.Value) > 1 {
+                    call.WarnText("the delimiter must be a single character")
+                    return 1
+                }
+                plan.hasMark = true
+                plan.mark = 0 if given.Value.IsEmpty() else given.Value[0]
+            }
+            122: { plan.end = 0 }
+            numDebugKey: { plan.debug = true }
+            numFieldKey: {
+                if !plan.parts.IsEmpty() {
+                    call.WarnText("multiple field specifications")
+                    return 1
+                }
+                var parts = array.New<stretch>()
+                if len(given.Value) == 1 && given.Value[0] == 45 {
+                    parts.Push(stretch { from = 1 to = farthest })
+                } else {
+                    if !readParts(&call, given.Value, true, &parts) return 1
+                    joinParts(&parts)
+                }
+                plan.parts = $parts
+            }
+            numFormatKey: {
+                format = given.Value.Copy()
+                hasFormat = true
+            }
+            numFromKey: {
+                plan.from = call.Choose(
+                    "--from", given.Value, ["none", "auto", "si", "iec", "iec-i"], [noUnits, autoUnits, siUnits, iecUnits, iecMarkedUnits]
+                )
+                if plan.from < 0 return 1
+            }
+            numFromUnitKey: {
+                plan.fromUnit = readUnit(&call, given.Value)
+                if plan.fromUnit == 0 return 1
+            }
+            numGroupKey: { plan.grouped = true }
+            numHeaderKey: {
+                plan.header = 1
+                if given.HasValue {
+                    const amount = signedOf(given.Value) else 0
+                    if amount <= 0 || amount == largest return wrongAmount(&call, "invalid header value ", given.Value)
+                    const lines = u64.From(amount) else 0
+                    plan.header = lines
+                }
+            }
+            numInvalidKey: {
+                plan.invalid = call.Choose(
+                    "--invalid", given.Value, ["abort", "fail", "warn", "ignore"], [stopAtWrong, failAtWrong, warnAtWrong, passWrong]
+                )
+                if plan.invalid < 0 return 1
+            }
+            numPaddingKey: {
+                const amount = signedOf(given.Value) else 0
+                if amount == 0 return wrongAmount(&call, "invalid padding value ", given.Value)
+                plan.left = amount < 0
+                const width = usize.From(amount if amount > 0 else 0 - amount) else 0
+                plan.width = width
+            }
+            numRoundKey: {
+                plan.round = call.Choose(
+                    "--round", given.Value, ["up", "down", "from-zero", "towards-zero", "nearest"],
+                    [numbers.RoundUp, numbers.RoundDown, numbers.RoundAway, numbers.RoundToZero, numbers.RoundNearest]
+                )
+                if plan.round < 0 return 1
+            }
+            numSuffixKey: { plan.suffix = given.Value.Copy() }
+            numToKey: {
+                plan.to = call.Choose("--to", given.Value, ["none", "si", "iec", "iec-i"], [noUnits, siUnits, iecUnits, iecMarkedUnits])
+                if plan.to < 0 return 1
+            }
+            _: {
+                plan.toUnit = readUnit(&call, given.Value)
+                if plan.toUnit == 0 return 1
+            }
+        }
+    }
+    if hasFormat && plan.grouped {
+        call.WarnText("--grouping cannot be combined with --format")
+        return 1
+    }
+    const usual = plan.from == noUnits && plan.to == noUnits && !plan.grouped && plan.width == 0 && !hasFormat
+    if plan.debug && usual { call.WarnText("no conversion option specified") }
+    if hasFormat && !readShape(&call, format, &plan) return 1
+    if plan.grouped && plan.to != noUnits {
+        call.WarnText("grouping cannot be combined with --to")
+        return 1
+    }
+    plan.signs = kernel.NumberSigns()
+    if plan.debug && plan.grouped && plan.signs.Separator.IsEmpty() { call.WarnText("grouping has no effect in this locale") }
+    if plan.parts.IsEmpty() { plan.parts.Push(stretch { from = 1 to = 1 }) }
+    if plan.debug && plan.header > 0 && !read.Names.IsEmpty() { call.WarnText("--header ignored with command-line input") }
+    var run = numRun {
+        out = base.NewWriter(call.Out) wide = call.IsWide() wrong = false odd = false
+        fromUnit = numbers.Whole(plan.fromUnit, false) toUnit = numbers.Whole(plan.toUnit, false)
+        base = numbers.Whole(1000 if plan.to == siUnits else 1024, false) thousand = numbers.Whole(1000, false)
+        kilo = numbers.Whole(1024, false) ten = numbers.Whole(10, false) most = numbers.TenTo(33) tens = array.New<numbers.Real>()
+    }
+    for power in 0..mostPlaces + 2 { run.tens.Push(numbers.TenTo(power)) }
+    var goes = true
+    if read.Names.IsEmpty() {
+        goes = run.lines(&call, plan)
+    } else {
+        for name in read.Names {
+            if !run.line(&call, plan, name, 0, len(name)) {
+                goes = false
+                break
+            }
+            run.out.Held.Push(plan.end)
+            run.out.Pass()
+        }
+    }
+    if !goes {
+        discard base.Ended(&call, &run.out)
+        return 2
+    }
+    if run.odd {
+        discard base.Ended(&call, &run.out)
+        return 1
+    }
+    if plan.debug && run.wrong {
+        run.out.Flush()
+        call.WarnText("failed to convert some of the input numbers")
+    }
+    const code = base.Ended(&call, &run.out)
+    if code != 0 return code
+    2 if run.wrong && plan.invalid == failAtWrong else 0
+}
+
+fn wrongAmount(&call base.Call, what String, word kernel.Block) i32 {
+    var text = kernel.FromText(what)
+    text.Add(call.Word(word))
+    call.Warn(text)
+    1
+}
+
+// Reads a number that may have blanks and a sign before it.
+fn signedOf(text kernel.Block) Option<i64> {
+    var at usize = 0
+    while at < len(text) && (text[at] == 32 || text[at] >= 9 && text[at] <= 13) { at += 1 }
+    const minus = at < len(text) && text[at] == 45
+    if at < len(text) && (minus || text[at] == 43) { at += 1 }
+    if at == len(text) return .None
+    var value i64 = 0
+    while at < len(text) {
+        if !kernel.IsDigit(text[at]) return .None
+        const digit = i64.From(text[at] - 48)
+        value = largest if value > (largest - digit) / 10 else value * 10 + digit
+        at += 1
+    }
+    .Some(0 - value if minus else value)
+}
+
+// Reads the size of a unit, or gives 0 after a message.
+fn readUnit(&call base.Call, word kernel.Block) u64 {
+    const text = "invalid unit size: "
+    var at usize = 0
+    if at < len(word) && word[at] == 43 { at += 1 }
+    var value u64 = 0
+    const start = at
+    while at < len(word) && kernel.IsDigit(word[at]) {
+        const digit = u64.From(word[at] - 48)
+        if value > (farthest - digit) / 10 {
+            discard wrongAmount(&call, text, word)
+            return 0
+        }
+        value = value * 10 + digit
+        at += 1
+    }
+    if at == start { value = 1 }
+    var fine = len(word) > start
+    if fine && at < len(word) {
+        const power = powerOf(word[at])
+        const marked = at + 1 < len(word) && word[at + 1] == 105
+        fine = power > 0 && at + (2 if marked else 1) == len(word)
+        const by u64 = 1024 if marked else 1000
+        for step in 0..power {
+            if fine && value > farthest / by { fine = false }
+            if fine { value = value * by }
+        }
+    }
+    if fine && value > 0 return value
+    discard wrongAmount(&call, text, word)
+    0
+}
+
+// Which power of a thousand a letter stands for, or 0.
+fn powerOf(letter u8) usize {
+    match letter {
+        75 | 107: 1
+        77: 2
+        71: 3
+        84: 4
+        80: 5
+        69: 6
+        90: 7
+        89: 8
+        82: 9
+        81: 10
+        _: 0
+    }
+}
+
+fn unitLetter(power usize) u8 {
+    match power {
+        1: 75
+        2: 77
+        3: 71
+        4: 84
+        5: 80
+        6: 69
+        7: 90
+        8: 89
+        9: 82
+        _: 81
+    }
+}
+
+// Reads the word of --format.
+fn readShape(&call base.Call, text kernel.Block, &plan numPlan) bool {
+    const size = len(text)
+    var at usize = 0
+    var pairs usize = 0
+    while at < size && (text[at] != 37 || at + 1 < size && text[at + 1] == 37) {
+        if text[at] == 37 { pairs += 1 }
+        at += 2 if text[at] == 37 else 1
+    }
+    if at >= size return wrongShape(&call, "format ", text, " has no % directive")
+    // GNU leaves out one byte at the end for each pair of percent signs, and does not join the pairs.
+    plan.before = text.Part(0, at - pairs)
+    at += 1
+    var zeros = false
+    while at < size && (text[at] == 32 || text[at] == 39 || text[at] == 48) {
+        if text[at] == 39 { plan.grouped = true }
+        if text[at] == 48 { zeros = true }
+        at += 1
+    }
+    const minus = at < size && text[at] == 45
+    if minus { at += 1 }
+    var width usize = 0
+    const start = at
+    while at < size && kernel.IsDigit(text[at]) {
+        if width < 1000000000000 { width = width * 10 + usize.From(text[at] - 48) }
+        at += 1
+    }
+    if minus && width == 0 return wrongShape(&call, "invalid format ", text, ", directive must be %[0]['][-][N][.][N]f")
+    if width > 0 {
+        if plan.debug && plan.width > 0 && !(zeros && !minus) { call.WarnText("--format padding overriding --padding") }
+        if zeros && !minus { plan.zeroWidth = width } else {
+            plan.left = minus
+            plan.width = width
+        }
+    }
+    if at == size return wrongShape(&call, "format ", text, " ends in %")
+    if text[at] == 46 {
+        at += 1
+        plan.hasPlaces = true
+        if at < size && (text[at] == 45 || text[at] == 43 || text[at] == 32) return wrongShape(&call, "invalid precision in format ", text, "")
+        while at < size && kernel.IsDigit(text[at]) {
+            if plan.places > 100000000000000000 return wrongShape(&call, "invalid precision in format ", text, "")
+            plan.places = plan.places * 10 + usize.From(text[at] - 48)
+            at += 1
+        }
+    }
+    if at == size || text[at] != 102 return wrongShape(&call, "invalid format ", text, ", directive must be %[0]['][-][N][.][N]f")
+    at += 1
+    plan.behind = text.Part(at, size)
+    while at < size {
+        if text[at] == 37 {
+            if at + 1 == size || text[at + 1] != 37 return wrongShape(&call, "format ", text, " has too many % directives")
+            at += 1
+        }
+        at += 1
+    }
+    true
+}
+
+fn wrongShape(&call base.Call, first String, text kernel.Block, last String) bool {
+    var line = kernel.FromText(first)
+    line.Add(call.Word(text))
+    line.AddText(last)
+    call.Warn(line)
+    false
+}
+
+// A number that was read.
+struct numRead {
+    value numbers.Real
+    // Digits behind the point, or 0 when it had a unit.
+    places usize
+}
+
+struct numRun {
+    out base.Writer
+    wide bool
+    // A text was no number.
+    wrong bool
+    // The input could not be read.
+    odd bool
+    fromUnit numbers.Real
+    toUnit numbers.Real
+    base numbers.Real
+    thousand numbers.Real
+    kilo numbers.Real
+    ten numbers.Real
+    // What is too large for any unit.
+    most numbers.Real
+    tens array.Array<numbers.Real>
+}
+
+methods numRun {
+    // Goes over the lines of the input. False when it has to stop.
+    fn lines(&self, &call base.Call, plan numPlan) bool {
+        var from = newFeed(call.In, plan.end)
+        var number u64 = 0
+        while self.out.Failed == 0 {
+            const one = from.next() else { break }
+            number += 1
+            if number <= plan.header {
+                self.out.Held.AddPart(from.text, one.from, one.to)
+            } else {
+                const to = kernel.Find(from.text, one.from, one.to, 0) if plan.end != 0 else one.to
+                if !self.line(&call, plan, from.text, one.from, to) return false
+            }
+            if one.whole { self.out.Held.Push(plan.end) }
+            self.out.Pass()
+        }
+        if from.failed != 0 {
+            call.WarnCode("error reading input", from.failed)
+            self.odd = true
+        }
+        true
+    }
+
+    // Goes over the fields of a line. False when it has to stop.
+    fn line(&self, &call base.Call, plan numPlan, text kernel.Block, from usize, to usize) bool {
+        var at = from
+        var number u64 = 0
+        var part usize = 0
+        while true {
+            number += 1
+            while part < len(plan.parts) && plan.parts[part].to < number { part += 1 }
+            const chosen = part < len(plan.parts) && plan.parts[part].from <= number
+            if part == len(plan.parts) && (plan.hasMark || kernel.Find(text, at, to, 9) == to && kernel.Find(text, at, to, 10) == to) {
+                // No field that follows is chosen, and between them stands what is written there.
+                self.out.Held.AddPart(text, at, to)
+                return true
+            }
+            var stop = at
+            if plan.hasMark {
+                stop = kernel.Find(text, at, to, plan.mark)
+            } else {
+                while stop < to && isBetween(text[stop]) { stop += 1 }
+                while stop < to && !isBetween(text[stop]) { stop += 1 }
+            }
+            if chosen {
+                if !self.field(&call, plan, text, at, stop, number > 1) return false
+            } else {
+                self.out.Held.AddPart(text, at, stop)
+            }
+            if stop == to return true
+            self.out.Held.Push(plan.mark if plan.hasMark else 32)
+            at = stop + 1
+        }
+        true
+    }
+
+    // Writes one field as a number. False when it has to stop.
+    fn field(&self, &call base.Call, plan numPlan, text kernel.Block, from usize, to usize, later bool) bool {
+        var last = to
+        const size = len(plan.suffix)
+        if size > 0 && last - from > size && kernel.Compare(text, last - size, last, plan.suffix, 0, size) == 0 { last -= size }
+        var first = from
+        while first < last && (text[first] == 32 || text[first] == 9) { first += 1 }
+        var width = plan.width
+        if width == 0 && !plan.hasMark && (first > from || later) { width = last - from }
+        // The number that is written, with its unit and its suffix.
+        var number = kernel.New()
+        match self.convert(&call, plan, text, first, last, &number) {
+            None: {}
+            Some(wrong): {
+                self.wrong = true
+                if plan.invalid != passWrong {
+                    self.out.Flush()
+                    call.Warn(wrong)
+                }
+                if plan.invalid == stopAtWrong return false
+                self.out.Held.AddPart(text, from, last)
+                return true
+            }
+        }
+        number.Add(plan.suffix)
+        const taken = self.columns(&call, number, 0, len(number)) if width > 0 else 0
+        const free = width - taken if width > taken else 0
+        self.out.Held.Add(plan.before)
+        if !plan.left { self.fill(free) }
+        self.out.Held.Add(number)
+        if plan.left { self.fill(free) }
+        self.out.Held.Add(plan.behind)
+        true
+    }
+
+    fn fill(&self, times usize) void {
+        var left = times
+        while left > 0 && self.out.Failed == 0 {
+            const step = left if left < 65536 else 65536
+            self.out.Held.AddRun(32, step)
+            self.out.Pass()
+            left -= step
+        }
+    }
+
+    fn columns(self, &call base.Call, text kernel.Block, from usize, to usize) usize {
+        call.WidthOf(text, from, to) if self.wide else to - from
+    }
+
+    // Reads a number and writes it into `number`, or tells what is wrong.
+    fn convert(&self, &call base.Call, plan numPlan, text kernel.Block, from usize, to usize, &number kernel.Block) Option<kernel.Block> {
+        var at = from
+        const minus = at < to && text[at] == 45
+        if minus { at += 1 }
+        const start = at
+        var many = false
+        var fine = true
+        var value = self.digits(text, &at, to, &many, &fine)
+        const whole = at - start
+        const point = len(plan.signs.Point)
+        var places usize = 0
+        if at + point <= to && point > 0 && kernel.Compare(text, at, at + point, plan.signs.Point, 0, point) == 0 {
+            at += point
+            const first = at
+            const part = self.digits(text, &at, to, &many, &fine)
+            places = at - first
+            if places == 0 return wrongNumber(&call, "invalid number: ", text, from, to, "")
+            value = value.PlusQuick(part.OverQuick(self.tenTo(places)))
+        } else {
+            if whole == 0 return wrongNumber(&call, "invalid number: ", text, from, to, "")
+        }
+        if !fine return wrongNumber(&call, "value too large to be converted: ", text, from, to, "")
+        if minus && value.Digits != 0 { value = value.Negated() }
+        if at < to {
+            const end = at
+            while at < to && (text[at] == 32 || text[at] == 9) { at += 1 }
+            const power = powerOf(text[at]) if at < to else 0
+            if at < to && power == 0 return wrongNumber(&call, "invalid suffix in input: ", text, from, to, "")
+            if plan.from == noUnits return wrongNumber(&call, "rejecting suffix in input: ", text, from, to, " (consider using --from)")
+            if at < to { at += 1 }
+            const marked = at < to && text[at] == 105
+            if plan.from == iecMarkedUnits && !marked return wrongNumber(&call, "missing 'i' suffix in input: ", text, from, to, " (e.g Ki/Mi/Gi)")
+            if marked && (plan.from == iecMarkedUnits || plan.from == autoUnits) { at += 1 }
+            if at < to return wrongSuffix(&call, text, from, to, at)
+            const small = plan.from == siUnits || plan.from == autoUnits && !marked
+            if small { value = value.TimesQuick(self.tenTo(power * 3)) } else {
+                for step in 0..power { value = value.TimesQuick(self.kilo) }
+            }
+            places = 0
+        }
+        if many && plan.debug {
+            self.out.Flush()
+            var message = kernel.FromText("large input value ")
+            message.Add(call.Word(text.Part(from, to)))
+            message.AddText(": possible precision loss")
+            call.Warn(message)
+        }
+        if plan.fromUnit != 1 { value = value.TimesQuick(self.fromUnit) }
+        if plan.toUnit != 1 { value = value.OverQuick(self.toUnit) }
+        if plan.to != noUnits return self.scaled(plan, value, &number)
+        self.plain(plan, value, plan.places if plan.hasPlaces else places, &number)
+    }
+
+    fn tenTo(self, power usize) numbers.Real { self.tens[power] if power < len(self.tens) else numbers.TenTo(power) }
+
+    // Reads digits. `many` becomes true for more than 18 of them, and `fine` false for more than 33.
+    fn digits(self, text kernel.Block, &at usize, to usize, &many bool, &fine bool) numbers.Real {
+        while at < to && text[at] == 48 { at += 1 }
+        var taken usize = 0
+        var small u64 = 0
+        while at < to && taken < 19 && kernel.IsDigit(text[at]) {
+            small = small * 10 + u64.From(text[at] - 48)
+            at += 1
+            taken += 1
+        }
+        var value = numbers.Whole(small, false)
+        while at < to && kernel.IsDigit(text[at]) {
+            if taken < 33 { value = value.TimesQuick(self.ten).PlusQuick(numbers.Whole(u64.From(text[at] - 48), false)) }
+            at += 1
+            taken += 1
+        }
+        if taken > mostPlaces { many = true }
+        if taken > 33 { fine = false }
+        value
+    }
+
+    // Writes a number without a unit.
+    fn plain(self, plan numPlan, value numbers.Real, places usize, &number kernel.Block) Option<kernel.Block> {
+        var rounded = value
+        if places <= mostPlaces {
+            rounded = value.TimesQuick(self.tens[places]).Rounded(plan.round)
+            match rounded.Small() {
+                Some(whole): {
+                    if whole < 10000000000000000000 {
+                        self.write(plan, rounded.Minus, whole, places, 0, &number)
+                        return .None
+                    }
+                }
+                None: {}
+            }
+            rounded = rounded.OverQuick(self.tens[places])
+        }
+        self.tooLarge(rounded, places, " (consider using --to)")
+    }
+
+    fn tooLarge(self, value numbers.Real, places usize, last String) Option<kernel.Block> {
+        var text = kernel.FromText("value/precision too large to be printed: '" if places > 0 else "value too large to be printed: '")
+        numbers.AddReal(&text, value, 103, numbers.Shape { Precision = 6 HasPrecision = true Signs = kernel.PlainSigns() })
+        if places > 0 {
+            text.Push(47)
+            text.AddNumber(u64.From(places), 0)
+        }
+        text.Push(39)
+        text.AddText(last)
+        .Some($text)
+    }
+
+    // Writes a number with the unit that fits.
+    fn scaled(self, plan numPlan, given numbers.Real, &number kernel.Block) Option<kernel.Block> {
+        if given.Reaches(self.most) return self.tooLarge(given, 0, " (cannot handle values > 999Q)")
+        var value = given
+        var power usize = 0
+        while value.Reaches(self.base) {
+            value = value.OverQuick(self.base)
+            power += 1
+        }
+        if plan.hasPlaces {
+            const kept = power * 3 if power * 3 < plan.places else plan.places
+            var rounded = value.TimesQuick(self.tenTo(kept)).Rounded(plan.round)
+            value = rounded.OverQuick(self.tenTo(kept))
+            if value.Reaches(self.base) {
+                value = value.OverQuick(self.base)
+                power += 1
+                rounded = value.TimesQuick(self.tenTo(kept))
+            }
+            match rounded.Small() {
+                Some(whole): {
+                    if whole < 1000000000000000 && plan.places <= mostPlaces - 4 {
+                        self.write(plan, rounded.Minus, whole, kept, plan.places - kept, &number)
+                        self.unit(plan, power, &number)
+                        return .None
+                    }
+                }
+                None: {}
+            }
+            numbers.AddReal(
+                &number, value, 102, numbers.Shape { Precision = plan.places HasPrecision = true Zeros = plan.zeroWidth > 0 Width = plan.zeroWidth Signs = plan.signs.Copy() }
+            )
+            self.unit(plan, power, &number)
+            return .None
+        }
+        // Ten times the value, as long as a digit behind the point is shown.
+        const low = !value.Reaches(self.ten)
+        const rounded = value.TimesQuick(self.ten).Rounded(plan.round) if low else value.Rounded(plan.round)
+        const taken = rounded.Small() else 0
+        var whole = taken
+        const minus = rounded.Minus
+        var tenths = low
+        if tenths && whole >= 100 {
+            whole = whole / 10
+            tenths = false
+        }
+        if !tenths && whole >= (1000 if plan.to == siUnits else 1024) {
+            whole = 10
+            tenths = true
+            power += 1
+        }
+        if power == 0 && tenths {
+            // The number is shown without a point, and a half goes to the even neighbour.
+            const rest = whole % 10
+            whole = whole / 10
+            if rest > 5 || rest == 5 && (whole & 1) == 1 { whole += 1 }
+            tenths = false
+        }
+        self.write(plan, minus, whole, 1 if tenths else 0, 0, &number)
+        self.unit(plan, power, &number)
+        .None
+    }
+
+    fn unit(self, plan numPlan, power usize, &number kernel.Block) void {
+        if power == 0 return
+        if power > 10 { number.AddText("(error)") } else {
+            number.Push(107 if power == 1 && plan.to == siUnits else unitLetter(power))
+        }
+        if plan.to == iecMarkedUnits { number.Push(105) }
+    }
+
+    // Writes digits, of which `places` stand behind the point, and more zeros behind them.
+    fn write(self, plan numPlan, minus bool, whole u64, places usize, more usize, &number kernel.Block) void {
+        var digits = kernel.New()
+        digits.AddNumber(whole, 0)
+        if len(digits) <= places {
+            var filled = kernel.New()
+            filled.AddRun(48, places + 1 - len(digits))
+            filled.Add(digits)
+            digits = $filled
+        }
+        const before = len(digits) - places
+        const from = len(number)
+        if plan.grouped { numbers.AddGrouped(&number, digits.Part(0, before), plan.signs) } else { number.AddPart(digits, 0, before) }
+        if places + more > 0 {
+            number.Add(plan.signs.Point)
+            number.AddPart(digits, before, len(digits))
+            number.AddRun(48, more)
+        }
+        const size = len(number) - from + (1 if minus else 0)
+        if !minus && plan.zeroWidth <= size return
+        var filled = kernel.New()
+        if minus { filled.Push(45) }
+        if plan.zeroWidth > size { filled.AddRun(48, plan.zeroWidth - size) }
+        filled.Add(number)
+        number = $filled
+    }
+}
+
+fn wrongNumber(&call base.Call, first String, text kernel.Block, from usize, to usize, last String) Option<kernel.Block> {
+    var message = kernel.FromText(first)
+    message.Add(call.Word(text.Part(from, to)))
+    message.AddText(last)
+    .Some($message)
+}
+
+fn wrongSuffix(&call base.Call, text kernel.Block, from usize, to usize, at usize) Option<kernel.Block> {
+    var message = kernel.FromText("invalid suffix in input ")
+    message.Add(call.Word(text.Part(from, to)))
+    message.AddText(": ")
+    message.Add(call.Word(text.Part(at, to)))
+    .Some($message)
+}

@@ -40,13 +40,31 @@ fn nearWide(high u64, low u64, more bool, power i64, minus bool) Real {
 // A whole number, which always fits.
 fn Whole(value u64, minus bool) Real { nearWide(0, value, false, 0, minus) }
 
+// Ten to a power below 20.
+fn tenOf(power usize) u64 {
+    var value u64 = 1
+    for step in 0..power { value = value * 10 }
+    value
+}
+
+// How many digits a number has. Zero has none.
+fn digitsOf(value u64) usize {
+    var size usize = 0
+    var left = value
+    while left >= 10000 {
+        left = left / 10000
+        size += 4
+    }
+    while left > 0 {
+        left = left / 10
+        size += 1
+    }
+    size
+}
+
 // Ten to a power that is not below zero.
 fn TenTo(power usize) Real {
-    if power < 20 {
-        var value u64 = 1
-        for step in 0..power { value = value * 10 }
-        return Whole(value, false)
-    }
+    if power < 20 return Whole(tenOf(power), false)
     FromDecimal(FromNumber(1), wide(power), false).Value
 }
 

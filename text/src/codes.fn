@@ -1,0 +1,398 @@
+package userland.text
+
+import userland.base
+import userland.kernel
+
+const codeHelp String = " [OPTION]... [FILE]\nWrites the bytes of a file as letters, or gets the bytes back from the letters. Without a FILE, or for the name -,\nit reads the input.\n\n  -d, --decode          get the bytes back\n  -i, --ignore-garbage  with -d: leave out what is no letter\n  -w, --wrap=N          start a new line after N letters, and not after 76. With 0 there is one line\n"
+const oneCodeHelp String = "      --help            show this help\n      --version         show the version\n"
+const manyCodesHelp String = "      --base64          64 letters: A-Z a-z 0-9 + /\n      --base64url       64 letters: A-Z a-z 0-9 - _\n      --base32          32 letters: A-Z 2-7\n      --base32hex       32 letters: 0-9 A-V\n      --base16          0-9 A-F\n      --base2msbf       0 and 1, the highest bit of a byte first\n      --base2lsbf       0 and 1, the lowest bit of a byte first\n      --z85             85 letters; the length has to be a multiple of 4, or of 5 with -d\n      --help            show this help\n      --version         show the version\n"
+
+const letters64 String = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+const letters64url String = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+const letters32 String = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+const letters32hex String = "0123456789ABCDEFGHIJKLMNOPQRSTUV"
+const letters16 String = "0123456789ABCDEF"
+const letters85 String = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-:+=^!/*?&<>()[]{}@%$#"
+
+const code64Key i32 = 300
+const code64urlKey i32 = 301
+const code32Key i32 = 302
+const code32hexKey i32 = 303
+const code16Key i32 = 304
+const codeHighKey i32 = 305
+const codeLowKey i32 = 306
+const code85Key i32 = 307
+
+// A way to write bytes as letters.
+struct coding {
+    kind i32
+    // How many bytes become how many letters.
+    bytes usize
+    letters usize
+    all String
+    // A group that is not full ends in the letter =.
+    fills bool
+}
+
+fn codingOf(kind i32) coding {
+    match kind {
+        code64Key: { return coding { kind = kind bytes = 3 letters = 4 all = letters64 fills = true } }
+        code64urlKey: { return coding { kind = kind bytes = 3 letters = 4 all = letters64url fills = true } }
+        code32Key: { return coding { kind = kind bytes = 5 letters = 8 all = letters32 fills = true } }
+        code32hexKey: { return coding { kind = kind bytes = 5 letters = 8 all = letters32hex fills = true } }
+        code16Key: { return coding { kind = kind bytes = 1 letters = 2 all = letters16 fills = false } }
+        code85Key: { return coding { kind = kind bytes = 4 letters = 5 all = letters85 fills = false } }
+        _: { return coding { kind = kind bytes = 1 letters = 8 all = "01" fills = false } }
+    }
+}
+
+// Writes bytes with 64 letters, or gets them back.
+fn Base64(&call base.Call, words [String]) i32 { codes(&call, words, code64Key) }
+
+// Writes bytes with 32 letters, or gets them back.
+fn Base32(&call base.Call, words [String]) i32 { codes(&call, words, code32Key) }
+
+// Writes bytes with the letters that an option names, or gets them back.
+fn Basenc(&call base.Call, words [String]) i32 { codes(&call, words, 0) }
+
+fn codes(&call base.Call, words [String], usual i32) i32 {
+    var known = base.NoOptions()
+    known.Push($base.Letter(100, "decode", base.No))
+    known.Push($base.Letter(105, "ignore-garbage", base.No))
+    known.Push($base.Letter(119, "wrap", base.Must))
+    var help String = codeHelp + oneCodeHelp
+    if usual == 0 {
+        help = codeHelp + manyCodesHelp
+        known.Push($base.Long(code64Key, "base64", base.No))
+        known.Push($base.Long(code64urlKey, "base64url", base.No))
+        known.Push($base.Long(code32Key, "base32", base.No))
+        known.Push($base.Long(code32hexKey, "base32hex", base.No))
+        known.Push($base.Long(code16Key, "base16", base.No))
+        known.Push($base.Long(codeHighKey, "base2msbf", base.No))
+        known.Push($base.Long(codeLowKey, "base2lsbf", base.No))
+        known.Push($base.Long(code85Key, "z85", base.No))
+    }
+    var read = base.ReadUsual(words, $known)
+    var kind = usual
+    var back = false
+    var skips = false
+    var width usize = 76
+    for given in read.Options {
+        const over = base.AnswerTo(&call, given, help, 1)
+        if over >= 0 return over
+        match given.Key {
+            100: { back = true }
+            105: { skips = true }
+            119: {
+                const number = base.WholeNumber(given.Value) else {
+                    base.WrongWord(&call, "invalid wrap size: ", given.Value)
+                    return 1
+                }
+                if number.Below && number.Value > 0 {
+                    base.WrongWord(&call, "invalid wrap size: ", given.Value)
+                    return 1
+                }
+                // A width that no line can have is the same as none.
+                width = usizeOf(number.Value) if number.Value < 0x7fffffffffffffff else 0
+            }
+            _: { kind = given.Key }
+        }
+    }
+    if kind == 0 {
+        call.Misused(kernel.FromText("missing encoding type"))
+        return 1
+    }
+    if len(read.Names) > 1 {
+        base.ExtraWord(&call, read.Names[1])
+        return 1
+    }
+    if read.Names.IsEmpty() { read.Names.Push($kernel.FromText("-")) }
+    const file = call.OpenInput(read.Names[0]) else code {
+        call.WarnFile(read.Names[0], code)
+        return 1
+    }
+    const way = codingOf(kind)
+    var out = base.NewWriter(call.Out)
+    var from = parts { file = file text = kernel.New() at = 0 failed = 0 }
+    const wrong = decode(&out, &from, way, skips) if back else encode(&out, &from, way, width)
+    call.CloseInput(file)
+    if wrong == "" && from.failed == 0 return base.Ended(&call, &out)
+    if out.Failed == 0 { out.Flush() }
+    if out.Failed != 0 return base.Ended(&call, &out)
+    if from.failed != 0 { call.WarnCode("read error", from.failed) } else { call.WarnText(wrong) }
+    1
+}
+
+// A file that is read in parts. What is left of one part stands before the next.
+struct parts {
+    file i32
+    text kernel.Block
+    at usize
+    failed i32
+}
+
+methods parts {
+    // Reads until there is one more part or the file ends. False at its end.
+    fn more(&self) bool {
+        self.text.DropFirst(self.at)
+        self.at = 0
+        const wanted = len(self.text) + 61440
+        var some = false
+        while len(self.text) < wanted {
+            const most = wanted - len(self.text)
+            const size = kernel.Read(self.file, &self.text, most) else code {
+                self.failed = code
+                return false
+            }
+            if size == 0 { break }
+            some = true
+        }
+        some
+    }
+}
+
+// Returns what is wrong with the bytes, or nothing.
+fn encode(&out base.Writer, &from parts, way coding, width usize) String {
+    var letters = kernel.NewLetters("0123456789ABCDEF", 4)
+    if way.letters == 4 { letters = kernel.NewLetters(way.all, 6) }
+    if way.bytes == 5 { letters = kernel.NewLetters(way.all, 5) }
+    const line = width / way.letters * way.bytes
+    const even = width > 0 && width % way.letters == 0
+    var column usize = 0
+    var plain = kernel.New()
+    while out.Failed == 0 {
+        const more = from.more()
+        var end = len(from.text) - len(from.text) % way.bytes
+        // GNU looks at the length of each 30720 bytes before it writes any of them.
+        if way.kind == code85Key && end < len(from.text) { end = end - end % 30720 }
+        while even && column == 0 && end - from.at >= line {
+            addCode(&out.Held, from.text, from.at, from.at + line, way, letters)
+            out.Held.Push(10)
+            from.at += line
+        }
+        out.Pass()
+        if from.at < end {
+            if width == 0 { addCode(&out.Held, from.text, from.at, end, way, letters) } else {
+                plain.Clear()
+                addCode(&plain, from.text, from.at, end, way, letters)
+                addWrapped(&out.Held, plain, width, &column)
+            }
+            from.at = end
+        }
+        if !more || end + way.bytes <= len(from.text) { break }
+    }
+    var wrong = ""
+    if from.at < len(from.text) {
+        if way.fills {
+            plain.Clear()
+            addRest(&plain, from.text, from.at, way)
+            addWrapped(&out.Held, plain, width, &column)
+        } else {
+            wrong = "invalid input (length must be multiple of 4 characters)"
+        }
+    }
+    if width > 0 && column > 0 && wrong == "" { out.Held.Push(10) }
+    wrong
+}
+
+// Adds letters with a new line after each `width` of them.
+fn addWrapped(&to kernel.Block, plain kernel.Block, width usize, &column usize) void {
+    if width == 0 {
+        to.Add(plain)
+        return
+    }
+    var at usize = 0
+    while at < len(plain) {
+        if column == width {
+            to.Push(10)
+            column = 0
+        }
+        const left = len(plain) - at
+        const size = width - column if width - column < left else left
+        to.AddPart(plain, at, at + size)
+        column += size
+        at += size
+    }
+    if column == width {
+        to.Push(10)
+        column = 0
+    }
+}
+
+// Adds the letters for whole groups.
+fn addCode(&to kernel.Block, from kernel.Block, start usize, end usize, way coding, letters kernel.Letters) void {
+    match way.kind {
+        codeHighKey: { for at in start..end { for bit in 0..8 { to.Push(48 + (from[at] >> bitShift(7 - bit) & 1)) } } }
+        codeLowKey: { for at in start..end { for bit in 0..8 { to.Push(48 + (from[at] >> bitShift(bit) & 1)) } } }
+        code85Key: { add85(&to, from, start, end, way.all) }
+        _: { to.AddLetters(from, start, end, letters) }
+    }
+}
+
+fn bitShift(bit i32) u8 {
+    const shift = u8.From(bit) else 0
+    shift
+}
+
+fn add85(&to kernel.Block, from kernel.Block, start usize, end usize, all String) void {
+    const letters = kernel.FromText(all)
+    var digits [5]u8 = [0; 5]
+    var at = start
+    while at < end {
+        var value = u32.From(from[at]) << 24 | u32.From(from[at + 1]) << 16 | u32.From(from[at + 2]) << 8 | u32.From(from[at + 3])
+        var place usize = 5
+        while place > 0 {
+            place -= 1
+            digits[place] = letters[usize.From(value % 85)]
+            value = value / 85
+        }
+        for digit in digits { to.Push(digit) }
+        at += 4
+    }
+}
+
+// Adds the last group, which is not full, with = in the empty places.
+fn addRest(&to kernel.Block, from kernel.Block, start usize, way coding) void {
+    const letters = kernel.FromText(way.all)
+    const bits u32 = 6 if way.letters == 4 else 5
+    const size = len(from) - start
+    const used = (size * 8 + usize.From(bits) - 1) / usize.From(bits)
+    var held u32 = 0
+    var count u32 = 0
+    var at = start
+    for place in 0..way.letters {
+        if place >= used {
+            to.Push(61)
+            continue
+        }
+        if count < bits {
+            const byte = from[at] if at < len(from) else 0
+            held = held << 8 | u32.From(byte)
+            count += 8
+            at += 1
+        }
+        count -= bits
+        to.Push(letters[usize.From(held >> count)])
+        held = held & (1 << count) - 1
+    }
+}
+
+const badInput String = "invalid input"
+
+// Gets the bytes back. New lines may stand anywhere. Returns what is wrong, or nothing.
+fn decode(&out base.Writer, &from parts, way coding, skips bool) String {
+    const meanings = kernel.NewMeanings(way.all)
+    var group = kernel.New()
+    var last u8 = 0
+    while out.Failed == 0 {
+        const more = from.more()
+        for place in from.at..len(from.text) {
+            // Only a byte that is left out does not count as the last one.
+            const byte = from.text[len(from.text) + from.at - 1 - place]
+            if skips && meanings.Of[usize.From(byte)] == 255 && byte != 61 { continue }
+            last = byte
+            break
+        }
+        if way.kind == code64urlKey && !skips && hasOther(from.text) return badInput
+        while from.at < len(from.text) {
+            if way.letters == 4 && group.IsEmpty() {
+                from.at += out.Held.AddMeanings(from.text, from.at, len(from.text), meanings)
+                if from.at == len(from.text) { break }
+            }
+            const byte = from.text[from.at]
+            from.at += 1
+            if byte == 10 { continue }
+            if skips && meanings.Of[usize.From(byte)] == 255 && byte != 61 { continue }
+            group.Push(byte)
+            if len(group) < way.letters { continue }
+            if !addGroup(&out.Held, group, meanings, way) return badInput
+            group.Clear()
+            if len(out.Held) >= 65536 { out.Flush() }
+        }
+        out.Pass()
+        if !more { break }
+    }
+    if group.IsEmpty() || from.failed != 0 return ""
+    if !way.fills return badInput
+    // What is missing at the end is taken as =, unless the last byte of all is one.
+    if last == 61 {
+        if way.letters == 4 { discard addGroup(&out.Held, group, meanings, way) }
+        return badInput
+    }
+    while len(group) < way.letters { group.Push(61) }
+    if !addGroup(&out.Held, group, meanings, way) return badInput
+    ""
+}
+
+// Whether a text has the two letters that base64url has others for. GNU then writes nothing of it.
+fn hasOther(text kernel.Block) bool {
+    const size = len(text)
+    kernel.Find(text, 0, size, 43) < size || kernel.Find(text, 0, size, 47) < size
+}
+
+// Adds the bytes of one group. False when it has a wrong letter, after the bytes before it.
+fn addGroup(&to kernel.Block, group kernel.Block, meanings kernel.Meanings, way coding) bool {
+    match way.kind {
+        code85Key: {
+            var value u64 = 0
+            for letter in group {
+                const digit = meanings.Of[usize.From(letter)]
+                if digit == 255 return false
+                value = value * 85 + u64.From(digit)
+            }
+            if value > 0xffffffff return false
+            for step in 0..4 { to.Push(byteAt(value, 24 - step * 8)) }
+            return true
+        }
+        code16Key: {
+            const high = meanings.Of[usize.From(largeByte(group[0]))]
+            const low = meanings.Of[usize.From(largeByte(group[1]))]
+            if high == 255 || low == 255 return false
+            to.Push(high << 4 | low)
+            return true
+        }
+        _: {}
+    }
+    if !way.fills {
+        var value u8 = 0
+        for place in 0..len(group) {
+            if group[place] != 48 && group[place] != 49 return false
+            const bit = group[place] - 48
+            value = value | bit << (shiftOf(7 - place) if way.kind == codeHighKey else shiftOf(place))
+        }
+        to.Push(value)
+        return true
+    }
+    const bits u32 = 6 if way.letters == 4 else 5
+    var held u32 = 0
+    var count u32 = 0
+    var good usize = 0
+    while good < len(group) {
+        const value = meanings.Of[usize.From(group[good])]
+        if value == 255 { break }
+        held = held << bits | u32.From(value)
+        count += bits
+        good += 1
+        if count >= 8 {
+            count -= 8
+            const place = i32.From(count) else 0
+            to.Push(byteAt(u64.From(held), place))
+            held = held & (1 << count) - 1
+        }
+    }
+    // What is left of the last letter has to be zero, and no letter may be there in vain.
+    if held != 0 || count >= bits return false
+    for place in good..len(group) { if group[place] != 61 return false }
+    good > 0
+}
+
+fn shiftOf(place usize) u8 {
+    const shift = u8.From(place) else 0
+    shift
+}
+
+fn byteAt(value u64, shift i32) u8 {
+    const by = u64.From(shift) else 0
+    const byte = u8.From(value >> by & 255) else 0
+    byte
+}

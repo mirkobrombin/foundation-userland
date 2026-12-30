@@ -1,0 +1,168 @@
+package userland.core
+
+import std.array
+import userland.kernel
+
+const specialRights u32 = 0xc00
+const everyRight u32 = 0xfff
+
+// One step of a mode such as `g+w`: which rights it is about, and what happens to them.
+struct modeStep {
+    // The rights of those who are named, or 0 when nobody is.
+    who u32
+    sign u8
+    bits u32
+    // Where rights are copied from: how far theirs are from the lowest bits. 9 when they are not copied.
+    copied u32
+    // Whether `X` is there, which gives the right to run only to what has it already and to folders.
+    some bool
+    // The rights that the step speaks of. A folder keeps the others among the two special ones.
+    named u32
+    isNumber bool
+}
+
+// Rights as a word on the command line gives them.
+struct Mode {
+    steps array.Array<modeStep>
+
+    // The rights of a file that has some already. `hidden` are those that new files do not get.
+    fn Of(self, old u32, isFolder bool, hidden u32) u32 {
+        var now = old & everyRight
+        for step in self.steps {
+            var value = step.bits
+            if step.copied < 9 {
+                const one = (now >> step.copied) & 7
+                value = one | one << 3 | one << 6
+            }
+            if step.some && (isFolder || (now & 0x49) != 0) { value = value | 0x49 }
+            const kept = specialRights & ~step.named if isFolder else 0
+            var about = everyRight & ~hidden
+            if step.who != 0 { about = step.who }
+            if step.isNumber { about = everyRight }
+            value = value & about & ~kept
+            match step.sign {
+                43: { now = now | value }
+                45: { now = now & ~value }
+                _: {
+                    const others = ~step.who if step.who != 0 else 0
+                    now = now & (others | kept) | value
+                }
+            }
+        }
+        now & everyRight
+    }
+
+    // Whether the rights depend on those that new files do not get.
+    fn needsHidden(self) bool {
+        for step in self.steps { if step.who == 0 && !step.isNumber return true }
+        false
+    }
+}
+
+// A mode that changes nothing.
+fn NoMode() Mode { Mode { steps = array.New<modeStep>() } }
+
+// The mode that gives exactly these rights.
+fn numberMode(rights u32) Mode {
+    var mode = NoMode()
+    mode.steps.Push(numberStep(61, rights, false))
+    mode
+}
+
+// Reads a number in base 8. None when it is none or too large.
+fn octal(text kernel.Block, from usize, to usize) Option<u32> {
+    if from == to return .None
+    var value u32 = 0
+    for at in from..to {
+        if text[at] < 48 || text[at] > 55 return .None
+        value = value * 8 + u32.From(text[at] - 48)
+        if value > everyRight return .None
+    }
+    .Some(value)
+}
+
+fn numberStep(sign u8, value u32, all bool) modeStep {
+    const named = everyRight if all else value | ~specialRights
+    modeStep { who = 0 sign = sign bits = value copied = 9 some = false named = named isNumber = true }
+}
+
+// Reads a mode such as `755`, `u=rwx,go-w` or `+X`. None when it is not one.
+fn ReadMode(text kernel.Block) Option<Mode> {
+    var mode = NoMode()
+    if len(text) > 0 && text[0] >= 48 && text[0] <= 57 {
+        match octal(text, 0, len(text)) {
+            Some(value): {
+                mode.steps.Push(numberStep(61, value, len(text) > 4))
+                return .Some($mode)
+            }
+            None: { return .None }
+        }
+    }
+    var at usize = 0
+    while true {
+        const end = kernel.Find(text, at, len(text), 44)
+        if !readSteps(text, at, end, &mode.steps) return .None
+        if end == len(text) return .Some($mode)
+        at = end + 1
+    }
+    .None
+}
+
+fn readSteps(text kernel.Block, from usize, end usize, &steps array.Array<modeStep>) bool {
+    var at = from
+    var who u32 = 0
+    while at < end && !isModeSign(text[at]) {
+        match text[at] {
+            117: { who = who | 0x9c0 }
+            103: { who = who | 0x438 }
+            111: { who = who | 0x207 }
+            97: { who = everyRight }
+            _: { return false }
+        }
+        at += 1
+    }
+    if at == end return false
+    while at < end {
+        const sign = text[at]
+        at += 1
+        var next = at
+        while next < end && !isModeSign(text[next]) { next += 1 }
+        if next > at && text[at] >= 48 && text[at] <= 55 {
+            if who != 0 return false
+            const value = octal(text, at, next) else { return false }
+            steps.Push(numberStep(sign, value, true))
+            at = next
+            continue
+        }
+        var step = modeStep {
+            who = who sign = sign bits = 0 copied = 9 some = false named = 0 isNumber = false
+        }
+        if next == at + 1 {
+            match text[at] {
+                117: { step.copied = 6 }
+                103: { step.copied = 3 }
+                111: { step.copied = 0 }
+                _: {}
+            }
+        }
+        if step.copied == 9 {
+            for place in at..next {
+                match text[place] {
+                    114: { step.bits = step.bits | 0x124 }
+                    119: { step.bits = step.bits | 0x92 }
+                    120: { step.bits = step.bits | 0x49 }
+                    88: { step.some = true }
+                    115: { step.bits = step.bits | specialRights }
+                    116: { step.bits = step.bits | 0x200 }
+                    _: { return false }
+                }
+            }
+            step.named = step.bits & (who if who != 0 else everyRight)
+        }
+        steps.Push(step)
+        at = next
+    }
+    true
+}
+
+fn isModeSign(byte u8) bool { byte == 43 || byte == 45 || byte == 61 }

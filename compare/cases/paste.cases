@@ -1,0 +1,18 @@
+every: printf '1\n2\n3\n' >a; printf 'x\ny\n' >b
+paste a b; echo $?; paste -s a b; echo $?; paste -d ',;' a b a; echo $?; paste -s -d ',;' a b; echo $?; paste -d '\n' a b; echo $?; paste -d '\0' a b; echo $?
+paste -d '\t\\' a b a; echo $?; paste -d '\x' a b; echo $?; paste -d 'a\' a b; echo $?; paste -d '' a b; echo $?; paste - - <a; echo $?; paste -s - a <b; echo $?
+paste a none; echo $?; paste none a; echo $?; paste -s none a; echo $?; paste . a; echo $?; paste -s . a; echo $?; paste -z a b; echo $?
+paste - - <b -; echo $?; paste -d; echo $?; printf 'a\nb' | paste -; echo $?; printf 'a\nb' | paste -s; echo $?; printf 'a\nb' | paste - a; echo $?; printf '' | paste; echo $?
+printf '' | paste -s; echo $?; printf '' | paste - a; echo $?; printf '' | paste -s - a; echo $?; paste a a - <a; echo $?; paste -d '\b\f\n\r\t\v\\' a a a a a a a a; echo $?; paste -d 'é' a b; echo $?
+paste -d 'é:' a b a; echo $?; paste a >/dev/full; echo $?; paste -s a >/dev/full; echo $?; paste - <&-; echo $?; paste -s - <&-; echo $?; paste -d '\a' a b; echo $?
+paste -d '\1' a b; echo $?; paste -zs a b; echo $?; paste -d: - - - <a; echo $?; paste -d , -s /dev/null a; echo $?; paste /dev/null /dev/null; echo $?; paste -d '\0,' a b a; echo $?
+paste -d 'a' -d 'b' a b; echo $?; paste -s -d '\n,' a; echo $?; paste -d '\é' a b; echo $?
+paste a b; echo $?; paste b a; echo $?; paste -s a b; echo $?; paste -d, a b; echo $?; paste -d ',;' a b a; echo $?; paste -d '\n' a b; echo $?
+paste -d '\0' a b; echo $?; paste -d '\t\\' a b a; echo $?; paste -d '\x' a b; echo $?; paste -d 'a\' a b; echo $?; paste -d '' a b; echo $?; paste - - <a; echo $?
+paste - - - <a; echo $?; paste -s - a <b; echo $?; paste -sd+ a; echo $?; paste a none; echo $?; paste none a; echo $?; paste -s none a; echo $?
+paste . a; echo $?; paste -s . a; echo $?; paste -z a b | od -c; echo $?; paste; echo $?; paste -d; echo $?; paste -x; echo $?
+printf 'a\nb' | paste -; echo $?; printf 'a\nb' | paste -s; echo $?; printf '' | paste; echo $?; printf '' | paste -s; echo $?
+every: printf '1\n2\n3\n' >a; printf 'x\ny\n' >b; printf '' >e
+paste e a; echo $?; paste -s e a; echo $?; paste e e; echo $?; paste a a - <a; echo $?; paste -d '\b\f\n\r\t\v\\' a a a a a a a a | od -c; echo $?; paste -d 'é' a b; echo $?
+paste -d 'é:' a b a; echo $?; paste a >/dev/full; echo $?; paste -s a >/dev/full; echo $?; paste - <&-; echo $?; paste --serial --delimiters=: a b; echo $?; paste --zero-terminated a | od -c; echo $?
+paste a - - b <b; echo $?; paste -d '\a' a b; echo $?

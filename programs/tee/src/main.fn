@@ -1,0 +1,10 @@
+package userland.program.tee
+
+import userland.base
+import userland.text
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("tee")
+    const code = text.Tee(&call, words)
+    base.Finish(&call, code, 1)
+}

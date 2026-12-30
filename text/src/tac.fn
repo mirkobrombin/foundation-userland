@@ -1,0 +1,299 @@
+package userland.text
+
+import std.array
+import userland.base
+import userland.kernel
+import userland.regex
+
+const tacHelp String = " [OPTION]... [FILE]...\nWrites the lines of each FILE, the last one first. Without a FILE, or for the name -, it reads the input.\n\n  -b, --before             what separates the parts stands before them and not behind them\n  -r, --regex              the separator is a pattern\n  -s, --separator=TEXT     what separates the parts, and not a new line\n      --help               show this help\n      --version            show the version\n"
+
+// Writes files from their end to their start.
+fn Tac(&call base.Call, words [String]) i32 {
+    var known = base.NoOptions()
+    known.Push($base.Letter(98, "before", base.No))
+    known.Push($base.Letter(114, "regex", base.No))
+    known.Push($base.Letter(115, "separator", base.Must))
+    var read = base.ReadUsual(words, $known)
+    var before = false
+    var isPattern = false
+    var mark = kernel.FromText("\n")
+    for given in read.Options {
+        const over = base.AnswerTo(&call, given, tacHelp, 1)
+        if over >= 0 return over
+        match given.Key {
+            98: { before = true }
+            114: { isPattern = true }
+            _: { mark = given.Value.Copy() }
+        }
+    }
+    if isPattern && mark.IsEmpty() {
+        call.WarnText("separator cannot be empty")
+        return 1
+    }
+    if mark.IsEmpty() { mark.Push(0) }
+    if read.Names.IsEmpty() { read.Names.Push($kernel.FromText("-")) }
+    var patterns = array.New<kernel.Block>()
+    if isPattern {
+        call.KnowLanguage()
+        patterns.Push($modern(mark))
+    }
+    var made = regex.Compile(patterns, regex.Rules { Extended = true Rows = true Whole = true }, $kernel.OpenLanguage())
+    if !made.Wrong.IsEmpty() {
+        const isBracket = kernel.FindBytes(made.Wrong, 0, len(made.Wrong), kernel.FromText("[")) < len(made.Wrong)
+        if isBracket { call.WarnText("Invalid regular expression") } else { call.Warn(made.Wrong) }
+        return 1
+    }
+    const wide = isPattern && call.IsWide()
+    var out = base.NewWriter(call.Out)
+    var failed = false
+    var closed = false
+    for name in read.Names {
+        const file = call.OpenInput(name) else code {
+            failed = true
+            var text = kernel.FromText("failed to open ")
+            text.Add(call.Quoted(name))
+            text.AddText(" for reading: ")
+            text.AddText(kernel.Message(code))
+            call.Warn(text)
+            continue
+        }
+        const code = tacPattern(&out, file, &made.Pattern, before, wide) if isPattern else tacFile(&out, file, mark, before)
+        call.CloseInput(file)
+        if code == 0 { continue }
+        failed = true
+        var text = call.Named(kernel.FromText("standard input")) if base.IsInput(name) else call.Named(name)
+        text.AddText(": read error: ")
+        text.AddText(kernel.Message(code))
+        call.Warn(text)
+        if base.IsInput(name) && code == kernel.BadFile { closed = true }
+    }
+    const code = base.Ended(&call, &out)
+    if closed { call.WarnFile(kernel.FromText("-"), kernel.BadFile) }
+    1 if failed || code != 0 else 0
+}
+
+// The last place where a mark ends before `to`, or `to` when there is none.
+fn lastMark(text kernel.Block, to usize, mark kernel.Block) usize {
+    const size = len(mark)
+    if size == 1 return kernel.FindLast(text, 0, to, mark[0])
+    if to < size return to
+    var high = to - size + 1
+    while high > 0 {
+        const place = kernel.FindLast(text, 0, high, mark[0])
+        if place == high return to
+        if kernel.Compare(text, place, place + size, mark, 0, size) == 0 return place
+        high = place
+    }
+    to
+}
+
+// Text whose parts are written from the last to the first.
+struct unwound {
+    text kernel.Block
+    // What stands behind this place was written.
+    shown usize
+    // The next mark ends before this place.
+    limit usize
+}
+
+methods unwound {
+    // Writes all parts that start behind a mark.
+    fn write(&self, &out base.Writer, mark kernel.Block, before bool, far usize) void {
+        var to = far if far < self.limit else self.limit
+        const size = len(mark)
+        while true {
+            const place = lastMark(self.text, to, mark)
+            if place == to return
+            const from = place if before else place + size
+            out.Held.AddPart(self.text, from, self.shown)
+            out.Pass()
+            self.shown = from
+            self.limit = place
+            to = place
+        }
+    }
+}
+
+fn tacFile(&out base.Writer, file i32, mark kernel.Block, before bool) i32 {
+    var now = unwound { text = kernel.New() shown = 0 limit = 0 }
+    match sizeOfInput(file) {
+        Some(size): {
+            var high = size
+            var last = true
+            while high > 0 && out.Failed == 0 {
+                // A long part is read in steps that grow, so that it is not moved too often.
+                const held = u64.From(now.shown)
+                const wish = held if held > u64.From(partSize) else u64.From(partSize)
+                const over = high % u64.From(partSize)
+                const step = wish if over == 0 else over
+                const low = high - step if step < high else 0
+                var text = kernel.WithRoom(usizeOf(high - low) + now.shown)
+                while u64.From(len(text)) < high - low {
+                    const at = low + u64.From(len(text))
+                    const got = kernel.ReadAt(file, &text, usizeOf(high - at), at) else code { return code }
+                    // The file became shorter.
+                    if got == 0 { break }
+                }
+                const head = len(text)
+                text.AddPart(now.text, 0, now.shown)
+                now.limit = len(text) if last else head + now.limit
+                now.shown = len(text)
+                now.text = $text
+                last = false
+                now.write(&out, mark, before, head + len(mark) - 1)
+                high = low
+            }
+        }
+        None: {
+            while true {
+                const got = kernel.Read(file, &now.text, partSize) else code { return code }
+                if got == 0 { break }
+            }
+            now.limit = len(now.text)
+            now.shown = now.limit
+            now.write(&out, mark, before, now.limit)
+        }
+    }
+    out.Held.AddPart(now.text, 0, now.shown)
+    out.Pass()
+    0
+}
+
+// The size of a file that can be read at any place.
+fn sizeOfInput(file i32) Option<u64> {
+    const facts = kernel.About(file) else { return .None }
+    if !facts.IsFile() || facts.Size == 0 return .None
+    .Some(facts.Size)
+}
+
+fn tacPattern(&out base.Writer, file i32, &pattern regex.Regex, before bool, wide bool) i32 {
+    var text = kernel.New()
+    match sizeOfInput(file) {
+        Some(_): { discard kernel.SeekTo(file, 0, kernel.FromStart) }
+        None: {}
+    }
+    while true {
+        const got = kernel.Read(file, &text, partSize) else code { return code }
+        if got == 0 { break }
+    }
+    const all = len(text)
+    // All places where a match can start.
+    var places = array.New<usize>()
+    var at usize = 0
+    while at < all {
+        const found = pattern.Locate(text, 0, all, at)
+        if !found.Some || found.From >= all { break }
+        places.Push(found.From)
+        const step = kernel.Decode(text, found.From, all).Size if wide else 1
+        at = found.From + (step if step > 1 else 1)
+    }
+    var shown = all
+    var limit = all
+    var index = len(places)
+    while index > 0 && out.Failed == 0 {
+        index -= 1
+        const place = places[index]
+        if place >= limit { continue }
+        // Going backwards, a match cannot reach into the one behind it.
+        const found = pattern.Locate(text, 0, limit, place)
+        if !found.Some || found.From != place { continue }
+        const from = place if before else found.To
+        out.Held.AddPart(text, from, shown)
+        out.Pass()
+        shown = from
+        limit = place
+    }
+    out.Held.AddPart(text, 0, shown)
+    out.Pass()
+    0
+}
+
+// Turns a pattern of the old kind that tac reads into the one of `grep -E`. In the old kind, + and ? repeat
+// something, braces and | stand for themselves, and there are no names such as [:digit:].
+fn modern(old kernel.Block) kernel.Block {
+    var made = kernel.New()
+    var at usize = 0
+    // Nothing stands before this place that could be repeated.
+    var first = true
+    while at < len(old) {
+        const byte = old[at]
+        at += 1
+        if byte == 92 {
+            if at == len(old) {
+                made.Push(92)
+                return made
+            }
+            const next = old[at]
+            at += 1
+            match next {
+                40: {
+                    made.Push(40)
+                    first = true
+                    continue
+                }
+                41: { made.Push(41) }
+                124: {
+                    made.Push(124)
+                    first = true
+                    continue
+                }
+                110: { made.Push(110) }
+                _: {
+                    made.Push(92)
+                    made.Push(next)
+                }
+            }
+            first = false
+            continue
+        }
+        if byte == 91 {
+            at = addBracket(&made, old, at)
+            first = false
+            continue
+        }
+        if byte == 46 {
+            made.AddText("[^\n]")
+            first = false
+            continue
+        }
+        const repeats = byte == 42 || byte == 43 || byte == 63
+        if repeats && !first {
+            made.Push(byte)
+            continue
+        }
+        if repeats || byte == 40 || byte == 41 || byte == 123 || byte == 125 || byte == 124 { made.Push(92) }
+        made.Push(byte)
+        first = false
+    }
+    made
+}
+
+// Copies a set of characters. Returns the place behind it.
+fn addBracket(&made kernel.Block, old kernel.Block, start usize) usize {
+    var at = start
+    var not = false
+    if at < len(old) && old[at] == 94 {
+        not = true
+        at += 1
+    }
+    const from = at
+    if at < len(old) && old[at] == 93 { at += 1 }
+    while at < len(old) && old[at] != 93 { at += 1 }
+    if at == len(old) {
+        made.Push(91)
+        return at
+    }
+    // A bracket inside would start a name, so it moves to the end of the set.
+    var inner = kernel.New()
+    var bracket = false
+    for index in from..at {
+        const next = old[index + 1]
+        if old[index] == 91 && (next == 58 || next == 46 || next == 61) { bracket = true } else { inner.Push(old[index]) }
+    }
+    made.Push(91)
+    if not { made.Push(94) }
+    made.Add(inner)
+    if bracket { made.Push(91) }
+    made.Push(93)
+    at + 1
+}

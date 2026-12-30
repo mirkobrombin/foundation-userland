@@ -67,13 +67,14 @@ fn wrong(start String, word kernel.Block, end String) Given {
 // Reads the words of a command as getopt_long does: options may stand after names, long ones may
 // be cut short while they stay clear, and `--` ends them. The first wrong one ends the reading.
 fn Read(words [String], known [Known]) Words {
-    ReadBlocks(blocksOf(words), known, kernel.HasVariable("POSIXLY_CORRECT"))
+    ReadBlocks(Blocks(words), known, kernel.HasVariable("POSIXLY_CORRECT"))
 }
 
 // Like Read, but the first name ends the options, for a command that starts another one.
-fn ReadFirst(words [String], known [Known]) Words { ReadBlocks(blocksOf(words), known, true) }
+fn ReadFirst(words [String], known [Known]) Words { ReadBlocks(Blocks(words), known, true) }
 
-fn blocksOf(words [String]) array.Array<kernel.Block> {
+// The words of a command as bytes.
+fn Blocks(words [String]) array.Array<kernel.Block> {
     var all = array.New<kernel.Block>()
     for word in words { all.Push($kernel.FromText(word)) }
     all

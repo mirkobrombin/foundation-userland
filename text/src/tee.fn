@@ -1,0 +1,123 @@
+package userland.text
+
+import std.array
+import userland.base
+import userland.kernel
+
+const teeHelp String = " [OPTION]... [FILE]...\nWrites what it reads to the output and to each FILE.\n\n  -a, --append              add to the files and do not empty them\n  -i, --ignore-interrupts   go on after an interrupt\n  -p                        go on when a pipe is closed, and tell about other errors\n      --output-error[=MODE]    what to do when something cannot be written\n      --help                show this help\n      --version             show the version\n\nMODE is one of these. Without it, the first closed pipe ends the command.\n  warn          tell about each error\n  warn-nopipe   tell about each error except closed pipes; -p and --output-error mean this\n  exit          end with the first error\n  exit-nopipe   end with the first error that is not a closed pipe\n"
+
+const teeModeKey i32 = 300
+
+const modePlain i32 = 0
+const modeWarn i32 = 1
+const modeWarnNoPipe i32 = 2
+const modeExit i32 = 3
+const modeExitNoPipe i32 = 4
+
+struct sink {
+    file i32
+    name kernel.Block
+    open bool
+}
+
+// Writes the input to the output and to files.
+fn Tee(&call base.Call, words [String]) i32 {
+    var known = base.NoOptions()
+    known.Push($base.Letter(97, "append", base.No))
+    known.Push($base.Letter(105, "ignore-interrupts", base.No))
+    known.Push($base.Letter(112, "", base.No))
+    known.Push($base.Long(teeModeKey, "output-error", base.May))
+    const read = base.ReadUsual(words, $known)
+    var append = false
+    var ignores = false
+    var mode = modePlain
+    for given in read.Options {
+        const over = base.AnswerTo(&call, given, teeHelp, 1)
+        if over >= 0 return over
+        match given.Key {
+            97: { append = true }
+            105: { ignores = true }
+            _: {
+                mode = modeWarnNoPipe
+                if given.HasValue {
+                    mode = call.Choose(
+                        "--output-error", given.Value, ["warn", "warn-nopipe", "exit", "exit-nopipe"],
+                        [modeWarn, modeWarnNoPipe, modeExit, modeExitNoPipe]
+                    )
+                    if mode < 0 return 1
+                }
+            }
+        }
+    }
+    if ignores { discard kernel.SetSignal(kernel.Interrupt, kernel.IgnoreSignal) }
+    if mode != modePlain { discard kernel.SetSignal(kernel.BrokenPipe, kernel.IgnoreSignal) }
+    var sinks = array.New<sink>()
+    sinks.Push($sink { file = call.Out name = kernel.FromText("standard output") open = true })
+    var failed = false
+    const flags = kernel.WriteOnly | kernel.Create | (kernel.Append if append else kernel.Truncate)
+    for name in read.Names {
+        const file = kernel.Open(call.Folder, name, flags, 0x1b6) else code {
+            call.WarnFile(name, code)
+            failed = true
+            if mode == modeExit || mode == modeExitNoPipe return 1
+            continue
+        }
+        sinks.Push($sink { file = file name = name.Copy() open = true })
+    }
+    const code = spread(&call, &sinks, mode)
+    for index in 1..len(sinks) {
+        const closed = kernel.Close(sinks[index].file)
+        if !sinks[index].open { continue }
+        match closed {
+            Ok: {}
+            Err(why): {
+                call.WarnFile(sinks[index].name, why)
+                failed = true
+            }
+        }
+    }
+    1 if failed || code != 0 else 0
+}
+
+fn spread(&call base.Call, &sinks array.Array<sink>, mode i32) i32 {
+    var text = kernel.New()
+    var failed = false
+    var open = len(sinks)
+    // A closed pipe is noticed also while nothing comes in.
+    const watches = (mode == modeWarnNoPipe || mode == modeExitNoPipe) && isPipe(call.Out)
+    while open > 0 {
+        text.Clear()
+        if watches && sinks[0].open && open == 1 && kernel.IsLeft(call.In, call.Out) { break }
+        const size = kernel.Read(call.In, &text, partSize) else code {
+            call.WarnCode("read error", code)
+            if code == kernel.BadFile { call.WarnCode("standard input", code) }
+            return 1
+        }
+        if size == 0 { break }
+        for index in 0..len(sinks) {
+            if !sinks[index].open { continue }
+            const why = writeCode(sinks[index].file, text)
+            if why == 0 { continue }
+            sinks[index].open = false
+            open -= 1
+            const quiet = why == kernel.Pipe && (mode == modeWarnNoPipe || mode == modeExitNoPipe)
+            if quiet { continue }
+            call.WarnFile(sinks[index].name, why)
+            failed = true
+            if mode == modeExit || mode == modeExitNoPipe return 1
+        }
+    }
+    1 if failed else 0
+}
+
+fn isPipe(file i32) bool {
+    const facts = kernel.About(file) else { return false }
+    facts.IsPipe()
+}
+
+fn writeCode(file i32, text kernel.Block) i32 {
+    match kernel.Write(file, text, 0, len(text)) {
+        Ok: 0
+        Err(code): code
+    }
+}

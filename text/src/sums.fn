@@ -1,0 +1,618 @@
+package userland.text
+
+import std.array
+import userland.base
+import userland.kernel
+
+const sumHelp String = " [OPTION]... [FILE]...\nWrites a sum of the bytes of each FILE and how many blocks it has. Without a FILE, or for the name -, it reads the\ninput.\n\n  -r            the sum of BSD, with blocks of 1 KiB; this is what happens without an option\n  -s, --sysv    the sum of System V, with blocks of 512 bytes\n      --help    show this help\n      --version show the version\n"
+
+const digestHelp String = " [OPTION]... [FILE]...\nWrites the {} sum of each FILE, or checks the sums that a list has. Without a FILE, or for the name -, it reads the\ninput.\n\n  -b, --binary          put a * before the names\n  -c, --check           read lists of sums and check them\n"
+const lengthHelp String = "  -l, --length=BITS     how long the sum is; a multiple of 8\n"
+const moreDigestHelp String = "      --tag             write lines in the form of BSD\n  -t, --text            put a space before the names; this is what happens without an option\n  -z, --zero            a line ends in a zero byte, and names are written as they are\n\nWith -c:\n      --ignore-missing  say nothing about files that are not there\n      --quiet           say nothing about files that are right\n      --status          write nothing; only the exit code tells the result\n      --strict          lines with a wrong form count as an error\n  -w, --warn            tell each line with a wrong form\n\n      --help            show this help\n      --version         show the version\n"
+
+const readPart usize = 131072
+
+fn Sum(&call base.Call, words [String]) i32 {
+    var known = base.NoOptions()
+    known.Push($base.Letter(114, "", base.No))
+    known.Push($base.Letter(115, "sysv", base.No))
+    var read = base.ReadUsual(words, $known)
+    var system = false
+    for given in read.Options {
+        const over = base.AnswerTo(&call, given, sumHelp, 1)
+        if over >= 0 return over
+        system = given.Key == 115
+    }
+    const named = !read.Names.IsEmpty()
+    if !named { read.Names.Push($kernel.FromText("-")) }
+    var out = base.NewWriter(call.Out)
+    var text = kernel.New()
+    var failed = false
+    var closed = false
+    for name in read.Names {
+        var sum u64 = 0
+        var size u64 = 0
+        var code i32 = 0
+        match call.OpenInput(name) {
+            Err(number): { code = number }
+            Ok(file): {
+                while code == 0 {
+                    text.Clear()
+                    const count = kernel.Read(file, &text, readPart) else number {
+                        code = number
+                        0
+                    }
+                    if count == 0 { break }
+                    size += u64.From(count)
+                    sum = sum + kernel.SumOf(text, 0, count) if system else turnedSum(text, sum)
+                }
+                call.CloseInput(file)
+            }
+        }
+        if code != 0 {
+            out.Flush()
+            call.WarnFile(name, code)
+            failed = true
+            if base.IsInput(name) && code == kernel.BadFile { closed = true }
+            continue
+        }
+        if system {
+            const low = sum & 0xffffffff
+            const once = (low & 0xffff) + (low >> 16)
+            out.Held.AddNumber((once & 0xffff) + (once >> 16), 0)
+            out.Held.Push(32)
+            out.Held.AddNumber((size + 511) / 512, 0)
+        } else {
+            var zeros u64 = 10000
+            while zeros > sum && zeros > 1 {
+                out.Held.Push(48)
+                zeros = zeros / 10
+            }
+            out.Held.AddNumber(sum, 0)
+            out.Held.Push(32)
+            out.Held.AddNumber((size + 1023) / 1024, 5)
+        }
+        if named {
+            out.Held.Push(32)
+            out.Held.Add(name)
+        }
+        out.Held.Push(10)
+        out.Pass()
+    }
+    endSums(&call, &out, failed, closed)
+}
+
+// Ends a command that wrote sums. An error of the output is told without its reason, as GNU does.
+fn endSums(&call base.Call, &out base.Writer, failed bool, closed bool) i32 {
+    out.Flush()
+    if out.Failed != 0 {
+        call.WarnText("write error")
+        return 1
+    }
+    if closed { call.WarnCode("standard input", kernel.BadFile) }
+    1 if failed else 0
+}
+
+// The sum of BSD: 16 bits that turn to the right by one before each byte is added.
+fn turnedSum(text kernel.Block, start u64) u64 {
+    var sum = start
+    for byte in text { sum = (sum >> 1) + ((sum & 1) << 15) + u64.From(byte) & 0xffff }
+    sum
+}
+
+const digestTagKey i32 = 300
+const ignoreMissingKey i32 = 301
+const digestQuietKey i32 = 302
+const digestStatusKey i32 = 303
+const strictKey i32 = 304
+
+// A way to make sums.
+struct digest {
+    blake bool
+    // How many bytes a sum has.
+    size usize
+}
+
+fn tagOf(way digest) String { return "BLAKE2b" if way.blake else "MD5" }
+
+fn Md5sum(&call base.Call, words [String]) i32 { digests(&call, words, digest { blake = false size = 16 }) }
+
+fn B2sum(&call base.Call, words [String]) i32 { digests(&call, words, digest { blake = true size = 64 }) }
+
+struct digestPlan {
+    way digest
+    // 1 with -b, 0 with -t, and -1 without both.
+    binary i32
+    check bool
+    tag bool
+    end u8
+    ignoresMissing bool
+    quiet bool
+    status bool
+    strict bool
+    warn bool
+}
+
+fn digests(&call base.Call, words [String], way digest) i32 {
+    var known = base.NoOptions()
+    known.Push($base.Letter(98, "binary", base.No))
+    known.Push($base.Letter(99, "check", base.No))
+    if way.blake { known.Push($base.Letter(108, "length", base.Must)) }
+    known.Push($base.Long(ignoreMissingKey, "ignore-missing", base.No))
+    known.Push($base.Long(digestQuietKey, "quiet", base.No))
+    known.Push($base.Long(digestStatusKey, "status", base.No))
+    known.Push($base.Long(strictKey, "strict", base.No))
+    known.Push($base.Long(digestTagKey, "tag", base.No))
+    known.Push($base.Letter(116, "text", base.No))
+    known.Push($base.Letter(119, "warn", base.No))
+    known.Push($base.Letter(122, "zero", base.No))
+    var read = base.ReadUsual(words, $known)
+    var plan = digestPlan {
+        way = way binary = -1 check = false tag = false end = 10 ignoresMissing = false quiet = false status = false
+        strict = false warn = false
+    }
+    var bits u64 = 0
+    var given = kernel.New()
+    for one in read.Options {
+        const over = base.AnswerTo(&call, one, digestHelp + (lengthHelp if way.blake else "") + moreDigestHelp, 1)
+        if over >= 0 return over
+        match one.Key {
+            98: { plan.binary = 1 }
+            99: { plan.check = true }
+            108: {
+                const amount = base.ReadAmount(one.Value, "")
+                if amount.State == base.WrongAmount {
+                    base.WrongWord(&call, "invalid length: ", one.Value)
+                    return 1
+                }
+                bits = amount.Value
+                given = one.Value.Copy()
+            }
+            ignoreMissingKey: { plan.ignoresMissing = true }
+            digestQuietKey: {
+                plan.quiet = true
+                plan.status = false
+                plan.warn = false
+            }
+            digestStatusKey: {
+                plan.quiet = false
+                plan.status = true
+                plan.warn = false
+            }
+            strictKey: { plan.strict = true }
+            digestTagKey: {
+                plan.tag = true
+                plan.binary = 1
+            }
+            116: { plan.binary = 0 }
+            119: {
+                plan.quiet = false
+                plan.status = false
+                plan.warn = true
+            }
+            _: { plan.end = 0 }
+        }
+    }
+    if bits > 512 { bits = 512 }
+    if bits % 8 != 0 {
+        base.WrongWord(&call, "invalid length: ", given)
+        call.WarnText("length is not a multiple of 8")
+        return 1
+    }
+    if bits > 0 { plan.way.size = usizeOf(bits / 8) }
+    const misuse = misused(plan)
+    if misuse != "" {
+        call.Misused(kernel.FromText(misuse))
+        return 1
+    }
+    if read.Names.IsEmpty() { read.Names.Push($kernel.FromText("-")) }
+    var out = base.NewWriter(call.Out)
+    var failed = false
+    var closed = false
+    if plan.check {
+        var checker = digestCheck { plan = $plan turned = -1 }
+        for name in read.Names { if !checker.list(&call, &out, name) { failed = true } }
+        return endSums(&call, &out, failed, closed)
+    }
+    var made = newHasher(plan.way)
+    for name in read.Names {
+        const code = made.file(call, name)
+        if code != 0 {
+            out.Flush()
+            call.WarnFile(name, code)
+            failed = true
+            if base.IsInput(name) && code == kernel.BadFile { closed = true }
+            continue
+        }
+        addDigestLine(&out.Held, name, made, plan)
+        out.Pass()
+    }
+    endSums(&call, &out, failed, closed)
+}
+
+// What is wrong with the options together, or nothing.
+fn misused(plan digestPlan) String {
+    if plan.tag && plan.binary == 0 return "--tag does not support --text mode"
+    if plan.check {
+        if plan.end == 0 return "the --zero option is not supported when verifying checksums"
+        if plan.tag return "the --tag option is meaningless when verifying checksums"
+        if plan.binary >= 0 return "the --binary and --text options are meaningless when verifying checksums"
+        return ""
+    }
+    if plan.ignoresMissing return "the --ignore-missing option is meaningful only when verifying checksums"
+    if plan.status return "the --status option is meaningful only when verifying checksums"
+    if plan.warn return "the --warn option is meaningful only when verifying checksums"
+    if plan.quiet return "the --quiet option is meaningful only when verifying checksums"
+    if plan.strict return "the --strict option is meaningful only when verifying checksums"
+    ""
+}
+
+fn addDigestLine(&to kernel.Block, name kernel.Block, made hasher, plan digestPlan) void {
+    const marked = plan.end == 10 && isMarked(name)
+    if marked { to.Push(92) }
+    if plan.tag {
+        to.AddText(tagOf(plan.way))
+        if plan.way.blake && plan.way.size < 64 {
+            to.Push(45)
+            to.AddNumber(u64.From(plan.way.size * 8), 0)
+        }
+        to.AddText(" (")
+        addMarked(&to, name, marked)
+        to.AddText(") = ")
+        made.addHex(&to)
+    } else {
+        made.addHex(&to)
+        to.Push(32)
+        to.Push(42 if plan.binary == 1 else 32)
+        addMarked(&to, name, marked)
+    }
+    to.Push(plan.end)
+}
+
+// Whether a name has bytes that a line cannot hold as they are.
+fn isMarked(name kernel.Block) bool {
+    for byte in name { if byte == 92 || byte == 10 || byte == 13 return true }
+    false
+}
+
+fn addMarked(&to kernel.Block, name kernel.Block, marked bool) void {
+    if !marked {
+        to.Add(name)
+        return
+    }
+    for byte in name {
+        match byte {
+            10: { to.AddText("\\n") }
+            13: { to.AddText("\\r") }
+            92: { to.AddText("\\\\") }
+            _: { to.Push(byte) }
+        }
+    }
+}
+
+// Makes the sum of one file after the other.
+struct hasher {
+    way digest
+    state [8]u64
+    text kernel.Block
+}
+
+fn newHasher(way digest) hasher { hasher { way = way state = [0; 8] text = kernel.New() } }
+
+methods hasher {
+    fn start(&self) void {
+        if self.way.blake {
+            const size = u64.From(self.way.size)
+            self.state = [blake0 ^ 0x01010000 ^ size, blake1, blake2, blake3, blake4, blake5, blake6, blake7]
+        } else {
+            self.state = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0, 0, 0, 0]
+        }
+    }
+
+    // Makes the sum of a file. Returns the number of an error, or 0.
+    fn file(&self, call base.Call, name kernel.Block) i32 {
+        const file = call.OpenInput(name) else code { return code }
+        const code = self.read(file)
+        call.CloseInput(file)
+        code
+    }
+
+    fn read(&self, file i32) i32 {
+        self.start()
+        var state = self.state
+        var text = replace self.text with kernel.New()
+        const code = self.work(file, &state, &text)
+        self.state = state
+        self.text = $text
+        code
+    }
+
+    fn work(self, file i32, &state [8]u64, &text kernel.Block) i32 {
+        const part usize = 128 if self.way.blake else 64
+        var size u64 = 0
+        text.Clear()
+        while true {
+            const count = kernel.Read(file, &text, readPart) else code { return code }
+            const held = len(text)
+            if count == 0 { break }
+            // The last part is worked in at the end, since BLAKE2b marks it.
+            const whole = (held - 1) / part * part
+            if whole == 0 { continue }
+            if self.way.blake { blakeParts(&state, text, 0, whole, size, false, 0) } else {
+                md5Parts(&state, text, 0, whole)
+            }
+            size += u64.From(whole)
+            text.DropFirst(whole)
+        }
+        const all = size + u64.From(len(text))
+        if self.way.blake {
+            while len(text) < 128 { text.Push(0) }
+            blakeParts(&state, text, 0, 128, 0, true, all)
+            return 0
+        }
+        text.Push(128)
+        while len(text) % 64 != 56 { text.Push(0) }
+        const bits = all * 8
+        for step in 0..8 { text.Push(byteAt(bits, step * 8)) }
+        md5Parts(&state, text, 0, len(text))
+        0
+    }
+
+    fn byteOf(self, index usize) u8 {
+        if self.way.blake return byteAt(self.state[index / 8], shiftIn(index % 8))
+        byteAt(self.state[index / 4], shiftIn(index % 4))
+    }
+
+    fn addHex(self, &to kernel.Block) void {
+        for index in 0..self.way.size {
+            const byte = self.byteOf(index)
+            to.Push(hexOf(byte >> 4))
+            to.Push(hexOf(byte & 15))
+        }
+    }
+}
+
+fn shiftIn(place usize) i32 {
+    const shift = i32.From(place * 8) else 0
+    shift
+}
+
+fn hexOf(value u8) u8 { value + 48 if value < 10 else value + 87 }
+
+fn valueOfHex(byte u8) u8 {
+    if kernel.IsDigit(byte) return byte - 48
+    const small = byte | 32
+    if small >= 97 && small <= 102 return small - 87
+    255
+}
+
+// A line of a list: what the sum should be, and of which file.
+struct wantedSum {
+    sum kernel.Block
+    name kernel.Block
+}
+
+struct digestCheck {
+    plan digestPlan
+    // Whether the names stand behind one space only: 1 or 0, and -1 while no line has told it.
+    turned i32
+}
+
+methods digestCheck {
+    fn list(&self, &call base.Call, &out base.Writer, name kernel.Block) bool {
+        const isInput = base.IsInput(name)
+        const shown = kernel.FromText("standard input") if isInput else name.Copy()
+        const file = call.OpenInput(name) else code {
+            out.Flush()
+            call.WarnFile(name, code)
+            return false
+        }
+        var from = newFeed(file, 10)
+        var number u64 = 0
+        var bad u64 = 0
+        var good u64 = 0
+        var different u64 = 0
+        var missing u64 = 0
+        var right = false
+        while out.Failed == 0 {
+            const one = from.next() else { break }
+            number += 1
+            if one.to > one.from && from.text[one.from] == 35 { continue }
+            var end = one.to
+            if end > one.from && from.text[end - 1] == 13 { end -= 1 }
+            if end == one.from { continue }
+            const wanted = self.parse(from.text.Part(one.from, end))
+            if wanted.sum.IsEmpty() || isInput && base.IsInput(wanted.name) {
+                bad += 1
+                if self.plan.warn {
+                    out.Flush()
+                    var text = call.Named(shown)
+                    text.AddText(": ")
+                    text.AddNumber(number, 0)
+                    text.AddText(": improperly formatted " + tagOf(self.plan.way) + " checksum line")
+                    call.Warn(text)
+                }
+                continue
+            }
+            good += 1
+            var way = self.plan.way
+            way.size = len(wanted.sum)
+            var made = newHasher(way)
+            const code = made.file(call, wanted.name)
+            if code == kernel.NoEntry && self.plan.ignoresMissing { continue }
+            if code != 0 {
+                out.Flush()
+                call.WarnFile(wanted.name, code)
+                missing += 1
+                if !self.plan.status { addResult(&out.Held, wanted.name, ": FAILED open or read\n") }
+                continue
+            }
+            var same = true
+            for index in 0..len(wanted.sum) { if made.byteOf(index) != wanted.sum[index] { same = false } }
+            if same { right = true } else { different += 1 }
+            if !self.plan.status && !(same && self.plan.quiet) {
+                addResult(&out.Held, wanted.name, ": OK\n" if same else ": FAILED\n")
+            }
+            out.Pass()
+        }
+        call.CloseInput(file)
+        out.Flush()
+        if from.failed != 0 {
+            var text = call.Named(shown)
+            text.AddText(": read error")
+            call.Warn(text)
+            return false
+        }
+        if good == 0 {
+            var text = call.Named(shown)
+            text.AddText(": no properly formatted checksum lines found")
+            call.Warn(text)
+            return false
+        }
+        if !self.plan.status {
+            warnCount(&call, bad, " line is improperly formatted", " lines are improperly formatted")
+            warnCount(&call, missing, " listed file could not be read", " listed files could not be read")
+            warnCount(&call, different, " computed checksum did NOT match", " computed checksums did NOT match")
+            if self.plan.ignoresMissing && !right && missing == 0 {
+                var text = call.Named(shown)
+                text.AddText(": no file was verified")
+                call.Warn(text)
+            }
+        }
+        right && different == 0 && missing == 0 && !(self.plan.strict && bad > 0)
+    }
+
+    // Takes a line apart. The sum is empty when the line has another form.
+    fn parse(&self, given kernel.Block) wantedSum {
+        var made = wantedSum { sum = kernel.New() name = kernel.New() }
+        var at usize = 0
+        // For GNU a line ends at a zero byte, except when that stands behind the sum: there it is a blank.
+        var size = kernel.Find(given, 0, len(given), 0)
+        while at < size && isBlankByte(given[at]) { at += 1 }
+        const marked = at < size && given[at] == 92
+        if marked { at += 1 }
+        const tag = kernel.FromText(tagOf(self.plan.way))
+        if size - at >= len(tag) && kernel.Compare(given, at, at + len(tag), tag, 0, len(tag)) == 0 {
+            at += len(tag)
+            self.parseTagged(given.Part(0, size), at, marked, &made)
+            return $made
+        }
+        const from = at
+        while at < size && valueOfHex(given[at]) != 255 { at += 1 }
+        const count = at - from
+        const fits = count % 2 == 0 && count >= 2 && count <= 128 if self.plan.way.blake else count == self.plan.way.size * 2
+        if !fits || at == len(given) || !isBlankByte(given[at]) && given[at] != 0 return $made
+        at += 1
+        if at > size { size = kernel.Find(given, at, len(given), 0) }
+        if size == at && !self.plan.way.blake return $made
+        if size - at <= 1 || given[at] != 32 && given[at] != 42 {
+            if self.turned == 0 return $made
+            self.turned = 1
+        } else {
+            if self.turned != 1 {
+                self.turned = 0
+                at += 1
+            }
+        }
+        if !addName(&made.name, given, at, size, marked) return $made
+        readHex(&made.sum, given, from, from + count)
+        $made
+    }
+
+    fn parseTagged(self, given kernel.Block, start usize, marked bool, &made wantedSum) void {
+        var at = start
+        const size = len(given)
+        var wide = self.plan.way.size
+        if self.plan.way.blake {
+            wide = 64
+            if at < size && given[at] == 45 {
+                at += 1
+                var bits usize = 0
+                const from = at
+                while at < size && kernel.IsDigit(given[at]) && bits < 100000 {
+                    bits = bits * 10 + usize.From(given[at] - 48)
+                    at += 1
+                }
+                if at == from || bits == 0 || bits > 512 || bits % 8 != 0 return
+                wide = bits / 8
+            }
+        }
+        if at < size && given[at] == 32 { at += 1 }
+        if at == size || given[at] != 40 return
+        at += 1
+        const close = kernel.FindLast(given, at, size, 41)
+        if close == size return
+        var place = close + 1
+        while place < size && isBlankByte(given[place]) { place += 1 }
+        if place == size || given[place] != 61 return
+        place += 1
+        while place < size && isBlankByte(given[place]) { place += 1 }
+        var sum = kernel.New()
+        if size - place == wide * 2 {
+            for index in place..size { if valueOfHex(given[index]) == 255 return }
+            readHex(&sum, given, place, size)
+        } else {
+            const all = kernel.NewMeanings(letters64)
+            if size - place != (wide + 2) / 3 * 4 return
+            sum = kernel.New()
+            var group = kernel.New()
+            for index in place..size {
+                group.Push(given[index])
+                if len(group) < 4 { continue }
+                if !addGroup(&sum, group, all, codingOf(code64Key)) return
+                group.Clear()
+            }
+            if len(sum) != wide return
+        }
+        if addName(&made.name, given, at, close, marked) { made.sum = $sum }
+    }
+}
+
+fn addResult(&to kernel.Block, name kernel.Block, result String) void {
+    const marked = isMarked(name)
+    if marked { to.Push(92) }
+    addMarked(&to, name, marked)
+    to.AddText(result)
+}
+
+fn warnCount(&call base.Call, count u64, one String, many String) void {
+    if count == 0 return
+    var text = kernel.FromText("WARNING: ")
+    text.AddNumber(count, 0)
+    text.AddText(one if count == 1 else many)
+    call.Warn(text)
+}
+
+fn readHex(&to kernel.Block, from kernel.Block, start usize, end usize) void {
+    var at = start
+    while at < end {
+        to.Push(valueOfHex(from[at]) << 4 | valueOfHex(from[at + 1]))
+        at += 2
+    }
+}
+
+// Adds a name of a line. False when it was changed for the line in a way that nobody writes.
+fn addName(&to kernel.Block, from kernel.Block, start usize, end usize, marked bool) bool {
+    if !marked {
+        to.AddPart(from, start, end)
+        return true
+    }
+    var at = start
+    while at < end {
+        const byte = from[at]
+        at += 1
+        if byte != 92 {
+            to.Push(byte)
+            continue
+        }
+        if at == end return false
+        match from[at] {
+            110: { to.Push(10) }
+            114: { to.Push(13) }
+            92: { to.Push(92) }
+            _: { return false }
+        }
+        at += 1
+    }
+    true
+}

@@ -1,0 +1,199 @@
+package userland.base
+
+import std.array
+import userland.kernel
+
+const FollowNone i32 = 0
+const FollowNamed i32 = 1
+const FollowAll i32 = 2
+
+// What a step through folders found.
+const NothingMore i32 = 0
+// A folder before what is in it, and after. A command may change it in between, or skip what is in it.
+const FolderBefore i32 = 1
+const FolderAfter i32 = 2
+const OtherFile i32 = 3
+// A folder that cannot be opened or read.
+const FolderShut i32 = 4
+// A name without facts, and a link that leads nowhere.
+const NameLost i32 = 5
+const LinkLost i32 = 6
+// A folder that a link leads back to while the walk is in it.
+const FolderAgain i32 = 7
+
+// Folders deeper than this are closed while the walk is further down, so that any depth can be walked.
+const mostOpen usize = 200
+// A folder with more names than this is read in the order in which a disk has its files.
+const manyNames usize = 10000
+
+struct walkLevel {
+    folder i32
+    facts kernel.Facts
+    listing kernel.Listing
+    at usize
+    // How long the path is without what is inside this folder, and where the last name in it starts.
+    size usize
+    name usize
+}
+
+// A walk through a name on the command line and all that is under it. Each file is named by an open folder
+// and a name in it, so nobody can lead the walk elsewhere by changing a folder above.
+struct Walk {
+    follow i32
+    // The name as it is shown.
+    Path kernel.Block
+    // The folder that is open and the name of the file in it.
+    Folder i32
+    Name kernel.Block
+    Facts kernel.Facts
+    // The number of an error.
+    Code i32
+    levels array.Array<walkLevel>
+    start i32
+    first bool
+    goIn bool
+    // Whether only the kind of what is inside folders has to be known, which a folder tells by itself.
+    OnlyKinds bool = false
+
+    // How many folders are above.
+    fn Depth(self) usize { len(self.levels) }
+
+    // Does not go into the folder that was found last.
+    fn Skip(&self) void { self.goIn = false }
+
+    fn Next(&self) i32 {
+        if self.goIn {
+            self.goIn = false
+            const code = self.enter()
+            if code != 0 {
+                self.Code = code
+                return FolderShut
+            }
+        }
+        if self.first {
+            self.first = false
+            return self.meet(self.follow != FollowNone)
+        }
+        if self.levels.IsEmpty() return NothingMore
+        const last = len(self.levels) - 1
+        const at = self.levels[last].at
+        if at == len(self.levels[last].listing.Entries) return self.leave()
+        self.levels[last].at = at + 1
+        const entry = self.levels[last].listing.Entries[at]
+        self.Folder = self.levels[last].folder
+        const name = self.levels[last].listing.Name(entry)
+        self.Path.Truncate(self.levels[last].size)
+        if len(self.Path) > 0 && self.Path[len(self.Path) - 1] != 47 { self.Path.Push(47) }
+        self.Path.Add(name)
+        self.Name = $name
+        if self.OnlyKinds && entry.Kind != 0 {
+            self.Facts = kernel.NoFacts()
+            self.Facts.Mode = u16.From(entry.Kind) * 0x1000
+            if !self.Facts.IsFolder() return OtherFile
+            self.goIn = true
+            return FolderBefore
+        }
+        self.meet(self.follow == FollowAll)
+    }
+
+    // Looks at the file that Folder and Name tell.
+    fn meet(&self, follow bool) i32 {
+        match kernel.AboutName(self.Folder, self.Name, follow) {
+            Ok(found): { self.Facts = found }
+            Err(code): {
+                self.Code = code
+                if follow {
+                    match kernel.AboutName(self.Folder, self.Name, false) {
+                        Ok(found): {
+                            if found.IsLink() {
+                                self.Facts = found
+                                return LinkLost
+                            }
+                        }
+                        Err(_): {}
+                    }
+                }
+                return NameLost
+            }
+        }
+        if !self.Facts.IsFolder() return OtherFile
+        if follow { for level in self.levels { if level.facts.SameFile(self.Facts) return FolderAgain } }
+        self.goIn = true
+        FolderBefore
+    }
+
+    // Opens the folder that was found last and reads what is in it. Returns the number of an error.
+    fn enter(&self) i32 {
+        const depth = len(self.levels)
+        const named = self.follow == FollowAll || depth == 0 && self.follow == FollowNamed
+        const flags = kernel.OnlyFolder | (0 if named else kernel.NoFollow)
+        const folder = kernel.Open(self.Folder, self.Name, flags, 0) else code { return code }
+        const found = kernel.List(folder) else code {
+            discard kernel.Close(folder)
+            return code
+        }
+        var listing = found
+        if len(listing.Entries) > manyNames { kernel.SortByNumber(&listing) }
+        if self.Facts.Number == 0 {
+            match kernel.About(folder) {
+                Ok(facts): { self.Facts = facts }
+                Err(_): {}
+            }
+        }
+        if depth >= mostOpen {
+            const far = depth - mostOpen
+            discard kernel.Close(self.levels[far].folder)
+            self.levels[far].folder = -1
+        }
+        self.levels.Push($walkLevel {
+            folder = folder facts = self.Facts listing = $listing at = 0 size = len(self.Path) name = len(self.Name)
+        })
+        0
+    }
+
+    // Goes back out of a folder.
+    fn leave(&self) i32 {
+        const last = len(self.levels) - 1
+        self.Facts = self.levels[last].facts
+        const folder = self.levels[last].folder
+        self.Path.Truncate(self.levels[last].size)
+        self.Name = self.Path.Part(len(self.Path) - self.levels[last].name, len(self.Path))
+        self.Folder = self.start
+        var failed i32 = 0
+        if last > 0 {
+            if self.levels[last - 1].folder < 0 {
+                match kernel.Open(folder, kernel.FromText(".."), kernel.OnlyFolder, 0) {
+                    Ok(above): {
+                        self.levels[last - 1].folder = above
+                        const now = kernel.About(above) else { kernel.NoFacts() }
+                        // Somebody moved the folder, so what is above it now is not where the walk was.
+                        if !now.SameFile(self.levels[last - 1].facts) { failed = kernel.NoEntry }
+                    }
+                    Err(code): { failed = code }
+                }
+            }
+            self.Folder = self.levels[last - 1].folder
+        }
+        discard kernel.Close(folder)
+        discard self.levels.Pop()
+        if failed != 0 {
+            self.Code = failed
+            // Nothing above can be reached any more.
+            for level in self.levels { if level.folder >= 0 { discard kernel.Close(level.folder) } }
+            self.levels.Clear()
+            return FolderShut
+        }
+        FolderAfter
+    }
+}
+
+// Starts a walk at a name. More than one slash at its end counts as one.
+fn NewWalk(folder i32, name kernel.Block, follow i32) Walk {
+    var path = name.Copy()
+    while len(path) > 1 && path[len(path) - 1] == 47 && path[len(path) - 2] == 47 { path.Truncate(len(path) - 1) }
+    const place = path.Copy()
+    Walk {
+        follow = follow Path = $path Folder = folder Name = $place Facts = kernel.NoFacts() Code = 0
+        levels = array.New<walkLevel>() start = folder first = true goIn = false
+    }
+}

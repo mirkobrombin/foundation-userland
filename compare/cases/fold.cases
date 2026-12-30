@@ -1,0 +1,16 @@
+every: printf 'hello world foo\nab\tcd\n1234567890\n' >f
+fold -w5 f; echo $?; fold -w 5 -s f; echo $?; fold -sw 8 f; echo $?; fold -b -w5 f; echo $?; fold -w1 f; echo $?; fold -w0 f; echo $?
+fold -wx f; echo $?; fold -w '' f; echo $?; fold -5 f; echo $?; fold -5s f; echo $?; fold -s5 f; echo $?; fold -12 f; echo $?
+fold -5 -7 f; echo $?; fold -w9 f; echo $?; fold -w3 f; echo $?; printf 'ab\bcd\n' | fold -w2; echo $?; printf 'abc\rde\n' | fold -w2; echo $?; printf 'éàü\n' | fold -w2; echo $?
+printf 'éàü\n' | fold -b -w2; echo $?; printf 'éàü\n' | fold -c -w2; echo $?; printf '漢字漢\n' | fold -w3; echo $?; printf 'abc' | fold -w2; echo $?; printf 'a b c d' | fold -s -w3; echo $?; printf 'aaaa bb' | fold -s -w3; echo $?
+printf 'a\tb\tc\n' | fold -w4; echo $?; printf 'a\tb\tc\n' | fold -s -w9; echo $?; printf 'a\tb\tc\n' | fold -s -w8; echo $?; fold none f; echo $?; fold .; echo $?; fold <&-; echo $?
+fold f >/dev/full; echo $?; fold --width=3 --spaces --bytes f; echo $?; fold --width=3 --characters f; echo $?; fold -w 99999999999999999999999 f; echo $?; fold -w 4294967296 f; echo $?; fold -w 18446744073709551615 f; echo $?
+fold -w -1 f; echo $?; fold -w 5k f; echo $?; fold -99999999999999999999999 f; echo $?; fold -x; echo $?; fold f f; echo $?; fold - <f; echo $?
+printf 'e\xcc\x81e\xcc\x81e\xcc\x81\n' | fold -w1; echo $?; printf 'a\xffb\xffc\n' | fold -w2; echo $?; printf 'ab\n\ncd' | fold -w1; echo $?; printf 'ab  cd  ef\n' | fold -s -w3; echo $?; printf 'ab\tcd\n' | fold -s -b -w4; echo $?; printf 'a\0b\n' | fold -w1; echo $?
+every: printf 'a\tb\n' >f
+fold -w 1 -b f; echo $?; fold -s -w 1 f; echo $?; fold -b -s -w1 f; echo $?; fold --spaces f; echo $?; fold -b5 f; echo $?; fold -b5s f; echo $?
+fold -w 18446744073709551606 f; echo $?; fold -w 18446744073709551607 f; echo $?; fold -w 18446744073709551605 f; echo $?; fold -w +5 f; echo $?; fold -w ' 5' f; echo $?; fold -1 -w f; echo $?
+fold -1é f; echo $?; printf 'aé b\bcd\tef\rgh\n' | fold -w3; echo $?; printf 'aé b\bcd\tef\rgh\n' | fold -s -w3; echo $?; printf 'aé b\bcd\tef\rgh\n' | fold -b -w3; echo $?; printf '\t\t\ta' | fold -w4; echo $?; printf 'ab\b\b\b\bcdefg\n' | fold -w3; echo $?
+printf 'a b  \t\t c' | fold -s -w5; echo $?; printf '\n\n' | fold -w1; echo $?; printf 'abc def ghi jkl\n' | fold -s -w 7; echo $?
+every: printf 'a\t' >f; printf '\tb\n' >g; printf 'a  ' >h; printf '  b\n' >i
+fold -w 3 f g; echo $?

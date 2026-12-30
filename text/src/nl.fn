@@ -1,0 +1,314 @@
+package userland.text
+
+import std.array
+import userland.base
+import userland.kernel
+import userland.regex
+
+const nlHelp String = " [OPTION]... [FILE]...\nWrites the lines of each FILE with a number before them. Without a FILE, or for the name -, it reads the input.\n\n  -b, --body-numbering=STYLE      which lines of the body have a number; usually t\n  -d, --section-delimiter=CC      the two characters that start a new part, usually \\:\n  -f, --footer-numbering=STYLE    which lines of the footer have a number; usually n\n  -h, --header-numbering=STYLE    which lines of the header have a number; usually n\n  -i, --line-increment=NUMBER     how much the number grows from line to line\n  -l, --join-blank-lines=NUMBER   count so many empty lines as one\n  -n, --number-format=FORMAT      ln (left), rn (right) or rz (right, with zeros)\n  -p, --no-renumber               do not start again with each part\n  -s, --number-separator=TEXT     what stands behind the number, usually a tab\n  -v, --starting-line-number=NUMBER    the first number of each part\n  -w, --number-width=NUMBER       how many columns the numbers have\n      --help                      show this help\n      --version                   show the version\n\nSTYLE is a (all lines), t (lines that are not empty), n (none) or pPATTERN (those that fit the pattern).\nA line with only \\:\\:\\: starts a header, \\:\\: a body and \\: a footer.\n"
+
+const styleAll i32 = 0
+const styleFull i32 = 1
+const styleNone i32 = 2
+const stylePattern i32 = 3
+
+const smallest i64 = -9223372036854775807 - 1
+const largest i64 = 9223372036854775807
+
+struct nlStyle {
+    kind i32
+    made regex.Compiled
+}
+
+struct nlPlan {
+    // The styles of the header, the body and the footer.
+    styles array.Array<nlStyle>
+    mark kernel.Block
+    first i64
+    step i64
+    joined u64
+    left bool
+    zeros bool
+    again bool
+    behind kernel.Block
+    width usize
+}
+
+fn nlOptions() array.Array<base.Known> {
+    var known = base.NoOptions()
+    known.Push($base.Letter(98, "body-numbering", base.Must))
+    known.Push($base.Letter(100, "section-delimiter", base.Must))
+    known.Push($base.Letter(102, "footer-numbering", base.Must))
+    known.Push($base.Letter(104, "header-numbering", base.Must))
+    known.Push($base.Letter(105, "line-increment", base.Must))
+    known.Push($base.Letter(108, "join-blank-lines", base.Must))
+    known.Push($base.Letter(110, "number-format", base.Must))
+    known.Push($base.Letter(112, "no-renumber", base.No))
+    known.Push($base.Letter(115, "number-separator", base.Must))
+    known.Push($base.Letter(118, "starting-line-number", base.Must))
+    known.Push($base.Letter(119, "number-width", base.Must))
+    known
+}
+
+fn plainStyle(kind i32) nlStyle {
+    const nothing = array.New<kernel.Block>()
+    const made = regex.Compile(nothing, regex.Rules {}, $kernel.NoLanguage())
+    nlStyle { kind = kind made = $made }
+}
+
+// Numbers lines.
+fn Nl(&call base.Call, words [String]) i32 {
+    var read = base.ReadUsual(words, $nlOptions())
+    var plan = nlPlan {
+        styles = array.New<nlStyle>() mark = kernel.FromText("\\:") first = 1 step = 1 joined = 1 left = false zeros = false
+        again = true behind = kernel.FromText("\t") width = 6
+    }
+    plan.styles.Push($plainStyle(styleNone))
+    plan.styles.Push($plainStyle(styleFull))
+    plan.styles.Push($plainStyle(styleNone))
+    var wrong = false
+    for given in read.Options {
+        const over = base.AnswerTo(&call, given, nlHelp, 1)
+        if over >= 0 return over
+        match given.Key {
+            98: { if !readStyle(&call, given.Value, "invalid body numbering style: ", 1, &plan, &wrong) return 1 }
+            100: {
+                plan.mark = given.Value.Copy()
+                if len(plan.mark) == 1 { plan.mark.Push(58) }
+            }
+            102: { if !readStyle(&call, given.Value, "invalid footer numbering style: ", 2, &plan, &wrong) return 1 }
+            104: { if !readStyle(&call, given.Value, "invalid header numbering style: ", 0, &plan, &wrong) return 1 }
+            105: {
+                if !readSigned(&call, given.Value, "invalid line number increment: ", smallest, largest, &plan.step) return 1
+            }
+            108: {
+                const amount = base.ReadAmount(given.Value, "")
+                if amount.State == base.WrongAmount {
+                    var number i64 = 0
+                    discard readSigned(&call, given.Value, "invalid line number of blank lines: ", 0, largest, &number)
+                    return 1
+                }
+                plan.joined = amount.Value if amount.Value > 0 else 1
+            }
+            110: {
+                const form = given.Value.Copy()
+                plan.left = form.Same(kernel.FromText("ln"))
+                plan.zeros = form.Same(kernel.FromText("rz"))
+                if !plan.left && !plan.zeros && !form.Same(kernel.FromText("rn")) {
+                    base.WrongWord(&call, "invalid line numbering format: ", form)
+                    wrong = true
+                }
+            }
+            112: { plan.again = false }
+            115: { plan.behind = given.Value.Copy() }
+            118: {
+                if !readSigned(&call, given.Value, "invalid starting line number: ", smallest, largest, &plan.first) return 1
+            }
+            _: {
+                var number i64 = 0
+                if !readSigned(&call, given.Value, "invalid line number field width: ", 1, 2147483647, &number) return 1
+                const width = usize.From(number) else 1
+                plan.width = width
+            }
+        }
+    }
+    if wrong {
+        call.Misused(kernel.New())
+        return 1
+    }
+    if read.Names.IsEmpty() { read.Names.Push($kernel.FromText("-")) }
+    var out = base.NewWriter(call.Out)
+    var run = nlRun { number = plan.first part = 1 blanks = 0 over = false broken = false }
+    var failed = false
+    var closed = false
+    for name in read.Names {
+        const file = call.OpenInput(name) else code {
+            out.Flush()
+            call.WarnFile(name, code)
+            failed = true
+            continue
+        }
+        const code = run.file(&out, file, &plan)
+        call.CloseInput(file)
+        if run.broken {
+            out.Flush()
+            call.WarnText("line number overflow")
+            return 1
+        }
+        if code != 0 {
+            out.Flush()
+            call.WarnFile(name, code)
+            failed = true
+            if base.IsInput(name) && code == kernel.BadFile { closed = true }
+        }
+    }
+    const code = base.Ended(&call, &out)
+    if closed { call.WarnFile(kernel.FromText("-"), kernel.BadFile) }
+    1 if failed || code != 0 else 0
+}
+
+fn readStyle(&call base.Call, text kernel.Block, what String, index usize, &plan nlPlan, &wrong bool) bool {
+    const letter = text[0] if !text.IsEmpty() else 0
+    match letter {
+        97: { plan.styles[index].kind = styleAll }
+        116: { plan.styles[index].kind = styleFull }
+        110: { plan.styles[index].kind = styleNone }
+        112: {
+            call.KnowLanguage()
+            var patterns = array.New<kernel.Block>()
+            patterns.Push($text.Part(1, len(text)))
+            var made = regex.Compile(patterns, regex.Rules {}, $kernel.OpenLanguage())
+            if !made.Wrong.IsEmpty() {
+                const isBracket = kernel.FindBytes(made.Wrong, 0, len(made.Wrong), kernel.FromText("[")) < len(made.Wrong)
+                if isBracket { call.WarnText("Invalid regular expression") } else { call.Warn(made.Wrong) }
+                return false
+            }
+            plan.styles[index] = $nlStyle { kind = stylePattern made = $made }
+        }
+        _: {
+            base.WrongWord(&call, what, text)
+            wrong = true
+        }
+    }
+    true
+}
+
+fn readSigned(&call base.Call, text kernel.Block, what String, low i64, high i64, &into i64) bool {
+    var line = kernel.FromText(what)
+    line.Add(call.Word(text))
+    const whole = base.WholeNumber(text) else {
+        call.Warn(line)
+        return false
+    }
+    var value = largest
+    var far = whole.Large
+    if !far {
+        match i64.From(whole.Value) {
+            Ok(number): { value = 0 - number if whole.Below else number }
+            Err(_): {
+                if whole.Below && whole.Value == 0x8000000000000000 { value = smallest } else { far = true }
+            }
+        }
+    }
+    if whole.Below && far { value = smallest }
+    if far || value > high {
+        line.AddText(": Value too large for defined data type" if !(far && whole.Below && low > smallest) else ": Numerical result out of range")
+        call.Warn(line)
+        return false
+    }
+    if value < low {
+        line.AddText(": Numerical result out of range")
+        call.Warn(line)
+        return false
+    }
+    into = value
+    true
+}
+
+struct nlRun {
+    number i64
+    // 0 is the header, 1 the body and 2 the footer.
+    part usize
+    blanks u64
+    // The next number would be too large.
+    over bool
+    // It was needed.
+    broken bool
+}
+
+methods nlRun {
+    fn file(&self, &out base.Writer, file i32, &plan nlPlan) i32 {
+        var from = newFeed(file, 10)
+        while out.Failed == 0 {
+            const one = from.next() else { break }
+            const part = partOf(from.text, one.from, one.to, plan.mark)
+            if part < 3 {
+                self.part = part
+                if plan.again {
+                    self.number = plan.first
+                    self.over = false
+                }
+                self.blanks = 0
+                out.Held.Push(10)
+                continue
+            }
+            var wanted = false
+            match plan.styles[self.part].kind {
+                styleAll: {
+                    wanted = true
+                    if plan.joined > 1 {
+                        self.blanks = self.blanks + 1 if one.from == one.to else plan.joined
+                        wanted = self.blanks == plan.joined
+                        if wanted { self.blanks = 0 }
+                    }
+                }
+                styleFull: { wanted = one.to > one.from }
+                stylePattern: { wanted = plan.styles[self.part].made.Pattern.Locate(from.text, one.from, one.to, one.from).Some }
+                _: {}
+            }
+            if wanted {
+                if self.over {
+                    self.broken = true
+                    return 0
+                }
+                addNlNumber(&out, self.number, plan)
+                const room = largest - self.number if self.number > 0 && plan.step > 0 else largest
+                const depth = smallest - self.number if self.number < 0 && plan.step < 0 else smallest
+                if plan.step > room || plan.step < depth { self.over = true } else { self.number += plan.step }
+            } else {
+                addBlanks(&out, plan.width + len(plan.behind))
+            }
+            out.Held.AddPart(from.text, one.from, one.to)
+            out.Held.Push(10)
+            out.Pass()
+        }
+        from.failed
+    }
+}
+
+// Which part a line starts, or 3 for a usual line.
+fn partOf(text kernel.Block, from usize, to usize, mark kernel.Block) usize {
+    const size = len(mark)
+    if size == 0 || to - from != size && to - from != size * 2 && to - from != size * 3 return 3
+    var at = from
+    while at < to {
+        if kernel.Compare(text, at, at + size, mark, 0, size) != 0 return 3
+        at += size
+    }
+    3 - (to - from) / size
+}
+
+fn addNlNumber(&out base.Writer, number i64, plan nlPlan) void {
+    var digits = kernel.New()
+    const whole = u64.From(number) else { 0 }
+    var size = whole
+    if number < 0 {
+        const minus i64 = -1
+        const back = u64.From(minus - number) else 0
+        size = back + 1
+    }
+    digits.AddNumber(size, 0)
+    const sign usize = 1 if number < 0 else 0
+    const used = len(digits) + sign
+    const room = plan.width - used if plan.width > used else 0
+    if !plan.left && !plan.zeros { addBlanks(&out, room) }
+    if number < 0 { out.Held.Push(45) }
+    if plan.zeros {
+        var left = room
+        while left > 0 {
+            out.Held.Push(48)
+            left -= 1
+        }
+    }
+    out.Held.Add(digits)
+    if plan.left { addBlanks(&out, room) }
+    out.Held.Add(plan.behind)
+}
+
+fn addBlanks(&out base.Writer, count usize) void {
+    var left = count
+    while left > 0 {
+        out.Held.Push(32)
+        left -= 1
+    }
+}

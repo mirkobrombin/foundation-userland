@@ -1,0 +1,23 @@
+every: printf '        a       b        c\n    x  y\n \t \tz\na  \tb\n' >f
+unexpand f; echo $?; unexpand -a f; echo $?; unexpand -t4 f; echo $?; unexpand -t4 --first-only f; echo $?; unexpand -a -t2,5 f; echo $?; unexpand -t 2,5,/4 f; echo $?
+unexpand -t 1 f; echo $?; unexpand -4 f; echo $?; unexpand -4,8 f; echo $?; unexpand -a4 f; echo $?; unexpand -4a f; echo $?; unexpand --first-only -4 f; echo $?
+unexpand --all f; echo $?; unexpand -f f; echo $?; unexpand -t x f; echo $?; unexpand -t0 f; echo $?; unexpand -t5,2 f; echo $?; printf 'a b c d\n' | unexpand -t2; echo $?
+printf 'a  b  c  d\n' | unexpand -t2; echo $?; printf 'a  b  c  d\n' | unexpand -t3; echo $?; printf '       \ta\n' | unexpand; echo $?; printf 'ab\b       c\n' | unexpand -a; echo $?; printf 'a       \n' | unexpand -a; echo $?; printf '                ' | unexpand; echo $?
+printf 'é       b\n' | unexpand -a; echo $?; unexpand none f; echo $?; unexpand .; echo $?; unexpand <&-; echo $?; unexpand f >/dev/full; echo $?; unexpand -x; echo $?
+printf 'x       y       z\n' | unexpand -a; echo $?; printf 'x\t\ty   \t  z\n' | unexpand -a; echo $?; printf '  \t  \t  a\n' | unexpand; echo $?; printf '        a  b        c\n' | unexpand -t 2,4,8; echo $?; unexpand -t +3 f; echo $?; unexpand -t 2,+3 f; echo $?
+printf 'a       b\n' | unexpand -a --first-only; echo $?; printf '\0        b\n' | unexpand -a; echo $?
+every: printf 'a\tb\n' >f
+unexpand -4x f; echo $?; unexpand -4/8 f; echo $?; unexpand -4,, f; echo $?; unexpand -, f; echo $?; unexpand -4 -8 f; echo $?; unexpand -t 4 -8 f; echo $?
+unexpand -8 -t 4 f; echo $?; unexpand -t 99999999999999999999999 f; echo $?; unexpand -99999999999999999999999 f; echo $?; unexpand -0 f; echo $?; unexpand -a -4 f; echo $?; unexpand -4,2 f; echo $?
+every: printf 'a\tb\tc\td\te\n' >f
+unexpand -t 99999999999999999999,99999999999999999999 f; echo $?; unexpand -3,99999999999999999999 f; echo $?; unexpand -3x f; echo $?
+every: printf 'a\t' >f; printf '\tb\n' >g; printf 'a  ' >h; printf '  b\n' >i
+unexpand -a h i; echo $?; unexpand h i; echo $?; unexpand -a f i; echo $?; unexpand -a h none i; echo $?; printf ' \n' | unexpand -t1; echo $?; printf ' \n' | unexpand -t1 -a; echo $?
+printf ' x\n' | unexpand -t1; echo $?; printf 'a b\n' | unexpand -t1 -a; echo $?; printf 'a  b\n' | unexpand -t1 -a; echo $?; printf ' ' | unexpand -t1 -a; echo $?; printf ' \n' | unexpand -t1,2,9; echo $?; printf ' x\n' | unexpand -t1,2,9; echo $?
+printf '  x\n' | unexpand -t1,2,9; echo $?; printf '   x\n' | unexpand -t1,2,9; echo $?; printf ' x\n' | unexpand -t1,3; echo $?; printf '  x\n' | unexpand -t1,3; echo $?; printf '   x\n' | unexpand -t1,3; echo $?; printf '    x\n' | unexpand -t1,3; echo $?
+printf 'aa x\n' | unexpand -t3 -a; echo $?; printf 'aa  x\n' | unexpand -t3 -a; echo $?; printf 'aa  x\n' | unexpand -t3,6 -a; echo $?; printf 'aa  x\n' | unexpand -t1,3 -a; echo $?; printf 'aa  x\n' | unexpand -t2,3 -a; echo $?; printf 'aa   x\n' | unexpand -t2,3 -a; echo $?
+printf 'a   x\n' | unexpand -t2,3 -a; echo $?; printf 'a  x\n' | unexpand -t2,3 -a; echo $?; printf 'a   x\n' | unexpand -t3 -a; echo $?; printf '     x\n' | unexpand -t2,3 -a; echo $?; printf 'aaaa   x\n' | unexpand -t2,5 -a; echo $?; printf 'aaa   x\n' | unexpand -t2,5 -a; echo $?
+printf 'aaaa \tx\n' | unexpand -t2,5 -a; echo $?; printf 'aaaa  \tx\n' | unexpand -t2,5 -a; echo $?; printf 'aaaa \t x\n' | unexpand -t2,5,9 -a; echo $?; printf 'aa \tx\n' | unexpand -t3 -a; echo $?; printf 'aa \n' | unexpand -t3 -a; echo $?; printf 'aa  \n' | unexpand -t3 -a; echo $?
+printf 'aa  ' | unexpand -t3 -a; echo $?; printf 'aa  \n' | unexpand -t2,3 -a; echo $?; printf 'aaaa x\n' | unexpand -t2,5,6 -a; echo $?; printf 'aaaa  x\n' | unexpand -t2,5,6 -a; echo $?; printf 'aaaa   x\n' | unexpand -t2,5,6 -a; echo $?; printf 'aaaa   x\n' | unexpand -t2,5,7 -a; echo $?
+printf 'aa  x\n' | unexpand -t3,/4 -a; echo $?; printf 'aa  x\n' | unexpand -t/3 -a; echo $?; printf 'aa  x\n' | unexpand -t1,+2 -a; echo $?; printf 'a\b  x\n' | unexpand -t3 -a; echo $?; printf ' \b x\n' | unexpand -t3 -a; echo $?; printf 'aaaa  \b x\n' | unexpand -t2,5 -a; echo $?
+printf 'aaaa  \b  x  y\n' | unexpand -t2,5 -a; echo $?

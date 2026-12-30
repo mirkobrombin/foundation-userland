@@ -1,0 +1,10 @@
+package userland.program.head
+
+import userland.base
+import userland.text
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("head")
+    const code = text.Head(&call, words)
+    base.Finish(&call, code, 1)
+}

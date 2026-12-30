@@ -1,0 +1,376 @@
+package userland.core
+
+import userland.base
+import userland.kernel
+
+const chownHelp String = " [OPTION]... [OWNER][:[GROUP]] FILE...\n   or: chown [OPTION]... --reference=FILE FILE...\nGives each FILE an OWNER, a GROUP or both, by name or by number. OWNER: takes the\ngroup of that user.\n\n  -R, --recursive      the files in folders too\n  -H                   with -R, enter a FILE that is a link to a folder\n  -L                   with -R, enter all links to folders\n  -P                   with -R, enter no links; this is usual\n      --dereference    change what a link leads to; this is usual\n  -h, --no-dereference change links themselves\n  -c, --changes        tell which files change\n  -v, --verbose        tell about every file\n  -f, --silent, --quiet  leave out most messages\n      --from=[OWNER][:GROUP]  only files that belong to these\n      --reference=FILE take the owner and group of FILE\n      --preserve-root  refuse -R on /\n      --no-preserve-root  accept it; this is usual\n      --help           show this help\n      --version        show the version\n"
+
+const chgrpHelp String = " [OPTION]... GROUP FILE...\n   or: chgrp [OPTION]... --reference=FILE FILE...\nGives each FILE a GROUP, by name or by number.\n\n  -R, --recursive      the files in folders too\n  -H                   with -R, enter a FILE that is a link to a folder\n  -L                   with -R, enter all links to folders\n  -P                   with -R, enter no links; this is usual\n      --dereference    change what a link leads to; this is usual\n  -h, --no-dereference change links themselves\n  -c, --changes        tell which files change\n  -v, --verbose        tell about every file\n  -f, --silent, --quiet  leave out most messages\n      --from=[OWNER][:GROUP]  only files that belong to these\n      --reference=FILE take the group of FILE\n      --preserve-root  refuse -R on /\n      --no-preserve-root  accept it; this is usual\n      --help           show this help\n      --version        show the version\n"
+
+const keyFrom i32 = 2006
+
+// Owner and group as the command line names them.
+struct Owner {
+    user u32
+    group u32
+    // How messages show them, and whether they do.
+    userText kernel.Block
+    groupText kernel.Block
+    hasUser bool
+    hasGroup bool
+    // What is wrong with the text it was read from, or nothing.
+    wrong kernel.Block
+}
+
+fn nobody() Owner {
+    Owner {
+        user = kernel.SameOwner group = kernel.SameOwner userText = kernel.New() groupText = kernel.New() hasUser = false
+        hasGroup = false wrong = kernel.New()
+    }
+}
+
+// The number of a user or group, which may stand behind a plus or spaces. The largest one means nobody.
+fn ownerNumber(text kernel.Block) Option<u32> {
+    const whole = base.WholeNumber(text) else { return .None }
+    if whole.Below || whole.Value >= 0xffffffff return .None
+    const number = u32.From(whole.Value) else { return .None }
+    .Some(number)
+}
+
+// The name of a user or group, or the number when it has none.
+fn userText(number u32) kernel.Block {
+    const name = kernel.UserName(number)
+    if name.IsEmpty() return numberText(u64.From(number))
+    name
+}
+
+fn groupText(number u32) kernel.Block {
+    const name = kernel.GroupName(number)
+    if name.IsEmpty() return numberText(u64.From(number))
+    name
+}
+
+fn readParts(text kernel.Block, end usize) Owner {
+    var owner = nobody()
+    const hasSign = end < len(text)
+    if end > 0 {
+        const name = text.Part(0, end)
+        owner.userText = name.Copy()
+        owner.hasUser = true
+        var isKnown = false
+        if name[0] != 43 {
+            match kernel.FindUser(name) {
+                Some(found): {
+                    isKnown = true
+                    owner.user = found.Number
+                    if hasSign && end + 1 == len(text) {
+                        owner.group = found.Group
+                        owner.hasGroup = true
+                        owner.groupText = groupText(found.Group)
+                    }
+                }
+                None: {}
+            }
+        }
+        if !isKnown {
+            // A bare number has no user whose group could be taken.
+            const number = ownerNumber(name) else { return wrongOwner("invalid user: ") }
+            owner.user = number
+            owner.userText = numberText(u64.From(number))
+            if hasSign && end + 1 == len(text) return wrongOwner("invalid spec: ")
+        }
+    }
+    if hasSign && end + 1 < len(text) {
+        const name = text.Part(end + 1, len(text))
+        const read = readGroup(name) else { return wrongOwner("invalid group: ") }
+        owner.group = read.number
+        owner.groupText = name.Copy() if read.isNamed else numberText(u64.From(read.number))
+        owner.hasGroup = true
+        if read.isNamed { owner.hasUser = true }
+    }
+    owner
+}
+
+fn wrongOwner(what String) Owner {
+    var owner = nobody()
+    owner.wrong = kernel.FromText(what)
+    owner
+}
+
+struct groupRead {
+    number u32
+    isNamed bool
+}
+
+fn readGroup(name kernel.Block) Option<groupRead> {
+    if name[0] != 43 {
+        match kernel.FindGroup(name) {
+            Some(found): { return .Some(groupRead { number = found isNamed = true }) }
+            None: {}
+        }
+    }
+    const number = ownerNumber(name) else { return .None }
+    .Some(groupRead { number = number isNamed = false })
+}
+
+// Reads owner and group. None after a message.
+fn readOwner(&call base.Call, text kernel.Block) Option<Owner> {
+    const colon = kernel.Find(text, 0, len(text), 58)
+    var owner = readParts(text, colon)
+    if owner.wrong.IsEmpty() return .Some($owner)
+    if colon == len(text) {
+        const point = kernel.Find(text, 0, len(text), 46)
+        if point < len(text) {
+            var other = readParts(text, point)
+            if other.wrong.IsEmpty() {
+                base.WrongWord(&call, "warning: '.' should be ':': ", text)
+                return .Some($other)
+            }
+        }
+    }
+    var line = owner.wrong.Copy()
+    line.Add(call.Word(text))
+    call.Warn(line)
+    .None
+}
+
+struct ownerGiver {
+    rules treeRules
+    wanted Owner
+    // Only files that belong to these are changed.
+    from Owner
+    follow bool
+    // The names that were looked up last.
+    lastUser u32
+    lastUserName kernel.Block
+    lastGroup u32
+    lastGroupName kernel.Block
+
+    fn userName(&self, number u32) kernel.Block {
+        if number != self.lastUser || self.lastUserName.IsEmpty() {
+            self.lastUser = number
+            self.lastUserName = userText(number)
+        }
+        self.lastUserName.Copy()
+    }
+
+    fn groupName(&self, number u32) kernel.Block {
+        if number != self.lastGroup || self.lastGroupName.IsEmpty() {
+            self.lastGroup = number
+            self.lastGroupName = groupText(number)
+        }
+        self.lastGroupName.Copy()
+    }
+
+    fn isGroupOnly(self) bool { !self.wanted.hasUser && self.wanted.hasGroup }
+
+    // Tells what happened to a file: `before`, its name, what it had, and what it gets.
+    fn say(&self, &call base.Call, before String, name kernel.Block, old Option<kernel.Facts>, after String, last bool) void {
+        var line = kernel.FromText(before)
+        line.AddText("group of " if self.isGroupOnly() else "ownership of ")
+        line.Add(call.Quoted(name))
+        const both = self.wanted.hasUser && self.wanted.hasGroup
+        const none = !self.wanted.hasUser && !self.wanted.hasGroup
+        if none {
+            if after != "" { line.AddText(" retained") }
+            call.Line(line)
+            return
+        }
+        match old {
+            Some(facts): {
+                if after == "" { line.AddText(" from ") } else { line.AddText(after) }
+                if self.wanted.hasUser { line.Add(self.userName(facts.User)) }
+                if both { line.Push(58) }
+                if self.wanted.hasGroup { line.Add(self.groupName(facts.Group)) }
+            }
+            None: {}
+        }
+        if last {
+            line.AddText(" to ")
+            line.Add(self.wanted.userText)
+            if both { line.Push(58) }
+            line.Add(self.wanted.groupText)
+        }
+        call.Line(line)
+    }
+
+    fn failed(&self, &call base.Call, name kernel.Block, old Option<kernel.Facts>) bool {
+        if self.rules.tell == tellAll { self.say(&call, "failed to change ", name, old, "", true) }
+        false
+    }
+
+    // Changes the file a walk is at. False after a message.
+    fn give(&self, &call base.Call, walk base.Walk) bool {
+        var facts = walk.Facts
+        var target = facts
+        if facts.IsLink() {
+            if self.follow {
+                match kernel.AboutName(walk.Folder, walk.Name, true) {
+                    Ok(found): { target = found }
+                    Err(code): {
+                        self.rules.lost(&call, "cannot dereference ", walk.Path, code)
+                        return self.failed(&call, walk.Path, .Some(facts))
+                    }
+                }
+            }
+        } else {
+            if self.rules.links == 2 {
+                match kernel.AboutName(walk.Folder, walk.Name, false) {
+                    Ok(found): { target = found }
+                    Err(_): {}
+                }
+            }
+        }
+        facts = target
+        const user = self.wanted.user
+        const group = self.wanted.group
+        const fits = (self.from.user == kernel.SameOwner || self.from.user == facts.User) &&
+            (self.from.group == kernel.SameOwner || self.from.group == facts.Group)
+        var changed = false
+        if fits {
+            const result = if self.follow {
+                kernel.SetTargetOwner(walk.Folder, walk.Name, user, group)
+            } else { kernel.SetNameOwner(walk.Folder, walk.Name, user, group) }
+            match result {
+                Ok: {}
+                Err(code): {
+                    const what = "changing group of " if user == kernel.SameOwner else "changing ownership of "
+                    self.rules.lost(&call, what, walk.Path, code)
+                    return self.failed(&call, walk.Path, .Some(facts))
+                }
+            }
+            changed = user != kernel.SameOwner && user != facts.User ||
+                group != kernel.SameOwner && group != facts.Group
+        }
+        if changed && self.rules.tell != tellNothing {
+            self.say(&call, "changed ", walk.Path, .Some(facts), "", true)
+        }
+        if !changed && self.rules.tell == tellAll { self.say(&call, "", walk.Path, .Some(facts), " retained as ", false) }
+        true
+    }
+
+    // Goes through a name on the command line. False after a message.
+    fn go(&self, &call base.Call, name kernel.Block) bool {
+        const recursive = self.rules.recursive
+        const plain = base.FollowNamed if self.follow else base.FollowNone
+        var walk = base.NewWalk(call.Folder, name, self.rules.enter if recursive else plain)
+        var good = true
+        while true {
+            const found = walk.Next()
+            match found {
+                base.NothingMore: { return good }
+                base.FolderShut: {
+                    self.rules.lost(&call, "cannot read directory ", walk.Path, walk.Code)
+                    good = self.failed(&call, walk.Path, .None)
+                }
+                base.NameLost: {
+                    self.rules.lost(&call, "cannot access ", walk.Path, walk.Code)
+                    good = self.failed(&call, walk.Path, .None)
+                }
+                base.LinkLost: {
+                    if self.follow {
+                        self.rules.lost(&call, "cannot dereference ", walk.Path, walk.Code)
+                        good = self.failed(&call, walk.Path, .Some(kernel.NoFacts()))
+                    } else { if !self.give(&call, walk) { good = false } }
+                }
+                _: {
+                    if found == base.FolderBefore {
+                        if walk.Depth() == 0 && self.rules.guards(&call, name, walk.Facts) return false
+                        // A folder changes after what is in it.
+                        if recursive { continue }
+                        walk.Skip()
+                    }
+                    if !self.give(&call, walk) { good = false }
+                }
+            }
+        }
+        good
+    }
+}
+
+// Gives files another owner.
+fn Chown(&call base.Call, words [String]) i32 { changeOwner(&call, words, chownHelp, true) }
+
+// Gives files another group.
+fn Chgrp(&call base.Call, words [String]) i32 { changeOwner(&call, words, chgrpHelp, false) }
+
+fn changeOwner(&call base.Call, words [String], help String, withUser bool) i32 {
+    var known = treeOptions()
+    known.Push($base.Long(keyFrom, "from", base.Must))
+    const opening = base.Opened(&call, words, $known, help, 1)
+    if opening.Over return opening.Code
+    var rules = newTreeRules()
+    rules.enter = base.FollowNone
+    var from = nobody()
+    var reference = kernel.New()
+    var hasReference = false
+    for given in opening.Words.Options {
+        if given.Key == keyReference {
+            reference = given.Value.Copy()
+            hasReference = true
+            continue
+        }
+        if given.Key == keyFrom {
+            const read = readOwner(&call, given.Value) else { return 1 }
+            from = $read
+            continue
+        }
+        discard rules.take(given.Key)
+    }
+    const count = len(opening.Words.Names)
+    const first usize = 0 if hasReference else 1
+    if count <= first {
+        if count == 0 { base.MissingWord(&call) } else { base.MissingAfter(&call, opening.Words.Names[count - 1]) }
+        return 1
+    }
+    var follow = rules.links != 2
+    if rules.recursive {
+        if rules.enter == base.FollowNone {
+            if rules.links == 1 {
+                call.WarnText("-R --dereference requires either -H or -L")
+                return 1
+            }
+            follow = false
+        }
+    }
+    var wanted = nobody()
+    if hasReference {
+        const model = kernel.AboutName(call.Folder, reference, true) else code {
+            var text = kernel.FromText("failed to get attributes of ")
+            text.Add(call.Quoted(reference))
+            warnAbout(&call, text, code)
+            return 1
+        }
+        wanted.group = model.Group
+        wanted.hasGroup = true
+        wanted.groupText = groupText(model.Group)
+        if withUser {
+            wanted.user = model.User
+            wanted.hasUser = true
+            wanted.userText = userText(model.User)
+        }
+    } else {
+        const text = opening.Words.Names[0].Copy()
+        if withUser {
+            const read = readOwner(&call, text) else { return 1 }
+            wanted = $read
+        } else {
+            if len(text) > 0 {
+                const read = readGroup(text) else {
+                    base.WrongWord(&call, "invalid group: ", text)
+                    return 1
+                }
+                wanted.group = read.number
+                wanted.hasGroup = true
+                wanted.groupText = text.Copy() if read.isNamed else numberText(u64.From(read.number))
+            }
+        }
+    }
+    var giver = ownerGiver {
+        rules = rules wanted = $wanted from = $from follow = follow lastUser = 0 lastUserName = kernel.New() lastGroup = 0
+        lastGroupName = kernel.New()
+    }
+    var code i32 = 0
+    for index in first..count { if !giver.go(&call, opening.Words.Names[index]) { code = 1 } }
+    call.EndLines(code)
+}

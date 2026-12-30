@@ -1,0 +1,590 @@
+package userland.text
+
+import std.array
+import userland.base
+import userland.kernel
+import userland.numbers
+
+const tailHelp String = " [OPTION]... [FILE]...\nWrites the last 10 lines of each FILE. With several files, the name of each stands before it. Without a FILE,\nor for the name -, it reads the input.\n\n  -c, --bytes=[+]N    write the last N bytes; with +, all from byte N on\n  -f, --follow[=name|descriptor]\n                      go on and write what is added to the files\n  -F                  the same as --follow=name --retry\n  -n, --lines=[+]N    write the last N lines and not 10; with +, all from line N on\n      --max-unchanged-stats=N    accepted and without effect\n      --pid=PID       with -f, end when the process PID has ended\n  -q, --quiet, --silent    write no names\n      --retry         keep trying to open a file that is not there\n  -s, --sleep-interval=N    with -f, look at least every N seconds\n  -v, --verbose       always write the names\n  -z, --zero-terminated    a line ends in a zero byte, not in a new line\n      --help          show this help\n      --version       show the version\n\nN can have a unit: b is 512, kB 1000, K 1024, MB 1000*1000, M 1024*1024, and so on for G, T, P, E, Z, Y, R, Q.\n"
+
+const retryKey i32 = 300
+const processKey i32 = 301
+const unchangedKey i32 = 302
+
+struct tailPlan {
+    count u64
+    bytes bool
+    // Count from the start of the file.
+    fromStart bool
+    follow bool
+    byName bool
+    retry bool
+    quiet bool
+    loud bool
+    end u8
+    process i32
+    hasProcess bool
+    pause i32
+}
+
+// A file that is followed.
+struct followed {
+    name kernel.Block
+    file i32
+    place u64
+    regular bool
+    device u64
+    number u64
+    // Nobody looks at it any more.
+    given bool
+    // The number of the error that its name gave last, or 0.
+    lost i32
+}
+
+fn tailOptions() array.Array<base.Known> {
+    var known = base.NoOptions()
+    known.Push($base.Letter(99, "bytes", base.Must))
+    known.Push($base.Letter(110, "lines", base.Must))
+    known.Push($base.Letter(102, "follow", base.May))
+    known.Push($base.Letter(70, "", base.No))
+    known.Push($base.Long(unchangedKey, "max-unchanged-stats", base.Must))
+    known.Push($base.Long(processKey, "pid", base.Must))
+    known.Push($base.Letter(113, "quiet", base.No))
+    known.Push($base.Long(113, "silent", base.No))
+    known.Push($base.Long(retryKey, "retry", base.No))
+    known.Push($base.Letter(115, "sleep-interval", base.Must))
+    known.Push($base.Letter(118, "verbose", base.No))
+    known.Push($base.Letter(122, "zero-terminated", base.No))
+    addDigitOptions(&known)
+    known
+}
+
+// Reads the old forms -5, -5cf and +5. False when the word is none of them.
+fn readOldTail(&call base.Call, word kernel.Block, &plan tailPlan, &wrong bool) bool {
+    if word.IsEmpty() || word[0] != 45 && word[0] != 43 return false
+    var at usize = 1
+    while at < len(word) && kernel.IsDigit(word[at]) { at += 1 }
+    const digits = word.Part(1, at)
+    var unit u8 = 0
+    var bytes = false
+    if at < len(word) && (word[at] == 98 || word[at] == 99 || word[at] == 108) {
+        unit = word[at]
+        bytes = unit != 108
+        at += 1
+    }
+    var follows = false
+    if at < len(word) && word[at] == 102 {
+        follows = true
+        at += 1
+    }
+    if at < len(word) return false
+    // -c, -f and such are usual options.
+    if digits.IsEmpty() && word[0] == 45 && (unit == 0 || unit == 99 && !follows) return false
+    var text = digits.Copy()
+    if text.IsEmpty() { text = kernel.FromText("10") }
+    if unit == 98 { text.Push(98) }
+    const amount = base.ReadAmount(text, "b")
+    if amount.State != base.Fine {
+        var line = kernel.FromText("invalid number: ")
+        line.Add(call.Word(word))
+        if base.ReadAmount(digits, "").State == base.TooLarge { line.AddText(": Numerical result out of range") }
+        call.Warn(line)
+        wrong = true
+        return true
+    }
+    plan.count = amount.Value
+    plan.bytes = bytes
+    plan.fromStart = word[0] == 43
+    if follows { plan.follow = true }
+    true
+}
+
+// Writes the last lines or bytes of files, and what is added to them.
+fn Tail(&call base.Call, words [String]) i32 {
+    var plan = tailPlan {
+        count = 10 bytes = false fromStart = false follow = false byName = false retry = false quiet = false loud = false
+        end = 10 process = 0 hasProcess = false pause = 1000
+    }
+    var from usize = 0
+    // The old forms count only with one file at most.
+    const alone = len(words) == 1 || len(words) == 2 && (words[1] == "--" || !startsWithMinus(words[1])) ||
+        len(words) == 3 && words[1] == "--"
+    if alone {
+        const first = kernel.FromText(words[0])
+        const old = first[0] == 45 if !first.IsEmpty() else false
+        var wrong = false
+        if (old || knowsPlus()) && readOldTail(&call, first, &plan, &wrong) { from = 1 }
+        if wrong return 1
+    }
+    var read = base.ReadUsual(words[from..len(words)], $tailOptions())
+    for given in read.Options {
+        const over = base.AnswerTo(&call, given, tailHelp, 1)
+        if over >= 0 return over
+        if given.Key >= 48 && given.Key < 58 {
+            var text = kernel.FromText("option used in invalid context -- ")
+            text.Push(byteOf(usizeOfKey(given.Key)))
+            call.Warn(text)
+            return 1
+        }
+        if !tailOption(&call, given, &plan) return 1
+    }
+    if plan.retry && !plan.follow { call.WarnText("warning: --retry ignored; --retry is useful only when following") }
+    if plan.retry && plan.follow && !plan.byName {
+        call.WarnText("warning: --retry only effective for the initial open")
+    }
+    if plan.hasProcess && !plan.follow {
+        call.WarnText("warning: PID ignored; --pid=PID is useful only when following")
+    }
+    if read.Names.IsEmpty() { read.Names.Push($kernel.FromText("-")) }
+    if plan.byName {
+        for name in read.Names {
+            if base.IsInput(name) {
+                var text = kernel.FromText("cannot follow ")
+                text.Add(call.Word(name))
+                text.AddText(" by name")
+                call.Warn(text)
+                return 1
+            }
+        }
+    }
+    // Nothing is wanted of the files, so nobody looks whether they are there.
+    if plan.count == 0 && !plan.fromStart && !plan.follow return 0
+    var out = base.NewWriter(call.Out)
+    var run = tailRun {
+        plan = plan files = array.New<followed>() titled = plan.loud || !plan.quiet && len(read.Names) > 1 first = true
+        last = 0 failed = false closed = false
+    }
+    for index in 0..len(read.Names) { run.begin(&call, &out, read.Names[index]) }
+    if plan.follow && out.Failed == 0 { run.follow(&call, &out) }
+    const code = base.Ended(&call, &out)
+    // The end of the command finds the closed input once more.
+    if run.closed { call.WarnCode("-", kernel.BadFile) }
+    1 if run.failed || code != 0 else 0
+}
+
+// Whether +5 is a count. The edition of POSIX from 2001 took that away and the one from 2008 gave it back.
+fn knowsPlus() bool {
+    const edition = base.ReadAmount(kernel.VariableBytes("_POSIX2_VERSION"), "")
+    edition.State != base.Fine || edition.Value < 200112 || edition.Value >= 200809
+}
+
+fn startsWithMinus(word String) bool {
+    const text = kernel.FromText(word)
+    len(text) > 1 && text[0] == 45
+}
+
+fn tailOption(&call base.Call, given base.Given, &plan tailPlan) bool {
+    match given.Key {
+        102: {
+            plan.follow = true
+            plan.byName = false
+            if given.HasValue {
+                const kind = call.Choose("--follow", given.Value, ["descriptor", "name"], [0, 1])
+                if kind < 0 return false
+                plan.byName = kind == 1
+            }
+        }
+        70: {
+            plan.follow = true
+            plan.byName = true
+            plan.retry = true
+        }
+        unchangedKey: {
+            const amount = base.ReadAmount(given.Value, "")
+            if amount.State != base.Fine {
+                base.WrongWord(&call, "invalid maximum number of unchanged stats between opens: ", given.Value)
+                return false
+            }
+        }
+        processKey: {
+            const amount = base.ReadAmount(given.Value, "")
+            if amount.State != base.Fine || amount.Value > 0x7fffffff {
+                var text = kernel.FromText("invalid PID: ")
+                text.Add(call.Word(given.Value))
+                if amount.State != base.WrongAmount { text.AddText(": Value too large for defined data type") }
+                call.Warn(text)
+                return false
+            }
+            const process = i32.From(amount.Value) else 0
+            plan.process = process
+            plan.hasProcess = true
+        }
+        113: {
+            plan.quiet = true
+            plan.loud = false
+        }
+        118: {
+            plan.loud = true
+            plan.quiet = false
+        }
+        retryKey: { plan.retry = true }
+        115: {
+            const pause = numbers.ReadNumber(given.Value, 0)
+            if pause.End == 0 || pause.End < len(given.Value) || !pause.Value.IsNumber() || pause.Value.Minus {
+                base.WrongWord(&call, "invalid number of seconds: ", given.Value)
+                return false
+            }
+            const thousand = pause.Value.Times(numbers.RealOf(1000))
+            const whole = thousand.Above() else 2000000000
+            const pauses = i32.From(whole) else 2000000000
+            plan.pause = pauses
+        }
+        122: { plan.end = 0 }
+        _: {
+            plan.bytes = given.Key == 99
+            const text = given.Value.Copy()
+            var from usize = 0
+            plan.fromStart = !text.IsEmpty() && text[0] == 43
+            if !text.IsEmpty() && text[0] == 45 { from = 1 }
+            const rest = text.Part(from, len(text))
+            const amount = base.ReadAmount(rest, "bkKmMGTPEZYRQ")
+            if amount.State == base.WrongAmount {
+                base.WrongWord(&call, "invalid number of bytes: " if plan.bytes else "invalid number of lines: ", rest)
+                return false
+            }
+            plan.count = amount.Value
+        }
+    }
+    true
+}
+
+struct tailRun {
+    plan tailPlan
+    files array.Array<followed>
+    titled bool
+    first bool
+    // The file whose lines were written last.
+    last usize
+    failed bool
+    // The input was closed from the start.
+    closed bool
+}
+
+methods tailRun {
+    // Writes the end of a file, and keeps it when it is to be followed.
+    fn begin(&self, &call base.Call, &out base.Writer, name kernel.Block) void {
+        var one = followed {
+            name = name.Copy() file = -1 place = 0 regular = false device = 0 number = 0 given = false lost = 0
+        }
+        match call.OpenInput(name) {
+            Ok(file): { one.file = file }
+            Err(code): {
+                self.failed = true
+                out.Flush()
+                warnOpen(&call, name, code)
+                one.lost = code
+                one.given = !self.plan.follow || !self.plan.retry
+                self.files.Push($one)
+                return
+            }
+        }
+        if self.titled {
+            addTitle(&out, name, self.first)
+            self.first = false
+        }
+        const facts = kernel.About(one.file) else code {
+            self.failed = true
+            out.Flush()
+            var text = kernel.FromText("cannot fstat ")
+            text.Add(shownName(&call, name))
+            text.AddText(": ")
+            text.AddText(kernel.Message(code))
+            call.Warn(text)
+            if base.IsInput(name) { self.closed = true }
+            return
+        }
+        self.last = len(self.files)
+        const code = tailFile(&out, one.file, self.plan)
+        if code != 0 {
+            self.failed = true
+            out.Flush()
+            warnRead(&call, name, code)
+        }
+        one.regular = facts.IsFile()
+        one.device = facts.Device()
+        one.number = facts.Number
+        const follows = facts.IsFile() || facts.IsPipe() || facts.Kind() == 0x2000 || facts.Kind() == 0xc000
+        if self.plan.follow && !follows {
+            var text = name.Copy()
+            text.AddText(": cannot follow end of this type of file")
+            if !self.plan.retry { text.AddText("; giving up on this name") }
+            out.Flush()
+            call.Warn(text)
+            one.given = !self.plan.retry
+            one.lost = kernel.IsFolder
+            call.CloseInput(one.file)
+            one.file = -1
+        }
+        if self.plan.follow && one.file >= 0 {
+            // A pipe that is the input of a shell line ends with what was read.
+            if base.IsInput(name) && facts.IsPipe() { one.given = true }
+            const place = kernel.Seek(one.file, 0, kernel.FromNow) else 0
+            one.place = place
+        }
+        if !self.plan.follow { call.CloseInput(one.file) }
+        self.files.Push($one)
+    }
+
+    fn follow(&self, &call base.Call, &out base.Writer) void {
+        const watch = kernel.NewWatch()
+        self.watchAll(watch)
+        while true {
+            out.Flush()
+            if out.Failed != 0 return
+            var any = false
+            for one in self.files { if !one.given { any = true } }
+            if !any {
+                for one in self.files {
+                    if !base.IsInput(one.name) {
+                        call.WarnText("no files remaining")
+                        self.failed = true
+                        break
+                    }
+                }
+                return
+            }
+            // The last look comes after the process has ended.
+            const over = self.plan.hasProcess && !kernel.IsRunning(self.plan.process)
+            var changed = false
+            for index in 0..len(self.files) { if self.look(&call, &out, index, watch) { changed = true } }
+            if changed { continue }
+            if over return
+            watch.Wait(self.plan.pause)
+        }
+    }
+
+    fn watchAll(self, watch kernel.Watch) void {
+        for one in self.files {
+            if base.IsInput(one.name) { continue }
+            watch.File(one.name)
+            if self.plan.byName {
+                const slash = kernel.FindLast(one.name, 0, len(one.name), 47)
+                const folder = kernel.FromText(".") if slash == len(one.name) else one.name.Part(0, slash + 1)
+                watch.Folder(folder)
+            }
+        }
+    }
+
+    // Writes what is new in a file. True when something was.
+    fn look(&self, &call base.Call, &out base.Writer, index usize, watch kernel.Watch) bool {
+        if self.files[index].given return false
+        const name = self.files[index].name.Copy()
+        const waits = self.files[index].file < 0
+        if (self.plan.byName || waits) && !base.IsInput(name) {
+            const found = kernel.AboutName(call.Folder, name, true) else code {
+                self.lose(&call, &out, index, code)
+                return false
+            }
+            const same = !waits && found.Device() == self.files[index].device && found.Number == self.files[index].number
+            if !same {
+                // The rest of the old file comes first.
+                if !waits { discard self.read(&call, &out, index) }
+                if !self.renew(&call, &out, index, name, watch) return false
+            }
+        }
+        self.read(&call, &out, index)
+    }
+
+    // A name that cannot be found any more.
+    fn lose(&self, &call base.Call, &out base.Writer, index usize, code i32) void {
+        if self.files[index].file < 0 && self.files[index].lost != 0 return
+        discard self.read(&call, &out, index)
+        out.Flush()
+        const name = self.files[index].name.Copy()
+        if self.plan.retry {
+            var text = call.Quoted(name)
+            text.AddText(" has become inaccessible: ")
+            text.AddText(kernel.Message(code))
+            call.Warn(text)
+        } else {
+            call.WarnFile(name, code)
+            self.files[index].given = true
+            self.failed = true
+        }
+        if self.files[index].file >= 0 { discard kernel.Close(self.files[index].file) }
+        self.files[index].file = -1
+        self.files[index].lost = code
+    }
+
+    // Opens a name again that leads to another file now.
+    fn renew(&self, &call base.Call, &out base.Writer, index usize, name kernel.Block, watch kernel.Watch) bool {
+        const file = kernel.Open(call.Folder, name, kernel.ReadOnly, 0) else code {
+            if self.files[index].file >= 0 { self.lose(&call, &out, index, code) }
+            return false
+        }
+        const facts = kernel.About(file) else {
+            discard kernel.Close(file)
+            return false
+        }
+        if facts.IsFolder() {
+            discard kernel.Close(file)
+            return false
+        }
+        out.Flush()
+        const wasGone = self.files[index].file < 0
+        var text = call.Quoted(name)
+        text.AddText(" has appeared;  following new file" if wasGone else " has been replaced;  following new file")
+        call.Warn(text)
+        if !wasGone { discard kernel.Close(self.files[index].file) }
+        self.files[index].file = file
+        self.files[index].lost = 0
+        self.files[index].place = 0
+        self.files[index].regular = facts.IsFile()
+        self.files[index].device = facts.Device()
+        self.files[index].number = facts.Number
+        watch.File(name)
+        true
+    }
+
+    fn read(&self, &call base.Call, &out base.Writer, index usize) bool {
+        const file = self.files[index].file
+        if file < 0 return false
+        if self.files[index].regular {
+            const facts = kernel.About(file) else { return false }
+            if facts.Size < self.files[index].place {
+                out.Flush()
+                var text = self.files[index].name.Copy()
+                text.AddText(": file truncated")
+                call.Warn(text)
+                discard kernel.SeekTo(file, 0, kernel.FromStart)
+                self.files[index].place = 0
+            }
+            if facts.Size == self.files[index].place return false
+        }
+        var any = false
+        var text = kernel.New()
+        while out.Failed == 0 {
+            text.Clear()
+            const size = kernel.Read(file, &text, partSize) else code {
+                if code == kernel.Again return any
+                out.Flush()
+                warnRead(&call, self.files[index].name, code)
+                self.files[index].given = true
+                self.failed = true
+                return any
+            }
+            if size == 0 return any
+            if !any && self.titled && self.last != index {
+                addTitle(&out, self.files[index].name, false)
+            }
+            self.last = index
+            any = true
+            self.files[index].place += u64.From(size)
+            out.Send(text)
+        }
+        any
+    }
+}
+
+// Writes the end of one file. Returns the number of an error, or 0.
+fn tailFile(&out base.Writer, file i32, plan tailPlan) i32 {
+    if plan.fromStart return fromPlace(&out, file, plan)
+    match restOf(file) {
+        Some(rest): {
+            const start = kernel.Seek(file, 0, kernel.FromNow) else code { return code }
+            var place = start
+            if plan.bytes { if rest > plan.count { place = start + rest - plan.count } } else {
+                const code = lastLines(file, start, start + rest, plan.count, plan.end, &place)
+                if code != 0 return code
+            }
+            discard kernel.SeekTo(file, place, kernel.FromStart)
+            return copyAll(&out, file)
+        }
+        None: {}
+    }
+    if plan.bytes && plan.count < 0x7fffffffffffffff {
+        // Devices such as disks and /dev/zero have places, too. The last one never ends.
+        const facts = kernel.About(file) else kernel.NoFacts()
+        const back = i64.From(plan.count) else 0
+        const place = kernel.Seek(file, 0 - back, kernel.FromEnd) else unknownBytes
+        if facts.Kind() == 0x2000 && place != unknownBytes return copySome(&out, file, plan.count)
+    }
+    var held = kernel.New()
+    var lines u64 = 0
+    while out.Failed == 0 {
+        const had = len(held)
+        const size = kernel.Read(file, &held, partSize) else code { return code }
+        if size == 0 { break }
+        if plan.bytes {
+            // Moving the bytes pays only when there are many to drop.
+            const all = u64.From(len(held))
+            if all > plan.count && all - plan.count >= plan.count { held.DropFirst(usizeOf(all - plan.count)) }
+            continue
+        }
+        lines += kernel.Count(held, had, len(held), plan.end)
+        if lines > plan.count && lines - plan.count > plan.count {
+            held.DropFirst(passLines(held, 0, lines - plan.count - 1, plan.end).end)
+            lines = plan.count + 1
+        }
+    }
+    const all = u64.From(len(held))
+    if plan.bytes {
+        out.Send(held.Part(usizeOf(all - plan.count) if all > plan.count else 0, len(held)))
+        return 0
+    }
+    // A last line without an end counts too.
+    if !held.IsEmpty() && held[len(held) - 1] != plan.end { lines += 1 }
+    const from = passLines(held, 0, lines - plan.count, plan.end).end if lines > plan.count else 0
+    out.Send(held.Part(from, len(held)))
+    0
+}
+
+fn copyAll(&out base.Writer, file i32) i32 {
+    var text = kernel.New()
+    while out.Failed == 0 {
+        text.Clear()
+        const size = kernel.Read(file, &text, partSize) else code { return code }
+        if size == 0 return 0
+        out.Send(text)
+    }
+    0
+}
+
+// Writes no more than so many bytes.
+fn copySome(&out base.Writer, file i32, count u64) i32 {
+    var text = kernel.New()
+    var left = count
+    while out.Failed == 0 && left > 0 {
+        text.Clear()
+        const most = partSize if left > u64.From(partSize) else usizeOf(left)
+        const size = kernel.Read(file, &text, most) else code { return code }
+        if size == 0 return 0
+        left -= u64.From(size)
+        out.Send(text)
+    }
+    0
+}
+
+// Writes a file from a byte or a line on. The first one has the number 1, and 0 means the same.
+fn fromPlace(&out base.Writer, file i32, plan tailPlan) i32 {
+    var left = plan.count - 1 if plan.count > 0 else 0
+    if plan.bytes && left > 0 {
+        match restOf(file) {
+            Some(rest): {
+                const far = i64.From(left if left < rest else rest) else 0
+                discard kernel.Seek(file, far, kernel.FromNow)
+                return copyAll(&out, file)
+            }
+            None: {}
+        }
+    }
+    var text = kernel.New()
+    while left > 0 && out.Failed == 0 {
+        text.Clear()
+        const size = kernel.Read(file, &text, partSize) else code { return code }
+        if size == 0 return 0
+        if plan.bytes {
+            if u64.From(size) <= left {
+                left -= u64.From(size)
+                continue
+            }
+            out.Send(text.Part(usizeOf(left), size))
+            left = 0
+            continue
+        }
+        const found = passLines(text, 0, left, plan.end)
+        left = found.left
+        if left == 0 { out.Send(text.Part(found.end, size)) }
+    }
+    copyAll(&out, file)
+}

@@ -1,0 +1,389 @@
+package userland.text
+
+import std.array
+import userland.base
+import userland.kernel
+
+const headHelp String = " [OPTION]... [FILE]...\nWrites the first 10 lines of each FILE. With several files, the name of each stands before it. Without a FILE,\nor for the name -, it reads the input.\n\n  -c, --bytes=[-]N    write the first N bytes; with -, all but the last N\n  -n, --lines=[-]N    write the first N lines and not 10; with -, all but the last N\n  -q, --quiet, --silent    write no names\n  -v, --verbose       always write the names\n  -z, --zero-terminated    a line ends in a zero byte, not in a new line\n      --help          show this help\n      --version       show the version\n\nN can have a unit: b is 512, kB 1000, K 1024, MB 1000*1000, M 1024*1024, and so on for G, T, P, E, Z, Y, R, Q.\n"
+
+const partSize usize = 131072
+const endlessCount u64 = 0xffffffffffffffff
+
+struct headPlan {
+    count u64
+    // Count bytes and not lines.
+    bytes bool
+    // Leave out the last ones.
+    butLast bool
+    quiet bool
+    loud bool
+    end u8
+}
+
+fn headOptions() array.Array<base.Known> {
+    var known = base.NoOptions()
+    known.Push($base.Letter(99, "bytes", base.Must))
+    known.Push($base.Letter(110, "lines", base.Must))
+    known.Push($base.Letter(113, "quiet", base.No))
+    known.Push($base.Long(113, "silent", base.No))
+    known.Push($base.Letter(118, "verbose", base.No))
+    known.Push($base.Letter(122, "zero-terminated", base.No))
+    addDigitOptions(&known)
+    known
+}
+
+// Adds the digits. A number is an option only at the start, but it gets a message of its own elsewhere.
+fn addDigitOptions(&known array.Array<base.Known>) void {
+    var digit u8 = 48
+    while digit < 58 {
+        known.Push($base.Letter(digit, "", base.No))
+        digit += 1
+    }
+}
+
+// Writes the first lines or bytes of files.
+fn Head(&call base.Call, words [String]) i32 {
+    var plan = headPlan { count = 10 bytes = false butLast = false quiet = false loud = false end = 10 }
+    var from usize = 0
+    if len(words) > 0 {
+        const first = kernel.FromText(words[0])
+        if len(first) > 1 && first[0] == 45 && kernel.IsDigit(first[1]) {
+            if !readShort(&call, first, &plan) return 1
+            from = 1
+        }
+    }
+    var read = base.ReadUsual(words[from..len(words)], $headOptions())
+    for given in read.Options {
+        const over = base.AnswerTo(&call, given, headHelp, 1)
+        if over >= 0 return over
+        if given.Key >= 48 && given.Key < 58 {
+            var text = kernel.FromText("invalid trailing option -- ")
+            text.Push(byteOf(usizeOfKey(given.Key)))
+            call.Misused(text)
+            return 1
+        }
+        match given.Key {
+            113: {
+                plan.quiet = true
+                plan.loud = false
+            }
+            118: {
+                plan.loud = true
+                plan.quiet = false
+            }
+            122: { plan.end = 0 }
+            _: {
+                plan.bytes = given.Key == 99
+                plan.butLast = !given.Value.IsEmpty() && given.Value[0] == 45
+                const text = given.Value.Part(1 if plan.butLast else 0, len(given.Value))
+                const amount = base.ReadAmount(text, "bkKmMGTPEZYRQ")
+                if amount.State == base.WrongAmount {
+                    base.WrongWord(&call, "invalid number of bytes: " if plan.bytes else "invalid number of lines: ", text)
+                    return 1
+                }
+                plan.count = amount.Value
+            }
+        }
+    }
+    var out = base.NewWriter(call.Out)
+    if read.Names.IsEmpty() { read.Names.Push($kernel.FromText("-")) }
+    const titled = plan.loud || !plan.quiet && len(read.Names) > 1
+    var failed = false
+    var closed = false
+    var first = true
+    for name in read.Names {
+        const file = call.OpenInput(name) else code {
+            failed = true
+            out.Flush()
+            warnOpen(&call, name, code)
+            continue
+        }
+        if titled {
+            addTitle(&out, name, first)
+            first = false
+        }
+        if base.IsInput(name) && !closed {
+            match kernel.About(file) {
+                Ok(_): {}
+                Err(_): { closed = true }
+            }
+        }
+        if closed && plan.butLast && base.IsInput(name) {
+            failed = true
+            out.Flush()
+            var text = kernel.FromText("cannot fstat ")
+            text.Add(shownName(&call, name))
+            text.AddText(": ")
+            text.AddText(kernel.Message(kernel.BadFile))
+            call.Warn(text)
+            continue
+        }
+        var code = headFile(&out, file, plan)
+        if code == 0 && out.Failed == 0 && titled { out.Flush() }
+        if code != 0 {
+            failed = true
+            out.Flush()
+            warnRead(&call, name, code)
+        }
+        call.CloseInput(file)
+        if out.Failed != 0 { break }
+    }
+    if closed { call.WarnCode("-", kernel.BadFile) }
+    const code = base.Ended(&call, &out)
+    1 if failed || closed || code != 0 else 0
+}
+
+// Reads -5, or -5c with letters of options behind the number.
+fn readShort(&call base.Call, word kernel.Block, &plan headPlan) bool {
+    var at usize = 1
+    while at < len(word) && kernel.IsDigit(word[at]) { at += 1 }
+    var unit u8 = 0
+    const digits = word.Part(1, at)
+    for index in at..len(word) {
+        const letter = word[index]
+        match letter {
+            99: {
+                plan.bytes = true
+                unit = 0
+            }
+            98: {
+                plan.bytes = true
+                unit = letter
+            }
+            107: {
+                plan.bytes = true
+                unit = letter
+            }
+            109: {
+                plan.bytes = true
+                unit = letter
+            }
+            108: { plan.bytes = false }
+            113: {
+                plan.quiet = true
+                plan.loud = false
+            }
+            118: {
+                plan.loud = true
+                plan.quiet = false
+            }
+            122: { plan.end = 0 }
+            _: {
+                var text = kernel.FromText("invalid trailing option -- ")
+                text.Push(letter)
+                call.Misused(text)
+                return false
+            }
+        }
+    }
+    var text = digits.Copy()
+    if unit != 0 { text.Push(unit) }
+    plan.count = base.ReadAmount(text, "bkm").Value
+    true
+}
+
+// Writes the name of a file before its lines.
+fn addTitle(&out base.Writer, name kernel.Block, first bool) void {
+    if !first { out.Held.Push(10) }
+    out.Held.AddText("==> ")
+    if base.IsInput(name) { out.Held.AddText("standard input") } else { out.Held.Add(name) }
+    out.Held.AddText(" <==\n")
+}
+
+fn shownName(&call base.Call, name kernel.Block) kernel.Block {
+    const title = kernel.FromText("standard input") if base.IsInput(name) else name.Copy()
+    call.Quoted(title)
+}
+
+fn warnOpen(&call base.Call, name kernel.Block, code i32) void {
+    var text = kernel.FromText("cannot open ")
+    text.Add(shownName(&call, name))
+    text.AddText(" for reading: ")
+    text.AddText(kernel.Message(code))
+    call.Warn(text)
+}
+
+fn warnRead(&call base.Call, name kernel.Block, code i32) void {
+    var text = kernel.FromText("error reading ")
+    text.Add(shownName(&call, name))
+    text.AddText(": ")
+    text.AddText(kernel.Message(code))
+    call.Warn(text)
+}
+
+// Writes what is wanted of one file. Returns the number of an error, or 0.
+fn headFile(&out base.Writer, file i32, plan headPlan) i32 {
+    if plan.butLast {
+        if plan.bytes return allButBytes(&out, file, plan.count)
+        return allButLines(&out, file, plan.count, plan.end)
+    }
+    var left = plan.count
+    var text = kernel.New()
+    while left > 0 && out.Failed == 0 {
+        const most = usizeOf(left) if plan.bytes && left < u64.From(partSize) else partSize
+        text.Clear()
+        const size = kernel.Read(file, &text, most) else code { return code }
+        if size == 0 return 0
+        if plan.bytes {
+            left -= u64.From(size)
+            out.Send(text)
+            continue
+        }
+        const found = passLines(text, 0, left, plan.end)
+        left = found.left
+        if left == 0 && found.end < size {
+            // Whoever reads the same file next starts behind the last line.
+            discard kernel.Seek(file, 0 - i64Of(size - found.end), kernel.FromNow)
+            text.Truncate(found.end)
+        }
+        out.Send(text)
+    }
+    0
+}
+
+// Where so many lines end, and how many were not there.
+struct passed {
+    end usize
+    left u64
+}
+
+fn passLines(text kernel.Block, from usize, count u64, end u8) passed {
+    var left = count
+    var at = from
+    while left > 0 {
+        const stop = kernel.Find(text, at, len(text), end)
+        if stop == len(text) return passed { end = stop left = left }
+        at = stop + 1
+        left -= 1
+    }
+    passed { end = at left = 0 }
+}
+
+fn i64Of(value usize) i64 {
+    const number = i64.From(value) else { return 0 }
+    number
+}
+
+fn usizeOf(value u64) usize { usize.From(value) }
+
+// What is left of a file that can be asked for its size, or nothing for others.
+fn restOf(file i32) Option<u64> {
+    const facts = kernel.About(file) else { return .None }
+    // Files of the system that say they are empty are not.
+    if !facts.IsFile() || facts.Size == 0 return .None
+    const place = kernel.Seek(file, 0, kernel.FromNow) else { return .None }
+    .Some(facts.Size - place if facts.Size > place else 0)
+}
+
+fn allButBytes(&out base.Writer, file i32, count u64) i32 {
+    match restOf(file) {
+        Some(rest): { return copyPart(&out, file, rest - count if rest > count else 0) }
+        None: {}
+    }
+    // So many bytes are always held back.
+    var held = kernel.New()
+    while out.Failed == 0 {
+        const size = kernel.Read(file, &held, partSize) else code { return code }
+        if size == 0 return 0
+        const all = u64.From(len(held))
+        if all > count && (count < 1048576 || all - count >= count) {
+            const free = usizeOf(all - count)
+            out.Send(held.Part(0, free))
+            held.DropFirst(free)
+        }
+    }
+    0
+}
+
+// Writes the next bytes of a file.
+fn copyPart(&out base.Writer, file i32, count u64) i32 {
+    var left = count
+    var text = kernel.New()
+    while left > 0 && out.Failed == 0 {
+        text.Clear()
+        const size = kernel.Read(file, &text, partSize if left > u64.From(partSize) else usizeOf(left)) else code { return code }
+        if size == 0 return 0
+        left -= u64.From(size)
+        out.Send(text)
+    }
+    0
+}
+
+fn allButLines(&out base.Writer, file i32, count u64, end u8) i32 {
+    match restOf(file) {
+        Some(rest): {
+            const start = kernel.Seek(file, 0, kernel.FromNow) else code { return code }
+            var place = start
+            const code = lastLines(file, start, start + rest, count, end, &place)
+            if code != 0 return code
+            discard kernel.SeekTo(file, start, kernel.FromStart)
+            return copyPart(&out, file, place - start)
+        }
+        None: {}
+    }
+    var held = kernel.New()
+    // The places behind the ends of the lines that are held.
+    var lines u64 = 0
+    while out.Failed == 0 {
+        const had = len(held)
+        const size = kernel.Read(file, &held, partSize) else code { return code }
+        if size == 0 { break }
+        lines += kernel.Count(held, had, len(held), end)
+        if lines > count {
+            const free = passLines(held, 0, lines - count, end).end
+            out.Send(held.Part(0, free))
+            held.DropFirst(free)
+            lines = count
+        }
+    }
+    // A last line without an end counts too.
+    if !held.IsEmpty() && held[len(held) - 1] != end && lines == count && count > 0 {
+        out.Send(held.Part(0, passLines(held, 0, 1, end).end))
+    }
+    if count == 0 { out.Send(held) }
+    0
+}
+
+// Finds the place where the last lines of a file start, between two places in it.
+fn lastLines(file i32, from u64, to u64, count u64, end u8, &place u64) i32 {
+    place = to
+    if count == 0 || from == to return 0
+    var left = count
+    var high = to
+    var text = kernel.New()
+    var last = true
+    while high > from {
+        const span = high - from
+        // Reads end at places that are easy for the system.
+        const over = high % u64.From(partSize)
+        const wish = over if over > 0 else u64.From(partSize)
+        const size = span if span < wish else wish
+        const low = high - size
+        text.Clear()
+        var had usize = 0
+        while u64.From(had) < size {
+            const got = kernel.ReadAt(file, &text, usizeOf(size) - had, low + u64.From(had)) else code { return code }
+            if got == 0 { break }
+            had += got
+        }
+        var stop = had
+        // The end of the last line ends no line before it.
+        if last && stop > 0 {
+            if text[stop - 1] == end { stop -= 1 }
+            last = false
+        }
+        while stop > 0 {
+            const found = kernel.FindLast(text, 0, stop, end)
+            if found == stop { break }
+            left -= 1
+            if left == 0 {
+                place = low + u64.From(found) + 1
+                return 0
+            }
+            stop = found
+        }
+        high = low
+    }
+    place = from
+    0
+}

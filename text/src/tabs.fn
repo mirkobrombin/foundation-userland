@@ -1,0 +1,375 @@
+package userland.text
+
+import std.array
+import userland.base
+import userland.kernel
+
+const expandHelp String = " [OPTION]... [FILE]...\nWrites each FILE with spaces in place of tabs. Without a FILE, or for the name -, it reads the input.\n\n  -i, --initial     change no tabs behind other characters\n  -t, --tabs=N      a tab goes to the next of every N columns, and not 8\n  -t, --tabs=LIST   the columns where tabs end, with commas between them. The last one can be /N for\n                    every N columns, or +N for every N columns counted from the one before it\n      --help        show this help\n      --version     show the version\n"
+
+const unexpandHelp String = " [OPTION]... [FILE]...\nWrites each FILE with tabs in place of the spaces at the start of lines. Without a FILE, or for the name -, it\nreads the input.\n\n  -a, --all         change all spaces, not only those at the start\n      --first-only  change only those at the start; wins over -a\n  -t, --tabs=N      a tab goes to the next of every N columns, and not 8; means -a\n  -t, --tabs=LIST   the columns where tabs end, with commas between them. The last one can be /N for\n                    every N columns, or +N for every N columns counted from the one before it\n      --help        show this help\n      --version     show the version\n"
+
+const firstOnlyKey i32 = 300
+const noStop usize = 0xffffffffffffffff
+
+// Where tabs end. Behind the last of the stops there is one at every `each` columns, counted from `base`.
+struct tabStops {
+    stops array.Array<usize>
+    each usize
+    base usize
+    // What the options gave: a number with / or + before it.
+    every usize
+    more usize
+}
+
+fn newStops() tabStops { tabStops { stops = array.New<usize>() each = 0 base = 0 every = 0 more = 0 } }
+
+methods tabStops {
+    // The end of a tab that starts at a column, or noStop behind the last one.
+    fn after(self, column usize) usize {
+        for stop in self.stops { if stop > column return stop }
+        if self.each == 0 return noStop
+        const distance = column - self.base
+        self.base + distance - distance % self.each + self.each
+    }
+
+    // Reads a list. A list goes on behind a number that is too large. False after a message.
+    fn read(&self, &call base.Call, list kernel.Block) bool {
+        var at usize = 0
+        var sign u8 = 0
+        var signed = false
+        var fine = true
+        while at < len(list) {
+            const byte = list[at]
+            if byte == 44 || byte == 32 || byte == 9 {
+                at += 1
+                continue
+            }
+            if byte == 47 || byte == 43 {
+                sign = byte
+                at += 1
+                if at < len(list) && kernel.IsDigit(list[at]) { continue }
+                if at < len(list) && list[at] != 44 && list[at] != 32 && list[at] != 9 { continue }
+                sign = 0
+                continue
+            }
+            if !kernel.IsDigit(byte) {
+                base.WrongWord(&call, "tab size contains invalid character(s): ", list.Part(at, len(list)))
+                return false
+            }
+            const start = at
+            while at < len(list) && kernel.IsDigit(list[at]) { at += 1 }
+            const amount = base.ReadAmount(list.Part(start, at), "")
+            if amount.State != base.Fine || amount.Value == 0xffffffffffffffff {
+                base.WrongWord(&call, "tab stop is too large ", list.Part(start, at))
+                fine = false
+                sign = 0
+            }
+            if at < len(list) && (list[at] == 47 || list[at] == 43) {
+                const text = "'/' specifier not at start of number: " if list[at] == 47 else "'+' specifier not at start of number: "
+                base.WrongWord(&call, text, list.Part(at, len(list)))
+                fine = false
+            }
+            if !fine { continue }
+            if !self.add(&call, usizeOf(amount.Value), sign, signed) return false
+            if sign != 0 { signed = true }
+            sign = 0
+        }
+        fine
+    }
+
+    fn add(&self, &call base.Call, value usize, sign u8, signed bool) bool {
+        if sign == 0 && !signed {
+            self.stops.Push(value)
+            return true
+        }
+        if self.every > 0 && sign != 43 {
+            call.WarnText("'/' specifier only allowed with the last value")
+            return false
+        }
+        if self.more > 0 && sign != 47 {
+            call.WarnText("'+' specifier only allowed with the last value")
+            return false
+        }
+        if self.every > 0 || self.more > 0 {
+            call.WarnText("'/' specifier is mutually exclusive with '+'")
+            return false
+        }
+        match sign {
+            47: { self.every = value }
+            43: { self.more = value }
+            _: { self.stops.Push(value) }
+        }
+        true
+    }
+
+    // Checks the list and makes it ready. False after a message.
+    fn finish(&self, &call base.Call) bool {
+        var last usize = 0
+        for index in 0..len(self.stops) {
+            const stop = self.stops[index]
+            if stop == 0 {
+                call.WarnText("tab size cannot be 0")
+                return false
+            }
+            if stop <= last {
+                call.WarnText("tab sizes must be ascending")
+                return false
+            }
+            last = stop
+        }
+        if self.every > 0 {
+            self.each = self.every
+            return true
+        }
+        if self.more > 0 {
+            self.each = self.more
+            self.base = last
+            return true
+        }
+        if len(self.stops) <= 1 {
+            self.each = last if last > 0 else 8
+            self.stops = array.New<usize>()
+        }
+        true
+    }
+}
+
+// How far a line was read. A line that a file leaves open goes on in the next file.
+struct tabLine {
+    column usize
+    // Nothing but blanks was in it so far.
+    fresh bool
+    // Something was in it that ends the changes, when only the start of a line counts.
+    settled bool
+    // Blanks at the end of what was read, the column where they start and whether they start the line.
+    held kernel.Block
+    start usize
+    first bool
+}
+
+fn newTabLine() tabLine {
+    tabLine { column = 0 fresh = true settled = false held = kernel.New() start = 0 first = true }
+}
+
+fn eachInput(&call base.Call, names array.Array<kernel.Block>, stops tabStops, whole bool, joins bool) i32 {
+    var out = base.NewWriter(call.Out)
+    var failed = false
+    var closed = false
+    var state = newTabLine()
+    for name in names {
+        const file = call.OpenInput(name) else code {
+            out.Flush()
+            call.WarnFile(name, code)
+            failed = true
+            continue
+        }
+        var from = newFeed(file, 10)
+        while out.Failed == 0 {
+            const one = from.next() else { break }
+            if joins {
+                joinSpaces(&out, from.text, one, stops, whole, &state)
+            } else {
+                spreadTabs(&out, from.text, one, stops, whole, &state)
+            }
+            if one.whole {
+                if !state.held.IsEmpty() { addHeld(&out, stops, &state) }
+                out.Held.Push(10)
+                state.column = 0
+                state.fresh = true
+                state.settled = false
+            }
+            out.Pass()
+        }
+        const code = from.failed
+        call.CloseInput(file)
+        if code != 0 {
+            out.Flush()
+            call.WarnFile(name, code)
+            failed = true
+            if base.IsInput(name) && code == kernel.BadFile { closed = true }
+        }
+    }
+    if !state.held.IsEmpty() { addHeld(&out, stops, &state) }
+    const code = base.Ended(&call, &out)
+    if closed { call.WarnFile(kernel.FromText("-"), kernel.BadFile) }
+    1 if failed || code != 0 else 0
+}
+
+// Writes spaces in place of tabs.
+fn Expand(&call base.Call, words [String]) i32 {
+    var known = base.NoOptions()
+    known.Push($base.Letter(105, "initial", base.No))
+    known.Push($base.Letter(116, "tabs", base.Must))
+    addDigits(&known, base.May)
+    var read = base.ReadUsual(words, $known)
+    var stops = newStops()
+    var whole = true
+    for given in read.Options {
+        const over = base.AnswerTo(&call, given, expandHelp, 1)
+        if over >= 0 return over
+        if given.Key == 105 {
+            whole = false
+            continue
+        }
+        var text = kernel.New()
+        if given.Key != 116 { text.Push(byteOf(usizeOfKey(given.Key))) }
+        text.Add(given.Value)
+        if !stops.read(&call, text) return 1
+    }
+    if !stops.finish(&call) return 1
+    if read.Names.IsEmpty() { read.Names.Push($kernel.FromText("-")) }
+    eachInput(&call, read.Names, stops, whole, false)
+}
+
+fn spreadTabs(
+    &out base.Writer, text kernel.Block, one line, stops tabStops, whole bool, &state tabLine
+) void {
+    var at = one.from
+    while at < one.to && !state.settled {
+        const tab = kernel.Find(text, at, one.to, 9)
+        if !whole {
+            var end = at
+            while end < tab && text[end] == 32 { end += 1 }
+            if end < tab {
+                state.settled = true
+                break
+            }
+        }
+        const back = kernel.Find(text, at, tab, 8)
+        if back == tab { state.column += tab - at } else { state.column = tabColumn(text, at, tab, state.column) }
+        out.Held.AddPart(text, at, tab)
+        if tab == one.to return
+        const next = stops.after(state.column)
+        const size usize = 1 if next == noStop else next - state.column
+        addBlanks(&out, size)
+        state.column += size
+        at = tab + 1
+    }
+    out.Held.AddPart(text, at, one.to)
+}
+
+// The column behind some bytes. A backspace goes one back.
+fn tabColumn(text kernel.Block, from usize, to usize, start usize) usize {
+    var column = start
+    for index in from..to { column = (column - 1 if column > 0 else 0) if text[index] == 8 else column + 1 }
+    column
+}
+
+// Writes tabs in place of spaces.
+fn Unexpand(&call base.Call, words [String]) i32 {
+    var known = base.NoOptions()
+    known.Push($base.Letter(97, "all", base.No))
+    known.Push($base.Long(firstOnlyKey, "first-only", base.No))
+    known.Push($base.Letter(116, "tabs", base.Must))
+    known.Push($base.Letter(44, "", base.No))
+    addDigits(&known, base.No)
+    var read = base.ReadUsual(words, $known)
+    var stops = newStops()
+    var whole = false
+    var firstOnly = false
+    // The digits of the old form -N,N stand one after the other.
+    var digits = kernel.New()
+    for given in read.Options {
+        const over = base.AnswerTo(&call, given, unexpandHelp, 1)
+        if over >= 0 return over
+        match given.Key {
+            97: { whole = true }
+            firstOnlyKey: { firstOnly = true }
+            116: {
+                whole = true
+                if !stops.read(&call, given.Value) return 1
+            }
+            _: { digits.Push(byteOf(usizeOfKey(given.Key))) }
+        }
+    }
+    var at usize = 0
+    while at < len(digits) {
+        const end = kernel.Find(digits, at, len(digits), 44)
+        if base.ReadAmount(digits.Part(at, end), "").State == base.TooLarge {
+            call.WarnText("tab stop value is too large")
+            return 1
+        }
+        at = end + 1
+    }
+    if !stops.read(&call, digits) return 1
+    if !stops.finish(&call) return 1
+    if read.Names.IsEmpty() { read.Names.Push($kernel.FromText("-")) }
+    eachInput(&call, read.Names, stops, whole && !firstOnly, true)
+}
+
+fn joinSpaces(
+    &out base.Writer, text kernel.Block, one line, stops tabStops, whole bool, &state tabLine
+) void {
+    var at = one.from
+    while at < one.to && !state.settled {
+        var end = at
+        while end < one.to && (text[end] == 32 || text[end] == 9) { end += 1 }
+        if end > at || !state.held.IsEmpty() {
+            if state.held.IsEmpty() {
+                state.start = state.column
+                state.first = state.fresh
+            }
+            if end == one.to && !one.whole {
+                // More blanks can follow in the next file.
+                state.held.AddPart(text, at, end)
+                return
+            }
+            if state.held.IsEmpty() {
+                state.column = addRun(&out, text, at, end, state.start, state.first, stops)
+            } else {
+                state.held.AddPart(text, at, end)
+                addHeld(&out, stops, &state)
+            }
+        }
+        at = end
+        if at == one.to return
+        state.fresh = false
+        if !whole {
+            state.settled = true
+            break
+        }
+        while end < one.to && text[end] != 32 && text[end] != 9 { end += 1 }
+        const back = kernel.Find(text, at, end, 8)
+        if back == end { state.column += end - at } else { state.column = tabColumn(text, at, end, state.column) }
+        out.Held.AddPart(text, at, end)
+        at = end
+    }
+    out.Held.AddPart(text, at, one.to)
+}
+
+fn addHeld(&out base.Writer, stops tabStops, &state tabLine) void {
+    const held = replace state.held with kernel.New()
+    state.column = addRun(&out, held, 0, len(held), state.start, state.first, stops)
+}
+
+// Writes spaces and tabs between two characters with as many tabs as possible. Returns the column behind them.
+// A single space behind a character becomes a tab only when more blanks follow before the last stop.
+fn addRun(
+    &out base.Writer, text kernel.Block, from usize, to usize, start usize, first bool, stops tabStops
+) usize {
+    var column = start
+    var at = from
+    while at < to {
+        const next = stops.after(column)
+        if next == noStop {
+            // No tab ends behind the last stop, so the rest stays as it is.
+            out.Held.AddPart(text, at, to)
+            return column + (to - at)
+        }
+        var place = column
+        var end = at
+        while end < to && place < next {
+            place = next if text[end] == 9 else place + 1
+            end += 1
+        }
+        if place < next {
+            addBlanks(&out, place - column)
+            return place
+        }
+        const single = at == from && !first && end - at == 1 && text[at] == 32
+        out.Held.Push(32 if single && (end == to || stops.after(next) == noStop) else 9)
+        column = next
+        at = end
+    }
+    column
+}

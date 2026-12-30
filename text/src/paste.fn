@@ -1,0 +1,186 @@
+package userland.text
+
+import std.array
+import userland.base
+import userland.kernel
+
+const pasteHelp String = " [OPTION]... [FILE]...\nWrites the first line of each FILE next to each other, then the second ones, and so on, with a tab between\nthem. Without a FILE, or for the name -, it reads the input.\n\n  -d, --delimiters=LIST    what stands between the lines: the bytes of LIST, one after the other\n  -s, --serial             write all lines of one file next to each other, then those of the next file\n  -z, --zero-terminated    a line ends in a zero byte, not in a new line\n      --help               show this help\n      --version            show the version\n\nIn LIST, \\n is a new line, \\t a tab, \\\\ a backslash and \\0 nothing at all.\n"
+
+const noMark i32 = -1
+
+struct strand {
+    from feed
+    name kernel.Block
+    // Another strand reads the same input.
+    same usize
+    told bool
+}
+
+// Writes lines of files next to each other.
+fn Paste(&call base.Call, words [String]) i32 {
+    var known = base.NoOptions()
+    known.Push($base.Letter(100, "delimiters", base.Must))
+    known.Push($base.Letter(115, "serial", base.No))
+    known.Push($base.Letter(122, "zero-terminated", base.No))
+    var read = base.ReadUsual(words, $known)
+    var list = kernel.FromText("\t")
+    var serial = false
+    var end u8 = 10
+    for given in read.Options {
+        const over = base.AnswerTo(&call, given, pasteHelp, 1)
+        if over >= 0 return over
+        match given.Key {
+            100: { list = given.Value.Copy() }
+            115: { serial = true }
+            _: { end = 0 }
+        }
+    }
+    var marks = array.New<i32>()
+    if !readMarks(list, &marks) {
+        var text = kernel.FromText("delimiter list ends with an unescaped backslash: ")
+        text.Add(list)
+        call.Warn(text)
+        return 1
+    }
+    if read.Names.IsEmpty() { read.Names.Push($kernel.FromText("-")) }
+    var out = base.NewWriter(call.Out)
+    var strands = array.New<strand>()
+    var failed = false
+    var closed = false
+    var input = noInput
+    for index in 0..len(read.Names) {
+        const name = read.Names[index].Copy()
+        if base.IsInput(name) && input != noInput {
+            strands.Push($strand { from = newFeed(-1, end) name = $name same = input told = false })
+            continue
+        }
+        const file = call.OpenInput(name) else code {
+            if !serial {
+                call.WarnFile(name, code)
+                return 1
+            }
+            // It is told when its turn comes.
+            var from = newFeed(-1, end)
+            from.failed = code
+            from.ended = true
+            strands.Push($strand { from = $from name = $name same = len(strands) told = false })
+            continue
+        }
+        if base.IsInput(name) { input = len(strands) }
+        const place = len(strands)
+        strands.Push($strand { from = newFeed(file, end) name = $name same = place told = false })
+    }
+    if serial {
+        for index in 0..len(strands) {
+            // A file that could not be opened has no line, not even an empty one.
+            const missing = strands[index].from.failed != 0 && strands[index].from.file < 0
+            if !missing { pasteOne(&out, &strands, index, marks, end) }
+            if !tellStrand(&call, &out, &strands[index], &closed) { failed = true }
+        }
+    } else {
+        if !pasteAll(&call, &out, &strands, marks, end, &closed) { failed = true }
+    }
+    for one in strands { if one.from.file >= 0 { call.CloseInput(one.from.file) } }
+    const code = base.Ended(&call, &out)
+    if closed { call.WarnFile(kernel.FromText("-"), kernel.BadFile) }
+    1 if failed || code != 0 else 0
+}
+
+const noInput usize = 0xffffffff
+
+fn tellStrand(&call base.Call, &out base.Writer, &one strand, &closed bool) bool {
+    if one.from.failed == 0 return true
+    if one.told return false
+    one.told = true
+    out.Flush()
+    call.WarnFile(one.name, one.from.failed)
+    if base.IsInput(one.name) && one.from.failed == kernel.BadFile { closed = true }
+    false
+}
+
+fn readMarks(list kernel.Block, &marks array.Array<i32>) bool {
+    var at usize = 0
+    while at < len(list) {
+        var byte = list[at]
+        at += 1
+        if byte == 92 {
+            if at == len(list) return false
+            byte = list[at]
+            at += 1
+            match byte {
+                48: {
+                    marks.Push(noMark)
+                    continue
+                }
+                98: { byte = 8 }
+                102: { byte = 12 }
+                110: { byte = 10 }
+                114: { byte = 13 }
+                116: { byte = 9 }
+                118: { byte = 11 }
+                _: {}
+            }
+        }
+        marks.Push(i32.From(byte))
+    }
+    if marks.IsEmpty() { marks.Push(noMark) }
+    true
+}
+
+fn addPasteMark(&out base.Writer, mark i32) void {
+    if mark == noMark return
+    const byte = u8.From(mark) else { return }
+    out.Held.Push(byte)
+}
+
+fn pasteAll(
+    &call base.Call, &out base.Writer, &strands array.Array<strand>, marks array.Array<i32>, end u8, &closed bool
+) bool {
+    const count = len(strands)
+    var fine = true
+    while out.Failed == 0 {
+        const start = len(out.Held)
+        var any = false
+        var turn usize = 0
+        for index in 0..count {
+            if index > 0 {
+                addPasteMark(&out, marks[turn])
+                turn += 1
+                if turn == len(marks) { turn = 0 }
+            }
+            const source = strands[index].same
+            match strands[source].from.next() {
+                Some(one): {
+                    any = true
+                    out.Held.AddPart(strands[source].from.text, one.from, one.to)
+                }
+                None: { if !tellStrand(&call, &out, &strands[source], &closed) { fine = false } }
+            }
+        }
+        if !any {
+            out.Held.Truncate(start)
+            return fine
+        }
+        out.Held.Push(end)
+        out.Pass()
+    }
+    fine
+}
+
+fn pasteOne(&out base.Writer, &strands array.Array<strand>, index usize, marks array.Array<i32>, end u8) void {
+    const source = strands[index].same
+    var turn usize = 0
+    var first = true
+    while out.Failed == 0 {
+        const one = strands[source].from.next() else { break }
+        if !first {
+            addPasteMark(&out, marks[turn])
+            turn += 1
+            if turn == len(marks) { turn = 0 }
+        }
+        first = false
+        out.Held.AddPart(strands[source].from.text, one.from, one.to)
+        out.Pass()
+    }
+    out.Held.Push(end)
+}

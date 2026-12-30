@@ -1,0 +1,421 @@
+package userland.core
+
+import std.array
+import userland.base
+import userland.kernel
+
+const mkdirHelp String = " [OPTION]... FOLDER...\nMakes each FOLDER.\n\n  -m, --mode=MODE    the rights of FOLDER, as chmod reads them\n  -p, --parents      make the folders above it too, and accept a FOLDER that is there\n  -v, --verbose      tell which folders are made\n  -Z, --context[=CONTEXT]  accepted, without effect on systems without SELinux\n      --help         show this help\n      --version      show the version\n"
+
+const rmdirHelp String = " [OPTION]... FOLDER...\nRemoves each FOLDER that is empty.\n\n      --ignore-fail-on-non-empty  accept a FOLDER that is not empty, and keep it\n  -p, --parents      remove the folders in the name of FOLDER too: a/b stands for a/b and a\n  -v, --verbose      tell which folders are tried\n      --help         show this help\n      --version      show the version\n"
+
+const mkfifoHelp String = " [OPTION]... NAME...\nMakes a pipe with each NAME.\n\n  -m, --mode=MODE    the rights of the pipes, as chmod reads them, in place of a=rw less umask\n  -Z, --context[=CONTEXT]  accepted, without effect on systems without SELinux\n      --help         show this help\n      --version      show the version\n"
+
+const mknodHelp String = " [OPTION]... NAME KIND [MAJOR MINOR]\nMakes a file of a special KIND: b for a device with blocks, c or u for one with characters, p for a pipe.\nDevices have the numbers MAJOR and MINOR, in base 10, 16 behind 0x or 8 behind 0.\n\n  -m, --mode=MODE    the rights of the file, as chmod reads them, in place of a=rw less umask\n  -Z, --context[=CONTEXT]  accepted, without effect on systems without SELinux\n      --help         show this help\n      --version      show the version\n"
+
+const keyNotEmpty i32 = 2000
+const notEmpty i32 = 39
+const inUse i32 = 16
+const onlyRead i32 = 30
+
+struct folderMaker {
+    // Without steps when no mode was given.
+    mode Mode
+    parents bool
+    verbose bool
+
+    fn make(self, &call base.Call, name kernel.Block) bool {
+        if self.parents {
+            // The places in the name where a folder above ends.
+            var at usize = 0
+            while at < len(name) && name[at] == 47 { at += 1 }
+            while true {
+                const end = kernel.Find(name, at, len(name), 47)
+                var next = end
+                while next < len(name) && name[next] == 47 { next += 1 }
+                if next == len(name) { break }
+                if !(end == at + 1 && name[at] == 46) && !self.makeParent(&call, name.Part(0, end)) return false
+                at = next
+            }
+        }
+        var rights = kernel.AllRights
+        var hidden u32 = 0
+        const hasMode = !self.mode.steps.IsEmpty()
+        if hasMode {
+            if self.mode.needsHidden() { hidden = kernel.HiddenRights() }
+            rights = self.mode.Of(kernel.AllRights, true, hidden)
+        }
+        match kernel.MakeFolder(call.Folder, name, rights & kernel.AllRights) {
+            Ok: {}
+            Err(code): {
+                if self.parents && code == kernel.Exists && isFolder(call, name) return true
+                return cannotMake(&call, name, code)
+            }
+        }
+        if self.verbose { self.tell(&call, name) }
+        if !hasMode return true
+        const made = kernel.AboutName(call.Folder, name, false) else code { return cannotMake(&call, name, code) }
+        // What the folder got from the one above stays, unless the mode speaks of it.
+        const wanted = self.mode.Of(kernel.AllRights | made.Rights() & specialRights, true, hidden)
+        if wanted == made.Rights() return true
+        match kernel.SetFolderRights(call.Folder, name, wanted) {
+            Ok: true
+            Err(code): {
+                var text = kernel.FromText("cannot set permissions of ")
+                text.Add(call.Word(name))
+                warnAbout(&call, text, code)
+                false
+            }
+        }
+    }
+
+    // Makes a folder above another one. Its owner may always enter it and write to it.
+    fn makeParent(self, &call base.Call, name kernel.Block) bool {
+        match kernel.MakeFolder(call.Folder, name, kernel.AllRights) {
+            Ok: {}
+            Err(code): {
+                if code != kernel.Exists return cannotMake(&call, name, code)
+                const there = kernel.AboutName(call.Folder, name, true) else {
+                    return cannotMake(&call, name, code)
+                }
+                if there.IsFolder() return true
+                return cannotMake(&call, name, kernel.NotFolder)
+            }
+        }
+        if self.verbose { self.tell(&call, name) }
+        const made = kernel.AboutName(call.Folder, name, false) else code { return cannotMake(&call, name, code) }
+        if (made.Rights() & 0xc0) == 0xc0 return true
+        match kernel.SetFolderRights(call.Folder, name, made.Rights() | 0xc0) {
+            Ok: true
+            Err(code): cannotMake(&call, name, code)
+        }
+    }
+
+    fn tell(self, &call base.Call, name kernel.Block) void {
+        var line = call.Name()
+        line.AddText(": created directory ")
+        line.Add(call.Quoted(name))
+        call.Line(line)
+    }
+}
+
+// Makes folders.
+fn Mkdir(&call base.Call, words [String]) i32 {
+    var known = base.NoOptions()
+    known.Push($base.Letter(109, "mode", base.Must))
+    known.Push($base.Letter(112, "parents", base.No))
+    known.Push($base.Letter(118, "verbose", base.No))
+    known.Push($base.Letter(90, "", base.No))
+    known.Push($base.Long(keyContext, "context", base.May))
+    const opening = base.Opened(&call, words, $known, mkdirHelp, 1)
+    if opening.Over return opening.Code
+    var maker = folderMaker { mode = NoMode() parents = false verbose = false }
+    var mode kernel.Block = kernel.New()
+    var hasMode = false
+    for given in opening.Words.Options {
+        match given.Key {
+            109: {
+                mode = given.Value.Copy()
+                hasMode = true
+            }
+            112: { maker.parents = true }
+            118: { maker.verbose = true }
+            _: {
+                if given.HasValue {
+                    call.WarnText("warning: ignoring --context; it requires an SELinux/SMACK-enabled kernel")
+                }
+            }
+        }
+    }
+    if opening.Words.Names.IsEmpty() {
+        base.MissingWord(&call)
+        return 1
+    }
+    if hasMode {
+        match ReadMode(mode) {
+            Some(read): { maker.mode = $read }
+            None: {
+                base.WrongWord(&call, "invalid mode ", mode)
+                return 1
+            }
+        }
+    }
+    var code i32 = 0
+    for name in opening.Words.Names { if !maker.make(&call, name) { code = 1 } }
+    call.EndLines(code)
+}
+
+// Reads the option -m of a command that makes files, whose rights are the nine usual ones. None after a message.
+fn plainRights(&call base.Call, text kernel.Block) Option<u32> {
+    const mode = ReadMode(text) else {
+        call.WarnText("invalid mode")
+        return .None
+    }
+    const rights = mode.Of(kernel.PlainRights, false, kernel.HiddenRights() if mode.needsHidden() else 0)
+    if (rights & ~kernel.AllRights) != 0 {
+        call.WarnText("mode must specify only file permission bits")
+        return .None
+    }
+    .Some(rights)
+}
+
+struct nodeOrder {
+    opening base.Opening
+    // The rights that were asked for. What new files usually do not get is taken from the others.
+    rights u32
+    exact bool
+    over bool
+    code i32
+}
+
+fn readNodeOrder(&call base.Call, words [String], help String) nodeOrder {
+    var known = base.NoOptions()
+    known.Push($base.Letter(109, "mode", base.Must))
+    known.Push($base.Letter(90, "", base.No))
+    known.Push($base.Long(keyContext, "context", base.May))
+    const opening = base.Opened(&call, words, $known, help, 1)
+    const over = opening.Over
+    const code = opening.Code
+    var order = nodeOrder { opening = $opening rights = kernel.PlainRights exact = false over = over code = code }
+    if order.over return order
+    var mode = kernel.New()
+    for given in order.opening.Words.Options {
+        if given.Key == 109 {
+            mode = given.Value.Copy()
+            order.exact = true
+        } else {
+            if given.HasValue {
+                call.WarnText("warning: ignoring --context; it requires an SELinux/SMACK-enabled kernel")
+            }
+        }
+    }
+    if !order.exact return order
+    order.over = true
+    order.code = 1
+    const rights = plainRights(&call, mode) else { return order }
+    order.over = false
+    order.rights = rights
+    order
+}
+
+// Makes a file of a kind that holds no data. Returns the number of an error.
+fn makeNode(call base.Call, name kernel.Block, order nodeOrder, kind u32, device u64) i32 {
+    match kernel.MakeNode(call.Folder, name, kind | order.rights, device) {
+        Ok: {}
+        Err(code): { return code }
+    }
+    if !order.exact return 0
+    match kernel.SetNameRights(call.Folder, name, order.rights) {
+        Ok: 0
+        Err(code): code
+    }
+}
+
+// Makes pipes with a name.
+fn Mkfifo(&call base.Call, words [String]) i32 {
+    const order = readNodeOrder(&call, words, mkfifoHelp)
+    if order.over return order.code
+    if order.opening.Words.Names.IsEmpty() {
+        base.MissingWord(&call)
+        return 1
+    }
+    var code i32 = 0
+    for name in order.opening.Words.Names {
+        const failed = makeNode(call, name, order, kernel.PipeKind, 0)
+        if failed != 0 {
+            var text = kernel.FromText("cannot create fifo ")
+            text.Add(call.Quoted(name))
+            warnAbout(&call, text, failed)
+            code = 1
+        }
+    }
+    code
+}
+
+// Prints a message, a note below it, and where the help is.
+fn misusedWithNote(&call base.Call, what String, word kernel.Block, note String) i32 {
+    var text = kernel.FromText(what)
+    text.Add(call.Word(word))
+    if note != "" {
+        text.Push(10)
+        text.AddText(note)
+    }
+    call.Misused(text)
+    1
+}
+
+// Makes a pipe with a name or a device.
+fn Mknod(&call base.Call, words [String]) i32 {
+    const order = readNodeOrder(&call, words, mknodHelp)
+    if order.over return order.code
+    const count = len(order.opening.Words.Names)
+    const kind = kernel.New() if count < 2 else order.opening.Words.Names[1].Copy()
+    const letter u8 = 0 if kind.IsEmpty() else kind[0]
+    const wanted usize = 2 if count < 2 || letter == 112 else 4
+    if count < wanted {
+        if count == 0 {
+            base.MissingWord(&call)
+            return 1
+        }
+        const note = "Special files require major and minor device numbers." if wanted == 4 && count == 2 else ""
+        return misusedWithNote(&call, "missing operand after ", order.opening.Words.Names[count - 1], note)
+    }
+    if count > wanted {
+        const note = "Fifos do not have major and minor device numbers." if wanted == 2 && count == 4 else ""
+        return misusedWithNote(&call, "extra operand ", order.opening.Words.Names[wanted], note)
+    }
+    const name = order.opening.Words.Names[0].Copy()
+    var device u64 = 0
+    var what = kernel.PipeKind
+    if letter != 112 {
+        match letter {
+            98: { what = 0x6000 }
+            99: { what = 0x2000 }
+            117: { what = 0x2000 }
+            _: { return misusedWithNote(&call, "invalid device type ", kind, "") }
+        }
+        const major = deviceNumber(order.opening.Words.Names[2]) else {
+            base.WrongWord(&call, "invalid major device number ", order.opening.Words.Names[2])
+            return 1
+        }
+        const minor = deviceNumber(order.opening.Words.Names[3]) else {
+            base.WrongWord(&call, "invalid minor device number ", order.opening.Words.Names[3])
+            return 1
+        }
+        device = (major & 0xfffff000) << 32 | (major & 0xfff) << 8 | (minor & 0xffffff00) << 12 | minor & 0xff
+    }
+    // The system takes the numbers of a device in 32 bits.
+    const failed = kernel.Invalid if device > 0xffffffff else makeNode(call, name, order, what, device)
+    if failed == 0 return 0
+    call.WarnFile(name, failed)
+    1
+}
+
+// A number in base 10, 16 behind 0x or 8 behind 0.
+fn deviceNumber(text kernel.Block) Option<u64> {
+    var at usize = 0
+    while at < len(text) && (text[at] == 32 || text[at] >= 9 && text[at] <= 13) { at += 1 }
+    if at < len(text) && text[at] == 43 { at += 1 }
+    var radix u64 = 10
+    if at + 1 < len(text) && text[at] == 48 {
+        radix = 8
+        at += 1
+        if text[at] == 120 || text[at] == 88 {
+            radix = 16
+            at += 1
+        }
+    }
+    if at == len(text) return .None
+    var value u64 = 0
+    while at < len(text) {
+        const byte = text[at] | 32 if text[at] >= 65 else text[at]
+        var digit u64 = 99
+        if byte >= 48 && byte <= 57 { digit = u64.From(byte - 48) }
+        if byte >= 97 && byte <= 102 { digit = u64.From(byte - 87) }
+        if digit >= radix return .None
+        value = value * radix + digit
+        if value > 0xffffffff return .None
+        at += 1
+    }
+    .Some(value)
+}
+
+fn cannotMake(&call base.Call, name kernel.Block, code i32) bool {
+    var text = kernel.FromText("cannot create directory ")
+    text.Add(call.Word(name))
+    warnAbout(&call, text, code)
+    false
+}
+
+fn isFolder(call base.Call, name kernel.Block) bool {
+    const there = kernel.AboutName(call.Folder, name, true) else { return false }
+    there.IsFolder()
+}
+
+// Removes empty folders.
+fn Rmdir(&call base.Call, words [String]) i32 {
+    var known = base.NoOptions()
+    known.Push($base.Letter(112, "parents", base.No))
+    known.Push($base.Long(112, "path", base.No))
+    known.Push($base.Letter(118, "verbose", base.No))
+    known.Push($base.Long(keyNotEmpty, "ignore-fail-on-non-empty", base.No))
+    const opening = base.Opened(&call, words, $known, rmdirHelp, 1)
+    if opening.Over return opening.Code
+    var parents = false
+    var verbose = false
+    var ignore = false
+    for given in opening.Words.Options {
+        match given.Key {
+            112: { parents = true }
+            118: { verbose = true }
+            _: { ignore = true }
+        }
+    }
+    if opening.Words.Names.IsEmpty() {
+        base.MissingWord(&call)
+        return 1
+    }
+    var code i32 = 0
+    for name in opening.Words.Names {
+        var one = name.Copy()
+        var first = true
+        while true {
+            if verbose {
+                var line = call.Name()
+                line.AddText(": removing directory, ")
+                line.Add(call.Quoted(one))
+                call.Line(line)
+            }
+            match kernel.Remove(call.Folder, one, true) {
+                Ok: {}
+                Err(failed): {
+                    if ignore && holdsSome(call, one, failed) { break }
+                    var text = kernel.FromText("failed to remove " if first else "failed to remove directory ")
+                    text.Add(call.Quoted(one))
+                    if first && failed == kernel.NotFolder && isLinkToFolder(call, one) {
+                        text.AddText(": Symbolic link not followed")
+                        call.Warn(text)
+                    } else { warnAbout(&call, text, failed) }
+                    code = 1
+                    break
+                }
+            }
+            if !parents { break }
+            one = above(one)
+            if one.IsEmpty() { break }
+            first = false
+        }
+    }
+    call.EndLines(code)
+}
+
+// Whether a folder could not be removed because it is not empty. Some systems tell another reason first.
+fn holdsSome(call base.Call, name kernel.Block, code i32) bool {
+    if code == notEmpty || code == kernel.Exists return true
+    if code != kernel.Denied && code != kernel.NotAllowed && code != onlyRead && code != inUse return false
+    const folder = kernel.Open(call.Folder, name, kernel.OnlyFolder | kernel.NoFollow, 0) else { return false }
+    const listing = kernel.List(folder)
+    discard kernel.Close(folder)
+    match listing {
+        Ok(found): !found.Entries.IsEmpty()
+        Err(_): false
+    }
+}
+
+// Whether a name that ends in a slash is a link to a folder.
+fn isLinkToFolder(call base.Call, name kernel.Block) bool {
+    var bare = name.Copy()
+    while len(bare) > 1 && bare[len(bare) - 1] == 47 { bare.Truncate(len(bare) - 1) }
+    if len(bare) == len(name) return false
+    const link = kernel.AboutName(call.Folder, bare, false) else { return false }
+    link.IsLink() && isFolder(call, name)
+}
+
+// The name of the folder that a name is in, as far as the name tells. Empty when it does not.
+fn above(name kernel.Block) kernel.Block {
+    var end = len(name)
+    while end > 0 && name[end - 1] == 47 { end -= 1 }
+    while end > 0 && name[end - 1] != 47 { end -= 1 }
+    if end == 0 return kernel.New()
+    while end > 1 && name[end - 1] == 47 { end -= 1 }
+    name.Part(0, end)
+}

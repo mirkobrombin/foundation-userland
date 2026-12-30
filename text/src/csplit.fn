@@ -1,0 +1,633 @@
+package userland.text
+
+import std.array
+import userland.base
+import userland.kernel
+import userland.regex
+
+const csplitHelp String = " [OPTION]... FILE PATTERN...\nWrites the parts of FILE to the files xx00, xx01 and so on, and how many bytes each of them has. The PATTERNs tell\nwhere a part ends. The name - stands for the input.\n\n  -b, --suffix-format=FORMAT  how the numbers of the names are written, as in printf, and not as %02d\n  -f, --prefix=PREFIX         what the names start with, and not xx\n  -k, --keep-files            keep the files when an error comes\n      --suppress-matched      leave out the lines where a part starts because of a PATTERN\n  -n, --digits=DIGITS         how many digits the numbers have, and not 2\n  -q, -s, --quiet, --silent   do not write how large the files are\n  -z, --elide-empty-files     make no empty files\n      --help                  show this help\n      --version               show the version\n\nEach PATTERN is one of:\n  NUMBER           the part ends before the line with this number\n  /REGEX/[OFFSET]  it ends before a line that matches\n  %REGEX%[OFFSET]  the lines before a line that matches are left out\n  {NUMBER}         do the pattern before this one so many times more\n  {*}              do it as often as there are lines\nAn OFFSET such as +2 or -1 is a number of lines from the one that matches.\n"
+
+const csplitSuppressKey i32 = 303
+
+// A pattern of the command line.
+struct csplitPattern {
+    // The word as it was given.
+    word kernel.Block
+    // For a number of a line, or 0.
+    line u64
+    made regex.Compiled
+    skips bool
+    offset i64
+    // How often it is done again, or `farthest` for as often as it can be.
+    again u64
+}
+
+// How the files are called.
+struct csplitNames {
+    prefix kernel.Block
+    // What stands around the number.
+    before kernel.Block
+    behind kernel.Block
+    form numberForm
+}
+
+methods csplitNames {
+    fn at(self, index u64) kernel.Block {
+        var name = self.prefix.Copy()
+        name.Add(self.before)
+        self.form.add(&name, index)
+        name.Add(self.behind)
+        name
+    }
+}
+
+// A conversion of printf for whole numbers.
+struct numberForm {
+    letter u8 = 100
+    left bool = false
+    zeros bool = false
+    marked bool = false
+    width usize = 0
+    precision usize = 1
+    precise bool = false
+}
+
+methods numberForm {
+    fn add(self, &to kernel.Block, value u64) void {
+        var body = kernel.New()
+        const least = self.precision
+        if value > 0 || least > 0 {
+            var unit u64 = 10
+            if self.letter == 111 { unit = 8 }
+            if self.letter == 120 || self.letter == 88 { unit = 16 }
+            var left = value
+            var count usize = 0
+            while left > 0 {
+                count += 1
+                left = left / unit
+            }
+            const digits = count if count > least else least
+            if unit == 10 {
+                body.AddRight(value, false, digits)
+                body.Swap(0, len(body), 32, 48)
+            } else {
+                body.AddLowDigits(value, digits, 3 if unit == 8 else 4)
+            }
+        }
+        if self.marked && self.letter == 111 && (body.IsEmpty() || body[0] != 48) { body = joined("0", body) }
+        if self.letter == 88 { for index in 0..len(body) { if body[index] >= 97 { body[index] = body[index] - 32 } } }
+        const sign = "0" if self.marked && value > 0 && (self.letter == 120 || self.letter == 88) else ""
+        var start = kernel.FromText(sign)
+        if !start.IsEmpty() { start.Push(self.letter) }
+        const size = len(body) + len(start)
+        const free = self.width - size if self.width > size else 0
+        const fills = self.zeros && !self.left && !self.precise
+        if !self.left && !fills { to.AddRun(32, free) }
+        to.Add(start)
+        if fills { to.AddRun(48, free) }
+        to.Add(body)
+        if self.left { to.AddRun(32, free) }
+    }
+}
+
+fn joined(first String, second kernel.Block) kernel.Block {
+    var text = kernel.FromText(first)
+    text.Add(second)
+    text
+}
+
+// Cuts a file where lines match.
+fn Csplit(&call base.Call, words [String]) i32 {
+    var known = base.NoOptions()
+    known.Push($base.Letter(98, "suffix-format", base.Must))
+    known.Push($base.Letter(102, "prefix", base.Must))
+    known.Push($base.Letter(107, "keep-files", base.No))
+    known.Push($base.Letter(110, "digits", base.Must))
+    known.Push($base.Letter(113, "quiet", base.No))
+    known.Push($base.Letter(115, "silent", base.No))
+    known.Push($base.Letter(122, "elide-empty-files", base.No))
+    known.Push($base.Long(csplitSuppressKey, "suppress-matched", base.No))
+    var read = base.ReadUsual(words, $known)
+    var names = csplitNames { prefix = kernel.FromText("xx") before = kernel.New() behind = kernel.New() form = numberForm { zeros = true width = 2 } }
+    var patterns = array.New<csplitPattern>()
+    var keeps = false
+    var drops = false
+    var quiet = false
+    var elides = false
+    var shown kernel.Block = kernel.New()
+    var hasForm = false
+    for given in read.Options {
+        const over = base.AnswerTo(&call, given, csplitHelp, 1)
+        if over >= 0 return over
+        match given.Key {
+            98: {
+                shown = given.Value.Copy()
+                hasForm = true
+            }
+            102: { names.prefix = given.Value.Copy() }
+            107: { keeps = true }
+            110: {
+                const amount = base.ReadAmount(given.Value, "")
+                if amount.State != base.Fine || amount.Value > 2147483647 {
+                    var text = kernel.FromText("invalid number: ")
+                    text.Add(call.Word(given.Value))
+                    if amount.State == base.TooLarge || amount.State == base.Fine || isBelowZero(given.Value) {
+                        text.AddText(": Value too large for defined data type")
+                    }
+                    call.Warn(text)
+                    return 1
+                }
+                names.form.width = usizeOf(amount.Value)
+            }
+            csplitSuppressKey: { drops = true }
+            122: { elides = true }
+            _: { quiet = true }
+        }
+    }
+    if len(read.Names) < 2 {
+        if read.Names.IsEmpty() { base.MissingWord(&call) } else { base.MissingAfter(&call, read.Names[0]) }
+        return 1
+    }
+    if hasForm && !readForm(&call, shown, &names) return 1
+    const source = read.Names[0].Copy()
+    var file = call.In
+    if !base.IsInput(source) {
+        const opened = call.OpenInput(source) else code {
+            var text = kernel.FromText("cannot open ")
+            text.Add(call.Quoted(source))
+            text.AddText(" for reading: ")
+            text.AddText(kernel.Message(code))
+            call.Warn(text)
+            return 1
+        }
+        file = opened
+    }
+    if !readPatterns(&call, read.Names, &patterns) return 1
+    var run = csplitRun {
+        keeps = keeps drops = drops quiet = quiet elides = elides names = $names
+        text = kernel.New() file = file from = 0 at = 0 number = 1 ended = false next = 1 target = -1
+        name = kernel.New() size = 0 made = 0 wrong = false
+    }
+    const fine = run.work(&call, &patterns)
+    if !fine && !run.keeps { run.removeAll(call) }
+    call.CloseInput(file)
+    call.EndLines(0 if fine else 1)
+}
+
+fn joinedTo(first kernel.Block, second String) kernel.Block {
+    var text = first.Copy()
+    text.AddText(second)
+    text
+}
+
+fn isBelowZero(text kernel.Block) bool {
+    if len(text) < 2 || text[0] != 45 return false
+    for index in 1..len(text) { if !kernel.IsDigit(text[index]) return false }
+    true
+}
+
+// Reads the form of the numbers, with what stands around it.
+fn readForm(&call base.Call, given kernel.Block, &names csplitNames) bool {
+    var found = false
+    var at usize = 0
+    while at < len(given) {
+        if given[at] != 37 || at + 1 < len(given) && given[at + 1] == 37 {
+            if found { names.behind.Push(given[at]) } else { names.before.Push(given[at]) }
+            at += 2 if given[at] == 37 else 1
+            continue
+        }
+        if found {
+            call.WarnText("too many % conversion specifications in suffix")
+            return false
+        }
+        found = true
+        at += 1
+        var form = numberForm {}
+        var flags = kernel.New()
+        while at < len(given) && (given[at] == 45 || given[at] == 48 || given[at] == 35 || given[at] == 39) {
+            if given[at] == 45 { form.left = true }
+            if given[at] == 48 { form.zeros = true }
+            if given[at] == 35 { form.marked = true }
+            if (given[at] == 35 || given[at] == 39) && kernel.Find(flags, 0, len(flags), given[at]) == len(flags) { flags.Push(given[at]) }
+            at += 1
+        }
+        while at < len(given) && kernel.IsDigit(given[at]) {
+            if form.width < 100000 { form.width = form.width * 10 + usize.From(given[at] - 48) }
+            at += 1
+        }
+        if at < len(given) && given[at] == 46 {
+            form.precise = true
+            form.precision = 0
+            at += 1
+            while at < len(given) && kernel.IsDigit(given[at]) {
+                if form.precision < 100000 { form.precision = form.precision * 10 + usize.From(given[at] - 48) }
+                at += 1
+            }
+        }
+        if at == len(given) {
+            call.WarnText("missing conversion specifier in suffix")
+            return false
+        }
+        form.letter = given[at]
+        at += 1
+        const whole = form.letter == 100 || form.letter == 105 || form.letter == 117
+        if !whole && form.letter != 111 && form.letter != 120 && form.letter != 88 {
+            var text = kernel.FromText("invalid conversion specifier in suffix: ")
+            if form.letter >= 32 && form.letter < 127 { text.Push(form.letter) } else {
+                text.Push(92)
+                text.AddLowDigits(u64.From(form.letter), 3, 3)
+            }
+            call.Warn(text)
+            return false
+        }
+        const bad u8 = 35 if whole else 39
+        if kernel.Find(flags, 0, len(flags), bad) < len(flags) {
+            var text = kernel.FromText("invalid flags in conversion specification: %")
+            text.Push(bad)
+            text.Push(form.letter)
+            call.Warn(text)
+            return false
+        }
+        names.form = form
+    }
+    if !found { call.WarnText("missing % conversion specification in suffix") }
+    found
+}
+
+// Says what is wrong with a pattern.
+fn wrongPattern(&call base.Call, word kernel.Block, what String) bool {
+    var text = call.Word(word)
+    text.AddText(what)
+    call.Warn(text)
+    false
+}
+
+fn readPatterns(&call base.Call, words array.Array<kernel.Block>, &patterns array.Array<csplitPattern>) bool {
+    call.KnowLanguage()
+    var last u64 = 0
+    for index in 1..len(words) {
+        const word = words[index].Copy()
+        const size = len(word)
+        const count = len(patterns)
+        const first = word[0] if size > 0 else 0
+        if first == 123 && count > 0 && index > 1 && words[index - 1][0] != 123 {
+            var again u64 = 0
+            if !readAgain(&call, word, &again) return false
+            patterns[count - 1].again = again
+            continue
+        }
+        const nothing = array.New<kernel.Block>()
+        var one = csplitPattern {
+            word = word.Copy() line = 0 made = regex.Compile(nothing, regex.Rules {}, $kernel.NoLanguage()) skips = first == 37 offset = 0
+            again = 0
+        }
+        if first == 47 || first == 37 {
+            const close = kernel.FindLast(word, 0, size, first)
+            if close == 0 {
+                var text = word.Copy()
+                text.AddText(": closing delimiter '")
+                text.Push(first)
+                text.AddText("' missing")
+                call.Warn(text)
+                return false
+            }
+            if close + 1 < size && !readOffset(word, close + 1, &one.offset) {
+                return wrongPattern(&call, word, ": integer expected after delimiter")
+            }
+            var texts = array.New<kernel.Block>()
+            texts.Push($word.Part(1, close))
+            one.made = regex.Compile(texts, regex.Rules {}, $kernel.OpenLanguage())
+            if !one.made.Wrong.IsEmpty() {
+                var text = call.Word(word)
+                text.AddText(": invalid regular expression: ")
+                const isBracket = kernel.FindBytes(one.made.Wrong, 0, len(one.made.Wrong), kernel.FromText("[")) < len(one.made.Wrong)
+                if isBracket { text.AddText("Invalid regular expression") } else { text.Add(one.made.Wrong) }
+                call.Warn(text)
+                return false
+            }
+        } else {
+            const amount = base.ReadAmount(word, "")
+            if amount.State != base.Fine return wrongPattern(&call, word, ": invalid pattern")
+            if amount.Value == 0 {
+                var text = word.Copy()
+                text.AddText(": line number must be greater than zero")
+                call.Warn(text)
+                return false
+            }
+            if amount.Value < last {
+                var text = kernel.FromText("line number ")
+                text.Add(call.Word(word))
+                text.AddText(" is smaller than preceding line number, ")
+                text.AddNumber(last, 0)
+                call.Warn(text)
+                return false
+            }
+            if amount.Value == last {
+                var text = kernel.FromText("warning: line number ")
+                text.Add(call.Word(word))
+                text.AddText(" is the same as preceding line number")
+                call.Warn(text)
+            }
+            last = amount.Value
+            one.line = amount.Value
+        }
+        patterns.Push($one)
+    }
+    true
+}
+
+// Reads {N} or {*}.
+fn readAgain(&call base.Call, word kernel.Block, &again u64) bool {
+    const size = len(word)
+    if word[size - 1] != 125 return wrongPattern(&call, word, ": '}' is required in repeat count")
+    if size == 3 && word[1] == 42 {
+        again = farthest
+        return true
+    }
+    const amount = base.ReadAmount(word.Part(1, size - 1), "")
+    if amount.State != base.Fine || size == 2 return wrongPattern(&call, word.Part(0, size - 1), "}: integer required between '{' and '}'")
+    again = amount.Value
+    true
+}
+
+// Reads a number of lines with a sign.
+fn readOffset(word kernel.Block, from usize, &offset i64) bool {
+    var at = from
+    const minus = word[at] == 45
+    if minus || word[at] == 43 { at += 1 }
+    if at == len(word) return false
+    var value i64 = 0
+    while at < len(word) {
+        if !kernel.IsDigit(word[at]) return false
+        const digit = i64.From(word[at] - 48)
+        if value > (largest - digit) / 10 return false
+        value = value * 10 + digit
+        at += 1
+    }
+    offset = 0 - value if minus else value
+    true
+}
+
+struct csplitRun {
+    keeps bool
+    drops bool
+    quiet bool
+    elides bool
+    names csplitNames
+    file i32
+    text kernel.Block
+    // What stands before this place was written.
+    from usize
+    // Where the first line starts that was not written yet, and its number.
+    at usize
+    number u64
+    ended bool
+    // The next line that can match a pattern, when it was not gone over before.
+    next u64
+    // The file that is written, or -1.
+    target i32
+    name kernel.Block
+    size u64
+    // How many files there are.
+    made u64
+    wrong bool
+}
+
+methods csplitRun {
+    // Reads more bytes. False at the end or after a message.
+    fn more(&self, &call base.Call) bool {
+        if self.ended return false
+        if !self.pass(&call) return false
+        if self.at > 0 {
+            self.text.DropFirst(self.at)
+            self.at = 0
+            self.from = 0
+        }
+        const size = kernel.Read(self.file, &self.text, 262144) else code {
+            call.WarnCode("read error", code)
+            self.wrong = true
+            0
+        }
+        if size == 0 { self.ended = true }
+        size > 0
+    }
+
+    // The end of the line that starts so many bytes behind the first one, or 0 when there is no such line.
+    fn lineEnd(&self, &call base.Call, from usize) usize {
+        var seen = from
+        while true {
+            const all = len(self.text)
+            const stop = kernel.Find(self.text, self.at + seen, all, 10)
+            if stop < all return stop + 1 - self.at
+            seen = all - self.at
+            if !self.more(&call) return seen if seen > from else 0
+        }
+        0
+    }
+
+    // Starts the next file. False after a message.
+    fn open(&self, &call base.Call) bool {
+        self.name = self.names.at(self.made)
+        self.size = 0
+        self.from = self.at
+        const flags = kernel.WriteOnly | kernel.Create | kernel.Truncate
+        const file = kernel.Open(call.Folder, self.name, flags, kernel.PlainRights) else code {
+            var text = self.name.Copy()
+            text.AddText(": ")
+            text.AddText(kernel.Message(code))
+            call.Warn(text)
+            self.wrong = true
+            return false
+        }
+        self.target = file
+        self.made += 1
+        true
+    }
+
+    // Writes the lines that were gone over since the last time.
+    fn pass(&self, &call base.Call) bool {
+        const from = self.from
+        self.from = self.at
+        if self.target < 0 || from == self.at return true
+        self.size += u64.From(self.at - from)
+        match kernel.Write(self.target, self.text, from, self.at) {
+            Ok: {}
+            Err(code): {
+                var text = kernel.FromText("write error for ")
+                text.Add(call.Word(self.name))
+                text.AddText(": ")
+                text.AddText(kernel.Message(code))
+                call.Warn(text)
+                self.wrong = true
+                return false
+            }
+        }
+        true
+    }
+
+    // Ends the file and tells its size.
+    fn close(&self, &call base.Call) bool {
+        const fine = self.pass(&call)
+        discard kernel.Close(self.target)
+        self.target = -1
+        if self.size == 0 && self.elides {
+            discard kernel.Remove(call.Folder, self.name, false)
+            self.made -= 1
+            return fine
+        }
+        if fine && !self.quiet {
+            var line = kernel.New()
+            line.AddNumber(self.size, 0)
+            call.Line(line)
+        }
+        fine
+    }
+
+    fn removeAll(self, call base.Call) void {
+        for index in 0..self.made { discard kernel.Remove(call.Folder, self.names.at(index), false) }
+    }
+
+    // Goes over the lines before the one with this number, and writes them unless they are skipped. False when
+    // there is no such line. The place behind the last line counts as one with `loose`.
+    fn goTo(&self, &call base.Call, line u64, skips bool, loose bool) bool {
+        while self.number < line {
+            const size = self.lineEnd(&call, 0)
+            if size == 0 return false
+            self.at += size
+            self.number += 1
+        }
+        loose || self.lineEnd(&call, 0) > 0
+    }
+
+    fn hasLine(&self, &call base.Call, line u64) bool {
+        var from usize = 0
+        var number = self.number
+        while true {
+            const end = self.lineEnd(&call, from)
+            if end == 0 return false
+            if number >= line return true
+            from = end
+            number += 1
+        }
+        false
+    }
+
+    // Writes all that is left.
+    fn rest(&self, &call base.Call) bool {
+        while true {
+            self.at = len(self.text)
+            if !self.more(&call) return !self.wrong
+        }
+        true
+    }
+
+    // Finds the number of the next line that matches, or 0.
+    fn find(&self, &call base.Call, &patterns array.Array<csplitPattern>, index usize) u64 {
+        var from usize = 0
+        var number = self.number
+        while true {
+            const end = self.lineEnd(&call, from)
+            if end == 0 return 0
+            if number >= self.next {
+                const all = self.at + end
+                const stop = all - 1 if self.text[all - 1] == 10 else all
+                const found = patterns[index].made.Pattern.Locate(self.text, self.at + from, stop, self.at + from)
+                if found.Some {
+                    self.next = number + 1
+                    return number
+                }
+            }
+            from = end
+            number += 1
+        }
+        0
+    }
+
+    // Leaves the line out where the part ended.
+    fn dropLine(&self, &call base.Call) void {
+        if !self.drops return
+        const size = self.lineEnd(&call, 0)
+        if size == 0 return
+        self.at += size
+        self.number += 1
+    }
+
+    fn refuse(&self, &call base.Call, &patterns array.Array<csplitPattern>, index usize, what String, turn u64) bool {
+        if self.wrong return false
+        self.wrong = true
+        var text = call.Word(patterns[index].word)
+        text.AddText(what)
+        if turn > 0 {
+            text.AddText(" on repetition ")
+            text.AddNumber(turn, 0)
+        }
+        call.WarnAhead(text)
+        false
+    }
+
+    fn work(&self, &call base.Call, &patterns array.Array<csplitPattern>) bool {
+        for index in 0..len(patterns) {
+            const again = patterns[index].again
+            var turn u64 = 0
+            while true {
+                var over = false
+                const fine = self.cutAtLine(&call, &patterns, index, turn) if patterns[index].line > 0 else self.cutAtMatch(&call, &patterns, index, turn, &over)
+                if !fine return false
+                if over return true
+                if turn == again { break }
+                turn += 1
+            }
+        }
+        if !self.open(&call) return false
+        const fine = self.rest(&call)
+        self.close(&call) && fine
+    }
+
+    fn cutAtLine(&self, &call base.Call, &patterns array.Array<csplitPattern>, index usize, turn u64) bool {
+        const line = patterns[index].line * (turn + 1)
+        if !self.open(&call) return false
+        // There has to be a line behind the last one that matched a pattern. When the line itself is
+        // dropped, it may be the one that would follow the last.
+        const follows = self.hasLine(&call, self.next)
+        const found = self.goTo(&call, line, false, self.drops) && follows
+        if !self.close(&call) return false
+        if !found return self.refuse(&call, &patterns, index, ": line number out of range", turn)
+        self.dropLine(&call)
+        !self.wrong
+    }
+
+    fn cutAtMatch(&self, &call base.Call, &patterns array.Array<csplitPattern>, index usize, turn u64, &over bool) bool {
+        const skips = patterns[index].skips
+        const offset = patterns[index].offset
+        if !skips && !self.open(&call) return false
+        const line = self.find(&call, &patterns, index)
+        if self.wrong {
+            if !skips { discard self.close(&call) }
+            return false
+        }
+        if line == 0 {
+            // With {*} this is the usual end.
+            const last = patterns[index].again == farthest
+            if !skips {
+                if !self.rest(&call) || !self.close(&call) return false
+            }
+            over = last
+            return last || self.refuse(&call, &patterns, index, ": match not found", turn)
+        }
+        const size = u64.From(offset if offset >= 0 else 0 - offset) else 0
+        const wanted = line + size if offset >= 0 else line - size if size < line else 0
+        if wanted < self.number {
+            const count = call.Word(patterns[index].word)
+            call.Warn(joinedTo(count, ": line number out of range"))
+            self.wrong = true
+            if !skips { discard self.close(&call) }
+            return false
+        }
+        const found = self.goTo(&call, wanted, skips, true)
+        if !skips && !self.close(&call) return false
+        if !found return self.refuse(&call, &patterns, index, ": line number out of range", 0)
+        if self.number >= self.next { self.next = self.number + 1 }
+        self.dropLine(&call)
+        !self.wrong
+    }
+}

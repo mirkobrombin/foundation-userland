@@ -1,0 +1,107 @@
+package userland.text
+
+import std.bits
+import userland.kernel
+
+// Works parts of 64 bytes into the state of an MD5 sum. Each number of the state holds 32 bits.
+fn md5Parts(&state [8]u64, data kernel.Block, from usize, to usize) void {
+    if from > to || to > len(data) || (to - from) % 64 != 0 { panic("range outside the block") }
+    var a = state[0]
+    var b = state[1]
+    var c = state[2]
+    var d = state[3]
+    var at = from
+    while at < to {
+        const oldA = a
+        const oldB = b
+        const oldC = c
+        const oldD = d
+        const x0 = kernel.WordAt(data, at)
+        const x1 = kernel.WordAt(data, at + 8)
+        const x2 = kernel.WordAt(data, at + 16)
+        const x3 = kernel.WordAt(data, at + 24)
+        const x4 = kernel.WordAt(data, at + 32)
+        const x5 = kernel.WordAt(data, at + 40)
+        const x6 = kernel.WordAt(data, at + 48)
+        const x7 = kernel.WordAt(data, at + 56)
+        a = turn32(a + 0xd76aa478 + (x0 & 0xffffffff) + (d ^ b & (c ^ d)), 7) + b & 0xffffffff
+        d = turn32(d + 0xe8c7b756 + (x0 >> 32) + (c ^ a & (b ^ c)), 12) + a & 0xffffffff
+        c = turn32(c + 0x242070db + (x1 & 0xffffffff) + (b ^ d & (a ^ b)), 17) + d & 0xffffffff
+        b = turn32(b + 0xc1bdceee + (x1 >> 32) + (a ^ c & (d ^ a)), 22) + c & 0xffffffff
+        a = turn32(a + 0xf57c0faf + (x2 & 0xffffffff) + (d ^ b & (c ^ d)), 7) + b & 0xffffffff
+        d = turn32(d + 0x4787c62a + (x2 >> 32) + (c ^ a & (b ^ c)), 12) + a & 0xffffffff
+        c = turn32(c + 0xa8304613 + (x3 & 0xffffffff) + (b ^ d & (a ^ b)), 17) + d & 0xffffffff
+        b = turn32(b + 0xfd469501 + (x3 >> 32) + (a ^ c & (d ^ a)), 22) + c & 0xffffffff
+        a = turn32(a + 0x698098d8 + (x4 & 0xffffffff) + (d ^ b & (c ^ d)), 7) + b & 0xffffffff
+        d = turn32(d + 0x8b44f7af + (x4 >> 32) + (c ^ a & (b ^ c)), 12) + a & 0xffffffff
+        c = turn32(c + 0xffff5bb1 + (x5 & 0xffffffff) + (b ^ d & (a ^ b)), 17) + d & 0xffffffff
+        b = turn32(b + 0x895cd7be + (x5 >> 32) + (a ^ c & (d ^ a)), 22) + c & 0xffffffff
+        a = turn32(a + 0x6b901122 + (x6 & 0xffffffff) + (d ^ b & (c ^ d)), 7) + b & 0xffffffff
+        d = turn32(d + 0xfd987193 + (x6 >> 32) + (c ^ a & (b ^ c)), 12) + a & 0xffffffff
+        c = turn32(c + 0xa679438e + (x7 & 0xffffffff) + (b ^ d & (a ^ b)), 17) + d & 0xffffffff
+        b = turn32(b + 0x49b40821 + (x7 >> 32) + (a ^ c & (d ^ a)), 22) + c & 0xffffffff
+        a = turn32(a + 0xf61e2562 + (x0 >> 32) + (d & b) + (c & (d ^ 0xffffffff)), 5) + b & 0xffffffff
+        d = turn32(d + 0xc040b340 + (x3 & 0xffffffff) + (c & a) + (b & (c ^ 0xffffffff)), 9) + a & 0xffffffff
+        c = turn32(c + 0x265e5a51 + (x5 >> 32) + (b & d) + (a & (b ^ 0xffffffff)), 14) + d & 0xffffffff
+        b = turn32(b + 0xe9b6c7aa + (x0 & 0xffffffff) + (a & c) + (d & (a ^ 0xffffffff)), 20) + c & 0xffffffff
+        a = turn32(a + 0xd62f105d + (x2 >> 32) + (d & b) + (c & (d ^ 0xffffffff)), 5) + b & 0xffffffff
+        d = turn32(d + 0x02441453 + (x5 & 0xffffffff) + (c & a) + (b & (c ^ 0xffffffff)), 9) + a & 0xffffffff
+        c = turn32(c + 0xd8a1e681 + (x7 >> 32) + (b & d) + (a & (b ^ 0xffffffff)), 14) + d & 0xffffffff
+        b = turn32(b + 0xe7d3fbc8 + (x2 & 0xffffffff) + (a & c) + (d & (a ^ 0xffffffff)), 20) + c & 0xffffffff
+        a = turn32(a + 0x21e1cde6 + (x4 >> 32) + (d & b) + (c & (d ^ 0xffffffff)), 5) + b & 0xffffffff
+        d = turn32(d + 0xc33707d6 + (x7 & 0xffffffff) + (c & a) + (b & (c ^ 0xffffffff)), 9) + a & 0xffffffff
+        c = turn32(c + 0xf4d50d87 + (x1 >> 32) + (b & d) + (a & (b ^ 0xffffffff)), 14) + d & 0xffffffff
+        b = turn32(b + 0x455a14ed + (x4 & 0xffffffff) + (a & c) + (d & (a ^ 0xffffffff)), 20) + c & 0xffffffff
+        a = turn32(a + 0xa9e3e905 + (x6 >> 32) + (d & b) + (c & (d ^ 0xffffffff)), 5) + b & 0xffffffff
+        d = turn32(d + 0xfcefa3f8 + (x1 & 0xffffffff) + (c & a) + (b & (c ^ 0xffffffff)), 9) + a & 0xffffffff
+        c = turn32(c + 0x676f02d9 + (x3 >> 32) + (b & d) + (a & (b ^ 0xffffffff)), 14) + d & 0xffffffff
+        b = turn32(b + 0x8d2a4c8a + (x6 & 0xffffffff) + (a & c) + (d & (a ^ 0xffffffff)), 20) + c & 0xffffffff
+        a = turn32(a + 0xfffa3942 + (x2 >> 32) + (b ^ c ^ d), 4) + b & 0xffffffff
+        d = turn32(d + 0x8771f681 + (x4 & 0xffffffff) + (a ^ b ^ c), 11) + a & 0xffffffff
+        c = turn32(c + 0x6d9d6122 + (x5 >> 32) + (d ^ a ^ b), 16) + d & 0xffffffff
+        b = turn32(b + 0xfde5380c + (x7 & 0xffffffff) + (c ^ d ^ a), 23) + c & 0xffffffff
+        a = turn32(a + 0xa4beea44 + (x0 >> 32) + (b ^ c ^ d), 4) + b & 0xffffffff
+        d = turn32(d + 0x4bdecfa9 + (x2 & 0xffffffff) + (a ^ b ^ c), 11) + a & 0xffffffff
+        c = turn32(c + 0xf6bb4b60 + (x3 >> 32) + (d ^ a ^ b), 16) + d & 0xffffffff
+        b = turn32(b + 0xbebfbc70 + (x5 & 0xffffffff) + (c ^ d ^ a), 23) + c & 0xffffffff
+        a = turn32(a + 0x289b7ec6 + (x6 >> 32) + (b ^ c ^ d), 4) + b & 0xffffffff
+        d = turn32(d + 0xeaa127fa + (x0 & 0xffffffff) + (a ^ b ^ c), 11) + a & 0xffffffff
+        c = turn32(c + 0xd4ef3085 + (x1 >> 32) + (d ^ a ^ b), 16) + d & 0xffffffff
+        b = turn32(b + 0x04881d05 + (x3 & 0xffffffff) + (c ^ d ^ a), 23) + c & 0xffffffff
+        a = turn32(a + 0xd9d4d039 + (x4 >> 32) + (b ^ c ^ d), 4) + b & 0xffffffff
+        d = turn32(d + 0xe6db99e5 + (x6 & 0xffffffff) + (a ^ b ^ c), 11) + a & 0xffffffff
+        c = turn32(c + 0x1fa27cf8 + (x7 >> 32) + (d ^ a ^ b), 16) + d & 0xffffffff
+        b = turn32(b + 0xc4ac5665 + (x1 & 0xffffffff) + (c ^ d ^ a), 23) + c & 0xffffffff
+        a = turn32(a + 0xf4292244 + (x0 & 0xffffffff) + (c ^ (b | (d ^ 0xffffffff))), 6) + b & 0xffffffff
+        d = turn32(d + 0x432aff97 + (x3 >> 32) + (b ^ (a | (c ^ 0xffffffff))), 10) + a & 0xffffffff
+        c = turn32(c + 0xab9423a7 + (x7 & 0xffffffff) + (a ^ (d | (b ^ 0xffffffff))), 15) + d & 0xffffffff
+        b = turn32(b + 0xfc93a039 + (x2 >> 32) + (d ^ (c | (a ^ 0xffffffff))), 21) + c & 0xffffffff
+        a = turn32(a + 0x655b59c3 + (x6 & 0xffffffff) + (c ^ (b | (d ^ 0xffffffff))), 6) + b & 0xffffffff
+        d = turn32(d + 0x8f0ccc92 + (x1 >> 32) + (b ^ (a | (c ^ 0xffffffff))), 10) + a & 0xffffffff
+        c = turn32(c + 0xffeff47d + (x5 & 0xffffffff) + (a ^ (d | (b ^ 0xffffffff))), 15) + d & 0xffffffff
+        b = turn32(b + 0x85845dd1 + (x0 >> 32) + (d ^ (c | (a ^ 0xffffffff))), 21) + c & 0xffffffff
+        a = turn32(a + 0x6fa87e4f + (x4 & 0xffffffff) + (c ^ (b | (d ^ 0xffffffff))), 6) + b & 0xffffffff
+        d = turn32(d + 0xfe2ce6e0 + (x7 >> 32) + (b ^ (a | (c ^ 0xffffffff))), 10) + a & 0xffffffff
+        c = turn32(c + 0xa3014314 + (x3 & 0xffffffff) + (a ^ (d | (b ^ 0xffffffff))), 15) + d & 0xffffffff
+        b = turn32(b + 0x4e0811a1 + (x6 >> 32) + (d ^ (c | (a ^ 0xffffffff))), 21) + c & 0xffffffff
+        a = turn32(a + 0xf7537e82 + (x2 & 0xffffffff) + (c ^ (b | (d ^ 0xffffffff))), 6) + b & 0xffffffff
+        d = turn32(d + 0xbd3af235 + (x5 >> 32) + (b ^ (a | (c ^ 0xffffffff))), 10) + a & 0xffffffff
+        c = turn32(c + 0x2ad7d2bb + (x1 & 0xffffffff) + (a ^ (d | (b ^ 0xffffffff))), 15) + d & 0xffffffff
+        b = turn32(b + 0xeb86d391 + (x4 >> 32) + (d ^ (c | (a ^ 0xffffffff))), 21) + c & 0xffffffff
+        a = a + oldA & 0xffffffff
+        b = b + oldB & 0xffffffff
+        c = c + oldC & 0xffffffff
+        d = d + oldD & 0xffffffff
+        at += 64
+    }
+    state[0] = a
+    state[1] = b
+    state[2] = c
+    state[3] = d
+}
+
+// Turns the lowest 32 bits to the left. The bits above them are dropped.
+fn turn32(value u64, by u64) u64 {
+    const low = value & 0xffffffff
+    low << by | low >> 32 - by
+}

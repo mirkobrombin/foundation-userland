@@ -65,37 +65,43 @@ struct Block {
     fn Add(&self, from Block) void { self.AddPart(from, 0, from.count) }
 
     fn AddText(&self, value String) void {
-        const held = bytes.FromText(value)
-        const size = held.Len() else { panic("closed bytes") }
-        if size == 0 return
-        const wide = usize.From(size)
-        self.Reserve(wide)
-        // SAFETY: bounds: the block has room for that many bytes after the count.
+        // SAFETY: abi: C sees a text as its first byte, its size and a mark, which are the fields of TextParts.
+        // lifetime: the bytes belong to the text, which is lent for this whole call.
+        // bounds: there is room for all of them after the count.
         unsafe {
-            held.CopyToRaw(self.items + self.count, size) else { panic("closed bytes") }
+            var parts = TextParts { Data = null<*const u8>() Size = 0 Mark = 0 }
+            discard partsOf(addressOf(parts), value, 24)
+            if parts.Size == 0 return
+            self.Reserve(parts.Size)
+            copyMemory(self.items + self.count, parts.Data, parts.Size)
+            self.count += parts.Size
         }
-        self.count += wide
     }
 
     // Adds the decimal digits of a number, with spaces before them up to a width.
     fn AddNumber(&self, value u64, width usize) void {
-        var digits [20]u8 = [0; 20]
-        var at usize = 20
-        var left = value
-        while at == 20 || left > 0 {
-            at -= 1
-            digits[at] = digitOf(left % 10)
-            left = left / 10
-        }
-        var size usize = 20 - at
-        while size < width {
-            self.Push(32)
+        var size usize = 1
+        var ten u64 = 10
+        while value >= ten {
             size += 1
+            if size == 20 { break }
+            ten = ten * 10
         }
-        while at < 20 {
-            self.Push(digits[at])
-            at += 1
+        const all = width if width > size else size
+        self.Reserve(all)
+        // SAFETY: bounds: there is room for all bytes, and a number of 64 bits has at most twenty digits.
+        unsafe {
+            const target = self.items + self.count
+            for index in 0..all - size { *(target + index) = 32 }
+            var left = value
+            var at = all
+            while at > all - size {
+                at -= 1
+                *(target + at) = digitOf(left % 10)
+                left = left / 10
+            }
         }
+        self.count += all
     }
 
     // Adds a number as eight bytes, the highest first.
@@ -133,6 +139,19 @@ struct Block {
             unsafe { *(self.items + at) = other }
             at = Find(self, at + 1, to, old)
         }
+    }
+
+    // Puts a byte so many times at a place, and moves what is behind it.
+    fn Insert(&self, at usize, byte u8, times usize) void {
+        if at > self.count { panic("position outside the block") }
+        if times == 0 return
+        self.Reserve(times)
+        // SAFETY: bounds: both ranges lie in the block with its new room. moveBytes allows them to overlap.
+        unsafe {
+            discard moveBytes(self.items + at + times, self.items + at, self.count - at)
+            setMemory(self.items + at, byte, times)
+        }
+        self.count += times
     }
 
     // Moves the bytes from a position to the start and drops those before them.
@@ -176,6 +195,15 @@ struct Block {
     }
 }
 
+// A text as C sees it.
+@layout(c)
+struct TextParts {
+    Data *const u8
+    Size usize
+    Mark u64
+}
+
+extern c fn partsOf(into *TextParts, value String, size usize) *void as memcpy
 extern c fn moveBytes(target *void, source *const void, size usize) *void as memmove
 extern c fn compareBytes(left *const void, right *const void, size usize) i32 as memcmp
 extern c fn firstByte(from *const void, value i32, size usize) *void as memchr
