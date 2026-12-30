@@ -15,8 +15,8 @@ concurrency:
 jobs:
   linux:
     runs-on: ubuntu-24.04
-    # Debian 13 has GNU Coreutils 9.7 and GNU grep 3.11, which the commands are compared with.
-    container: debian:trixie
+    # Ubuntu 26.04 has GNU Coreutils 9.7, with names that start with gnu, and GNU grep 3.12.
+    container: ubuntu:26.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -26,7 +26,7 @@ jobs:
       - name: Install tools
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates clang curl git libc6-dev lld llvm locales python3 xz-utils zstd
+          apt-get install -y --no-install-recommends ca-certificates clang curl git gnu-coreutils grep libc6-dev lld llvm locales python3 xz-utils zstd
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: mirkobrombin/setup-foundation@b5c53478b1353a7138d07eb72bd785d2f309b5d3
         with:
@@ -49,7 +49,10 @@ jobs:
           mkdir -p build/gnu
           for path in compare/cases/*.cases; do
             name=$(basename "$path" .cases)
-            ln -s "/usr/bin/$name" "build/gnu/$name"
+            real="/usr/bin/gnu$name"
+            [ -e "$real" ] || real="/usr/bin/$name"
+            "$real" --version | grep GNU
+            ln -s "$real" "build/gnu/$name"
           done
           python3 compare/compare.py --reference build/gnu --subject build/bin --random 1000
       - name: Compare the order of languages

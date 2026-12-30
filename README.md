@@ -29,7 +29,7 @@ ln -s /usr/bin/ls /usr/bin/cp /usr/bin/cat /usr/bin/sort /usr/bin/wc /usr/bin/gr
 python3 compare/compare.py --reference gnu --subject build/bin --random 1000
 ```
 
-This needs a system whose commands are the GNU ones, such as Debian 13. GitHub runs it on Debian 13 at every change. It also compares the order of words in Italian and English.
+This needs a system whose commands are the GNU ones, such as Debian 13. GitHub runs it on Ubuntu 26.04 at every change, with GNU Coreutils 9.7 and GNU grep 3.12. With other versions a few results can be different. It also compares the order of words in Italian and English.
 
 ## Speed
 
