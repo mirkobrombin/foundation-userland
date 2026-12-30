@@ -1,0 +1,6 @@
+every: enable -n [
+[ a ]
+[ a
+[
+[ ]
+[ '(' a -a b ]; echo $?; [ '(' '(' a ')' ]; [ '(' ]; echo $?; [ a -eq ]; [ -f a b ];

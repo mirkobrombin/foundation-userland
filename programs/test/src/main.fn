@@ -1,0 +1,10 @@
+package userland.program.test
+
+import userland.base
+import userland.core
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("test")
+    const code = core.Test(&call, words)
+    base.Finish(&call, code, 2)
+}

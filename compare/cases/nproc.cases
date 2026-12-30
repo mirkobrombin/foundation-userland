@@ -1,0 +1,11 @@
+nproc >/dev/null
+nproc --ignore=1000
+nproc --ignore=x
+nproc --all --ignore 999
+OMP_NUM_THREADS=3 nproc
+OMP_NUM_THREADS=3,2 nproc --ignore=1
+OMP_THREAD_LIMIT=1 nproc
+OMP_NUM_THREADS=0 nproc >/dev/null
+nproc x
+nproc --ignore=-1
+nproc a --all

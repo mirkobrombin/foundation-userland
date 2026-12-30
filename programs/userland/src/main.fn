@@ -8,7 +8,8 @@ import userland.text
 
 // Commands that are safe in a program shared by all of them. None of them ever runs as root for
 // somebody else.
-const names String = "basename cat cp dirname echo false grep ls printf pwd sleep sort true wc yes"
+const names String = "[ basename cat cp dirname echo env false grep ls nice nohup nproc printenv printf pwd " +
+    "sleep sort sync test true wc yes"
 
 // All commands in one program. It is the command whose name it was started with, through a link, or
 // the one its first word names.
@@ -38,7 +39,8 @@ fn main(words [String]) i32 {
 
 // The exit code of a command that cannot write its output.
 fn failure(name kernel.Block) i32 {
-    for one in ["grep", "ls", "sort"] { if name.Same(kernel.FromText(one)) return 2 }
+    for one in ["[", "grep", "ls", "printenv", "sort", "test"] { if name.Same(kernel.FromText(one)) return 2 }
+    for one in ["env", "nice", "nohup"] { if name.Same(kernel.FromText(one)) return 125 }
     1
 }
 
@@ -61,6 +63,10 @@ fn runRest(&call base.Call, name kernel.Block, words [String]) i32 {
 }
 
 fn run(&call base.Call, name kernel.Block, words [String]) i32 {
+    if name.Same(kernel.FromText("[")) {
+        call.Command = "["
+        return core.Bracket(&call, words)
+    }
     if name.Same(kernel.FromText("basename")) {
         call.Command = "basename"
         return core.Basename(&call, words)
@@ -81,6 +87,10 @@ fn run(&call base.Call, name kernel.Block, words [String]) i32 {
         call.Command = "echo"
         return core.Echo(&call, words)
     }
+    if name.Same(kernel.FromText("env")) {
+        call.Command = "env"
+        return core.Env(&call, words)
+    }
     if name.Same(kernel.FromText("false")) {
         call.Command = "false"
         return core.False(&call, words)
@@ -92,6 +102,22 @@ fn run(&call base.Call, name kernel.Block, words [String]) i32 {
     if name.Same(kernel.FromText("ls")) {
         call.Command = "ls"
         return core.Ls(&call, words)
+    }
+    if name.Same(kernel.FromText("nice")) {
+        call.Command = "nice"
+        return core.Nice(&call, words)
+    }
+    if name.Same(kernel.FromText("nohup")) {
+        call.Command = "nohup"
+        return core.Nohup(&call, words)
+    }
+    if name.Same(kernel.FromText("nproc")) {
+        call.Command = "nproc"
+        return core.Nproc(&call, words)
+    }
+    if name.Same(kernel.FromText("printenv")) {
+        call.Command = "printenv"
+        return core.Printenv(&call, words)
     }
     if name.Same(kernel.FromText("printf")) {
         call.Command = "printf"
@@ -108,6 +134,14 @@ fn run(&call base.Call, name kernel.Block, words [String]) i32 {
     if name.Same(kernel.FromText("sort")) {
         call.Command = "sort"
         return core.Sort(&call, words)
+    }
+    if name.Same(kernel.FromText("sync")) {
+        call.Command = "sync"
+        return core.Sync(&call, words)
+    }
+    if name.Same(kernel.FromText("test")) {
+        call.Command = "test"
+        return core.Test(&call, words)
     }
     if name.Same(kernel.FromText("true")) {
         call.Command = "true"

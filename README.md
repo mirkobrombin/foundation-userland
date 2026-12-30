@@ -2,7 +2,7 @@
 
 Commands such as `cat` and `wc` for Linux, written again to be faster than the GNU ones and to give the same results. I write them in [Foundation](https://github.com/mirkobrombin/foundation-lang), a compiled language I made. A command that would read past the end of its memory stops with an error instead of printing wrong data or letting a crafted file take over.
 
-Fifteen commands work today: `basename`, `cat`, `cp`, `dirname`, `echo`, `false`, `grep`, `ls`, `printf`, `pwd`, `sleep`, `sort`, `true`, `wc` and `yes`. They take the options of GNU Coreutils 9.7 and GNU grep 3.12, and print the same output, messages and exit codes. [docs/differences.md](docs/differences.md) lists the few things that differ.
+Twenty-three commands work today: `[`, `basename`, `cat`, `cp`, `dirname`, `echo`, `env`, `false`, `grep`, `ls`, `nice`, `nohup`, `nproc`, `printenv`, `printf`, `pwd`, `sleep`, `sort`, `sync`, `test`, `true`, `wc` and `yes`. They take the options of GNU Coreutils 9.7 and GNU grep 3.12, and print the same output, messages and exit codes. [docs/differences.md](docs/differences.md) lists the few things that differ.
 
 They do not replace the commands of your system. You build them in a folder and run them from there.
 

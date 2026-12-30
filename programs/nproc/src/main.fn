@@ -1,0 +1,10 @@
+package userland.program.nproc
+
+import userland.base
+import userland.core
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("nproc")
+    const code = core.Nproc(&call, words)
+    base.Finish(&call, code, 1)
+}

@@ -17,6 +17,9 @@ done
 mkdir -p build/bin
 for name; do
     foundationc package resolve "programs/$name" >/dev/null
+    # A folder cannot well be called [.
+    file=$name
+    [ "$name" != bracket ] || file=[
     # shellcheck disable=SC2086
-    foundationc build "programs/$name" -o "build/bin/$name" $options
+    foundationc build "programs/$name" -o "build/bin/$file" $options
 done

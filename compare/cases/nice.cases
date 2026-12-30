@@ -1,0 +1,29 @@
+nice
+nice -n 5 nice
+nice -5 nice
+nice --5 true
+nice -n x true
+nice -n 5
+nice none
+nice -n 100 nice
+nice --adjustment=3 nice
+nice -n 5 -n 3 nice
+nice /
+nice +5 nice
+nice -+5 nice
+nice -n -5 true
+nice -x
+nice -n 1x true
+nice -n '' true
+nice -n 99999999999999999999 nice
+nice -n -99999999999999999999 true
+nice --adjustment
+nice --adjustment=2
+nice -n 2 -- nice
+nice -2 -3 nice
+nice -12 nice
+nice -1x true
+nice -- nice
+nice nice -n 3 nice
+nice -n +4 nice
+nice '-n 4' nice

@@ -1,0 +1,10 @@
+package userland.program.nohup
+
+import userland.base
+import userland.core
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("nohup")
+    const code = core.Nohup(&call, words)
+    base.Finish(&call, code, 125)
+}

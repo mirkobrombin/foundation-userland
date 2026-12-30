@@ -1,0 +1,49 @@
+every: enable -n test
+test
+test a
+test ''
+test ! a
+test a = a
+test a =
+test 1 -eq 1x
+test 1 -eq ' 1 '
+test '(' a ')'
+test a b
+test a b c
+test a b c d
+test -f
+test -z ''
+test -x
+test !
+test ! !
+test '(' ')'
+test -f = -f
+test a -a ''
+test a -o ''
+test a -a b -o ''
+test '(' a -o b ')' -a ''
+test '(' a
+test '(' a -a b
+test -t
+test -t 0
+test -t x
+test 1 -lt 2
+test 99999999999999999999999 -gt 1
+test -l abc -eq 3
+test a '<' b
+test b '>' a
+test a == a
+test a =~ a
+test -v PATH
+test -k /tmp
+test -N .
+test 1 -eq
+test 1 -eq 1 -a
+test a -a
+test -e -a a
+test '' -a -f
+test +1 -eq 1
+test - -eq 1
+test 1 -foo 1
+for o in -nt -ot -ef -eq; do test a $o -l; echo $?; test a $o -l b; echo $?; test -l a $o b; echo $?; test -l a $o -l b; echo $?; test -l a $o; echo $?; done
+touch -d @5 f; test -N f; echo $?; touch -a -d @4 f; test -N f; echo $?; touch -a -d @6 f; test -N f; echo $?;  touch -a -d @4.5 f; touch -m -d @4.6 f; test -N f; echo $?; ln -s f l; test -N l; echo $?

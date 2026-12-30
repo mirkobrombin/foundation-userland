@@ -285,7 +285,7 @@ def main():
     reader.add_argument("sets", nargs="+", metavar="NAME=DIR")
     reader.add_argument("--turns", type=int, default=9)
     reader.add_argument("--core", type=int)
-    reader.add_argument("--only", default="")
+    reader.add_argument("--only", default="", help="only cases with one of these texts, with commas between them")
     reader.add_argument("--language", default="C.UTF-8")
     reader.add_argument("--short", action="store_true", help="only commands that read no large file")
     reader.add_argument("--text", action="store_true", help="only commands that work through text")
@@ -299,7 +299,7 @@ def main():
     print("| --- |" + " ---: |" * len(sets))
     with tempfile.TemporaryDirectory(dir=os.environ.get("TIME_DIR")) as folder:
         for title, words, out, times in (short_cases if given.short else text_cases if given.text else cases)(folder):
-            if given.only not in title:
+            if not any(one in title for one in given.only.split(",")):
                 continue
             if len(sets) > 1 and not any(os.path.exists(os.path.join(place, words[0])) for _, place in sets[1:]):
                 continue

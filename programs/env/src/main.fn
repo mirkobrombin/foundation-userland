@@ -1,0 +1,10 @@
+package userland.program.env
+
+import userland.base
+import userland.core
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("env")
+    const code = core.Env(&call, words)
+    base.Finish(&call, code, 125)
+}

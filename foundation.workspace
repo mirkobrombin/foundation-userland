@@ -5,18 +5,26 @@ member numbers numbers library
 member core core library
 member regex regex library
 member text text library
+member bracket programs/bracket
 member basename programs/basename
 member cat programs/cat
 member cp programs/cp
 member dirname programs/dirname
 member echo programs/echo
+member env programs/env
 member false programs/false
 member grep programs/grep
 member ls programs/ls
+member nice programs/nice
+member nohup programs/nohup
+member nproc programs/nproc
+member printenv programs/printenv
 member printf programs/printf
 member pwd programs/pwd
 member sleep programs/sleep
 member sort programs/sort
+member sync programs/sync
+member test programs/test
 member true programs/true
 member wc programs/wc
 member yes programs/yes

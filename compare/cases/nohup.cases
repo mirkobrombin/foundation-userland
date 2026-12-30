@@ -1,0 +1,8 @@
+nohup
+nohup true
+nohup none
+nohup sh -c 'echo x'; ls
+nohup /
+nohup -x
+POSIXLY_CORRECT=1 nohup
+nohup sh -c 'echo x' | cat; ls; nohup echo a >f; ls; cat f; nohup nice; nohup -- true; nohup --foo; echo $?; nohup sh -c 'echo $1' - -x >f; cat f; nohup sh -c 'trap' >f; cat f; nohup sh -c 'exit 7'; echo $?; nohup true >&-; echo $?; nohup true <&- 2>&-; echo $?

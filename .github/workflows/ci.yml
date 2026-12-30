@@ -51,7 +51,8 @@ jobs:
             name=$(basename "$path" .cases)
             real="/usr/bin/gnu$name"
             [ -e "$real" ] || real="/usr/bin/$name"
-            "$real" --version | grep GNU
+            # test takes --version as a text that is not empty.
+            [ "$name" = test ] || "$real" --version | grep GNU
             ln -s "$real" "build/gnu/$name"
           done
           python3 compare/compare.py --reference build/gnu --subject build/bin --random 1000

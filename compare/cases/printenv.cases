@@ -1,0 +1,10 @@
+printenv PATH >/dev/null
+A=1 B=2 printenv A B C
+A=1 printenv -0 A | od -c
+printenv A=1
+printenv -x
+env printenv PWD -0
+env printenv --null PWD | od -c | head -1
+env printenv PWD NOPE PWD
+env printenv --nu PWD | od -c | head -1
+env printenv ''

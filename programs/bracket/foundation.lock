@@ -1,0 +1,17 @@
+format foundation.lock/v1
+root userland.program.bracket 0.1.0
+target linux
+package userland.base 0.1.0 sha256:ec3a1e583552d7ea48d29e92799a3d9e5d718ed96e1508cd030c6defc7e6b244 path ../../base
+package userland.core 0.1.0 sha256:e1d99b2887468afc54e0e430b0408d18daae4fffa35c9eab0825eee48277a08f path ../../core
+package userland.kernel 0.1.0 sha256:d59fe23e8cbd1ef0dc5546dcc3fedf7aa932097faad57df59d07713c6344f241 path ../../kernel
+package userland.numbers 0.1.0 sha256:126440fb56e92946c23cb99e5b8e241d884af6783eab0ffcbf994ca084cca05f path ../../numbers
+package userland.regex 0.1.0 sha256:5eaaec41308b821a2550b70fb889593bf28b4c4246d768e19eda3b2938e44732 path ../../regex
+edge userland.base userland.kernel
+edge userland.core userland.base
+edge userland.core userland.kernel
+edge userland.core userland.numbers
+edge userland.core userland.regex
+edge userland.numbers userland.kernel
+edge userland.program.bracket userland.base
+edge userland.program.bracket userland.core
+edge userland.regex userland.kernel

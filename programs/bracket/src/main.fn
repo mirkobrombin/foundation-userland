@@ -1,0 +1,10 @@
+package userland.program.bracket
+
+import userland.base
+import userland.core
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("[")
+    const code = core.Bracket(&call, words)
+    base.Finish(&call, code, 2)
+}
