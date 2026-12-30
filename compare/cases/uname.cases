@@ -1,0 +1,8 @@
+uname -x
+uname a
+uname -m
+uname -o
+uname
+uname -mo
+uname -on
+uname --kernel-name --machine

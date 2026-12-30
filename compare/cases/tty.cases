@@ -1,0 +1,9 @@
+tty
+tty -s
+tty x
+tty -x
+tty <&-
+tty a b
+tty -s x
+tty --silent
+tty --quiet

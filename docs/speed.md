@@ -21,3 +21,20 @@ writes it each time, as GNU does.
 | start `dirname /usr/bin/sort` | 0.41 | 0.29 | 1.27 |
 | start `sleep 0` | 0.42 | 0.30 | 1.25 |
 | `yes`, the first 4 GB | 883 | 599 | 40 |
+| start `env` | 0.47 | 0.33 | 1.48 |
+| start `env true` | 0.69 | 0.57 | 1.66 |
+| start `printenv PATH` | 0.41 | 0.29 | 1.26 |
+| start `nproc` | 0.42 | 0.29 | 1.27 |
+| start `whoami` | 0.45 | 0.34 | 1.26 |
+| start `id` | 0.60 | 0.36 | 1.36 |
+| start `groups` | 0.45 | 0.33 | 1.27 |
+| start `hostid` | 0.47 | 0.35 | 1.27 |
+| start `uname -r` | 0.39 | 0.29 | 1.23 |
+| start `arch` | 0.39 | 0.28 | 1.17 |
+| start `sync /` | 0.39 | 0.28 | 1.46 |
+| start `nice` | 0.39 | 0.27 | 1.19 |
+| start `nice true` | 0.63 | 0.51 | 1.44 |
+| start `test -f /etc/passwd` | 0.38 | 0.28 | 1.17 |
+| start `[ 1 -lt 2 ]` | 0.38 | 0.28 | 1.14 |
+| start `expr 12 * 3` | 0.42 | 0.29 | 1.17 |
+| start `expr abc : a\(.*\)` | 0.45 | 0.40 | 1.29 |

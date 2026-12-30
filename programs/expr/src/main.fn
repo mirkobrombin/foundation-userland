@@ -1,0 +1,10 @@
+package userland.program.expr
+
+import userland.base
+import userland.core
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("expr")
+    const code = core.Expr(&call, words)
+    base.Finish(&call, code, 3)
+}

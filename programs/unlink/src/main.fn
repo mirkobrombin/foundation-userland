@@ -1,0 +1,10 @@
+package userland.program.unlink
+
+import userland.base
+import userland.core
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("unlink")
+    const code = core.Unlink(&call, words)
+    base.Finish(&call, code, 1)
+}

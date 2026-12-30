@@ -1,0 +1,3 @@
+hostid x
+hostid | tr 0-9a-f N
+hostid --foo

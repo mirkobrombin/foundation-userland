@@ -1,0 +1,10 @@
+package userland.program.arch
+
+import userland.base
+import userland.core
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("arch")
+    const code = core.Arch(&call, words)
+    base.Finish(&call, code, 1)
+}

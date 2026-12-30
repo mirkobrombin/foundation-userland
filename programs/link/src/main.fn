@@ -1,0 +1,10 @@
+package userland.program.link
+
+import userland.base
+import userland.core
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("link")
+    const code = core.Link(&call, words)
+    base.Finish(&call, code, 1)
+}

@@ -1,0 +1,3 @@
+link; link a; touch a; link a b; ls -i a b | cut -d' ' -f1 | uniq | wc -l; link a b; link a b c; link none x; unlink; unlink a b; unlink a; unlink a; mkdir d; unlink d; unlink none/x; unlink b/x
+link -- a
+link x y --

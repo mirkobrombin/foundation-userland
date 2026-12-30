@@ -8,8 +8,9 @@ import userland.text
 
 // Commands that are safe in a program shared by all of them. None of them ever runs as root for
 // somebody else.
-const names String = "[ basename cat cp dirname echo env false grep ls nice nohup nproc printenv printf pwd " +
-    "sleep sort sync test true wc yes"
+const names String = "[ arch basename cat cp dirname echo env expr false grep groups hostid id link logname ls " +
+    "nice nohup nproc printenv printf pwd sleep sort sync test true tty uname unlink wc whoami " +
+    "yes"
 
 // All commands in one program. It is the command whose name it was started with, through a link, or
 // the one its first word names.
@@ -40,6 +41,7 @@ fn main(words [String]) i32 {
 // The exit code of a command that cannot write its output.
 fn failure(name kernel.Block) i32 {
     for one in ["[", "grep", "ls", "printenv", "sort", "test"] { if name.Same(kernel.FromText(one)) return 2 }
+    for one in ["expr", "tty"] { if name.Same(kernel.FromText(one)) return 3 }
     for one in ["env", "nice", "nohup"] { if name.Same(kernel.FromText(one)) return 125 }
     1
 }
@@ -67,6 +69,10 @@ fn run(&call base.Call, name kernel.Block, words [String]) i32 {
         call.Command = "["
         return core.Bracket(&call, words)
     }
+    if name.Same(kernel.FromText("arch")) {
+        call.Command = "arch"
+        return core.Arch(&call, words)
+    }
     if name.Same(kernel.FromText("basename")) {
         call.Command = "basename"
         return core.Basename(&call, words)
@@ -91,6 +97,10 @@ fn run(&call base.Call, name kernel.Block, words [String]) i32 {
         call.Command = "env"
         return core.Env(&call, words)
     }
+    if name.Same(kernel.FromText("expr")) {
+        call.Command = "expr"
+        return core.Expr(&call, words)
+    }
     if name.Same(kernel.FromText("false")) {
         call.Command = "false"
         return core.False(&call, words)
@@ -98,6 +108,26 @@ fn run(&call base.Call, name kernel.Block, words [String]) i32 {
     if name.Same(kernel.FromText("grep")) {
         call.Command = "grep"
         return text.Grep(&call, words)
+    }
+    if name.Same(kernel.FromText("groups")) {
+        call.Command = "groups"
+        return core.Groups(&call, words)
+    }
+    if name.Same(kernel.FromText("hostid")) {
+        call.Command = "hostid"
+        return core.Hostid(&call, words)
+    }
+    if name.Same(kernel.FromText("id")) {
+        call.Command = "id"
+        return core.Id(&call, words)
+    }
+    if name.Same(kernel.FromText("link")) {
+        call.Command = "link"
+        return core.Link(&call, words)
+    }
+    if name.Same(kernel.FromText("logname")) {
+        call.Command = "logname"
+        return core.Logname(&call, words)
     }
     if name.Same(kernel.FromText("ls")) {
         call.Command = "ls"
@@ -147,9 +177,25 @@ fn run(&call base.Call, name kernel.Block, words [String]) i32 {
         call.Command = "true"
         return core.True(&call, words)
     }
+    if name.Same(kernel.FromText("tty")) {
+        call.Command = "tty"
+        return core.Tty(&call, words)
+    }
+    if name.Same(kernel.FromText("uname")) {
+        call.Command = "uname"
+        return core.Uname(&call, words)
+    }
+    if name.Same(kernel.FromText("unlink")) {
+        call.Command = "unlink"
+        return core.Unlink(&call, words)
+    }
     if name.Same(kernel.FromText("wc")) {
         call.Command = "wc"
         return core.Wc(&call, words)
+    }
+    if name.Same(kernel.FromText("whoami")) {
+        call.Command = "whoami"
+        return core.Whoami(&call, words)
     }
     call.Command = "yes"
     core.Yes(&call, words)

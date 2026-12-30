@@ -1,0 +1,38 @@
+id | tr 0-9 N
+id -u
+id -g
+id -G
+id -un
+id -gn
+id -Gn
+id -r
+id -n
+id -ur
+id -uz | od -c | head -1
+id -z
+id -Gz | od -c | head -1
+id root
+id -u root
+id -Gn root
+id nobodyx
+id -ug
+id root nobodyx
+id -u root root
+id 0
+id -Z
+id -a
+id +0
+id -zn
+id -a | wc -l
+id -uG
+id -nr
+id --real
+id -x
+id -u 0
+id 4294967296
+id ''
+id -Z root
+id -zu root
+id -zZ
+id $(head -1 /etc/passwd | cut -d: -f1)
+id $(id -u) root

@@ -6,14 +6,21 @@ member core core library
 member regex regex library
 member text text library
 member bracket programs/bracket
+member arch programs/arch
 member basename programs/basename
 member cat programs/cat
 member cp programs/cp
 member dirname programs/dirname
 member echo programs/echo
 member env programs/env
+member expr programs/expr
 member false programs/false
 member grep programs/grep
+member groups programs/groups
+member hostid programs/hostid
+member id programs/id
+member link programs/link
+member logname programs/logname
 member ls programs/ls
 member nice programs/nice
 member nohup programs/nohup
@@ -26,6 +33,10 @@ member sort programs/sort
 member sync programs/sync
 member test programs/test
 member true programs/true
+member tty programs/tty
+member uname programs/uname
+member unlink programs/unlink
 member wc programs/wc
+member whoami programs/whoami
 member yes programs/yes
 member userland programs/userland

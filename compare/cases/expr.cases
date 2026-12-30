@@ -1,0 +1,53 @@
+expr
+expr 1 + 2
+expr 1 +
+expr 5 / 2
+expr 5 % 0
+expr a : b
+expr abc : 'a\(.\)c'
+expr abc : 'ab'
+expr length abc
+expr substr hello 2 3
+expr index hello lo
+expr match abc 'a.*'
+expr 1 '<' 2
+expr a '<' b
+expr 10 '<' 9
+expr '(' 1 + 2 ')' '*' 3
+expr 0
+expr ''
+expr 00
+expr 1 '|' 0
+expr 0 '|' 0
+expr '' '|' ''
+expr 1 '&' 0
+expr a '&' b
+expr a + 1
+expr -1 + 1
+expr 99999999999999999999999 '*' 99999999999999999999
+expr -7 / 2
+expr -7 % 2
+expr -- 1
+expr + length
+expr length
+expr 1 2
+expr '(' 1
+expr '(' 1 ')' 2
+expr '('
+expr substr hello 0 3
+expr length é
+expr substr éàü 2 1
+expr index aéb b
+expr éa : '.a'
+expr 1 = 1.0
+expr 1 = 01
+expr a = a
+expr a != b
+expr 1 '>=' 1
+expr abc : '\(z\)'
+expr abc : '\(z\)*'
+expr abc : '['
+expr abc : '^b'
+expr a : 'a\|b'
+expr -5 '<' -4
+expr '' : ''

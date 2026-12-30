@@ -1,0 +1,10 @@
+package userland.program.tty
+
+import userland.base
+import userland.core
+
+fn main(words [String]) i32 {
+    var call = base.NewCall("tty")
+    const code = core.Tty(&call, words)
+    base.Finish(&call, code, 3)
+}
