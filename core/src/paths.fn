@@ -1,0 +1,140 @@
+package userland.core
+
+import userland.base
+import userland.kernel
+
+const basenameHelp String = " PATH [ENDING]\n   or: basename OPTION... PATH...\nPrints the last name of a PATH, without the folders before it. With ENDING it is cut off too.\n\n  -a, --multiple        every word is a PATH\n  -s, --suffix=ENDING   cut off ENDING; every word is a PATH\n  -z, --zero            end each line with a zero byte\n      --help            show this help\n      --version         show the version\n"
+
+const dirnameHelp String = " [OPTION] PATH...\nPrints each PATH without its last name. A PATH without a slash gives a point.\n\n  -z, --zero     end each line with a zero byte\n      --help     show this help\n      --version  show the version\n"
+
+// Where the last name of a path stands. A path of slashes is one slash.
+struct lastName {
+    from usize
+    to usize
+}
+
+fn lastNameOf(path kernel.Block) lastName {
+    var to = len(path)
+    while to > 1 && path[to - 1] == 47 { to -= 1 }
+    if to == 1 && path[0] == 47 return lastName { from = 0 to = 1 }
+    const slash = kernel.FindLast(path, 0, to, 47)
+    lastName { from = slash + 1 if slash < to else 0 to = to }
+}
+
+// Prints the last names of paths.
+fn Basename(&call base.Call, words [String]) i32 {
+    var known = base.NoOptions()
+    known.Push($base.Letter(97, "multiple", base.No))
+    known.Push($base.Letter(115, "suffix", base.Must))
+    known.Push($base.Letter(122, "zero", base.No))
+    const opening = base.OpenedFirst(&call, words, $known, basenameHelp, 1)
+    if opening.Over return opening.Code
+    var many = false
+    var end u8 = 10
+    var ending = kernel.New()
+    for given in opening.Words.Options {
+        if given.Key == 97 { many = true }
+        if given.Key == 122 { end = 0 }
+        if given.Key == 115 {
+            many = true
+            ending = given.Value.Copy()
+        }
+    }
+    const names = len(opening.Words.Names)
+    if names == 0 {
+        base.MissingWord(&call)
+        return 1
+    }
+    if !many && names > 2 {
+        base.ExtraWord(&call, opening.Words.Names[2])
+        return 1
+    }
+    var last = names
+    if !many {
+        last = 1
+        if names == 2 { ending = opening.Words.Names[1].Copy() }
+    }
+    var out = kernel.New()
+    for index in 0..last {
+        const path = opening.Words.Names[index].Copy()
+        const name = lastNameOf(path)
+        var to = name.to
+        const size = len(ending)
+        const cuts = size > 0 && size < to - name.from && path[name.from] != 47 &&
+            kernel.Compare(path, to - size, to, ending, 0, size) == 0
+        if cuts { to -= size }
+        out.AddPart(path, name.from, to)
+        out.Push(end)
+    }
+    call.Say(out, 1)
+}
+
+// Prints paths without their last names.
+fn Dirname(&call base.Call, words [String]) i32 {
+    var known = base.NoOptions()
+    known.Push($base.Letter(122, "zero", base.No))
+    const opening = base.Opened(&call, words, $known, dirnameHelp, 1)
+    if opening.Over return opening.Code
+    const end u8 = 10 if opening.Words.Options.IsEmpty() else 0
+    if opening.Words.Names.IsEmpty() {
+        base.MissingWord(&call)
+        return 1
+    }
+    var out = kernel.New()
+    for path in opening.Words.Names {
+        var to = lastNameOf(path).from
+        while to > 1 && path[to - 1] == 47 { to -= 1 }
+        if to > 0 { out.AddPart(path, 0, to) } else { out.Push(47 if len(path) > 0 && path[0] == 47 else 46) }
+        out.Push(end)
+    }
+    call.Say(out, 1)
+}
+
+const pwdHelp String = " [OPTION]...\nPrints the path of the current folder.\n\n  -L, --logical   take the path from the variable PWD when it is right, even with links in it\n  -P, --physical  print a path without links, as usual\n      --help      show this help\n      --version   show the version\n"
+
+// Prints the path of the current folder.
+fn Pwd(&call base.Call, words [String]) i32 {
+    var known = base.NoOptions()
+    known.Push($base.Letter(76, "logical", base.No))
+    known.Push($base.Letter(80, "physical", base.No))
+    const opening = base.Opened(&call, words, $known, pwdHelp, 1)
+    if opening.Over return opening.Code
+    var logical = kernel.HasVariable("POSIXLY_CORRECT")
+    for given in opening.Words.Options { logical = given.Key == 76 }
+    if !opening.Words.Names.IsEmpty() { call.WarnText("ignoring non-option arguments") }
+    var path = kernel.New()
+    if logical { path = trustedPath(call) }
+    if path.IsEmpty() {
+        match kernel.FolderPath(call.Folder) {
+            Ok(found): { path = found.Copy() }
+            Err(_): {
+                var text = kernel.FromText("couldn't find directory entry in ")
+                text.Add(call.Word(kernel.FromText("..")))
+                text.AddText(" with matching i-node")
+                call.Warn(text)
+                return 1
+            }
+        }
+    }
+    path.Push(10)
+    call.Say(path, 1)
+}
+
+// The path in the variable PWD when it leads to the current folder and has no points for steps.
+fn trustedPath(call base.Call) kernel.Block {
+    const path = kernel.VariableBytes("PWD")
+    if path.IsEmpty() || path[0] != 47 return kernel.New()
+    var at usize = 0
+    while at < len(path) {
+        const next = kernel.Find(path, at + 1, len(path), 47)
+        const size = next - at - 1
+        if size == 1 && path[at + 1] == 46 || size == 2 && path[at + 1] == 46 && path[at + 2] == 46 {
+            return kernel.New()
+        }
+        at = next
+    }
+    const there = kernel.AboutName(kernel.Here, path, true) else { return kernel.New() }
+    const here = kernel.AboutName(call.Folder, kernel.FromText("."), true) else { return kernel.New() }
+    if there.SameFile(here) return path
+    kernel.New()
+}

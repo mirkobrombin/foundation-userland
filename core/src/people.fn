@@ -1,0 +1,285 @@
+package userland.core
+
+import std.array
+import userland.base
+import userland.kernel
+
+const whoamiHelp String = " [OPTION]\nPrints the name of the user whose rights this process has.\n\n      --help     show this help\n      --version  show the version\n"
+
+const lognameHelp String = " [OPTION]\nPrints the name that the user logged in with.\n\n      --help     show this help\n      --version  show the version\n"
+
+const groupsHelp String = " [OPTION]... [USER]...\nPrints the groups of each USER, or of this process.\n\n      --help     show this help\n      --version  show the version\n"
+
+const idHelp String = " [OPTION]... [USER]...\nPrints the numbers and names of each USER and of the groups, or those of this process.\n\n  -a             accepted and ignored\n  -Z, --context  print the security context of the process\n  -g, --group    print only the number of the group\n  -G, --groups   print the numbers of all groups\n  -n, --name     print names in place of numbers, for -u, -g and -G\n  -r, --real     print who started the process, for -u, -g and -G\n  -u, --user     print only the number of the user\n  -z, --zero     put a zero byte in place of spaces and new lines, not in the usual form\n      --help     show this help\n      --version  show the version\n"
+
+// Prints the name of the user.
+fn Whoami(&call base.Call, words [String]) i32 {
+    const opening = base.Opened(&call, words, $base.NoOptions(), whoamiHelp, 1)
+    if opening.Over return opening.Code
+    if !opening.Words.Names.IsEmpty() {
+        base.ExtraWord(&call, opening.Words.Names[0])
+        return 1
+    }
+    const me = kernel.Me()
+    var name = kernel.UserName(me)
+    if name.IsEmpty() {
+        var text = kernel.FromText("cannot find name for user ID ")
+        text.AddNumber(u64.From(me), 1)
+        call.Warn(text)
+        return 1
+    }
+    name.Push(10)
+    call.Say(name, 1)
+}
+
+// Prints the name of the login.
+fn Logname(&call base.Call, words [String]) i32 {
+    const opening = base.Opened(&call, words, $base.NoOptions(), lognameHelp, 1)
+    if opening.Over return opening.Code
+    if !opening.Words.Names.IsEmpty() {
+        base.ExtraWord(&call, opening.Words.Names[0])
+        return 1
+    }
+    var name = kernel.LoginName()
+    if name.IsEmpty() {
+        call.WarnText("no login name")
+        return 1
+    }
+    name.Push(10)
+    call.Say(name, 1)
+}
+
+// What `id` prints, and whether a name was missing.
+struct sheet {
+    named bool
+    failed bool
+
+    // Adds a user, by name if that was asked for.
+    fn addUser(&self, &call base.Call, number u32) void {
+        if self.named {
+            const name = kernel.UserName(number)
+            if !name.IsEmpty() {
+                call.Text(name)
+                return
+            }
+            self.lacks(&call, "cannot find name for user ID ", number)
+        }
+        addNumberOf(&call, number)
+    }
+
+    fn addGroup(&self, &call base.Call, number u32) void {
+        if self.named {
+            const name = kernel.GroupName(number)
+            if !name.IsEmpty() {
+                call.Text(name)
+                return
+            }
+            self.lacks(&call, "cannot find name for group ID ", number)
+        }
+        addNumberOf(&call, number)
+    }
+
+    fn lacks(&self, &call base.Call, what String, number u32) void {
+        var text = kernel.FromText(what)
+        text.AddNumber(u64.From(number), 1)
+        call.Warn(text)
+        self.failed = true
+    }
+
+    fn addGroups(&self, &call base.Call, groups [u32], between u8) void {
+        for index in 0..len(groups) {
+            if index > 0 { call.Byte(between) }
+            self.addGroup(&call, groups[index])
+        }
+    }
+}
+
+fn addNumberOf(&call base.Call, number u32) void {
+    var text = kernel.New()
+    text.AddNumber(u64.From(number), 1)
+    call.Text(text)
+}
+
+// All groups of a process: the real one, the one in use, then the others.
+fn groupsOfMe() array.Array<u32> {
+    const real = kernel.MyRealGroup()
+    const mine = kernel.MyGroup()
+    var all = array.New<u32>()
+    all.Push(real)
+    if mine != real { all.Push(mine) }
+    for one in kernel.MyGroups() {
+        // The list can name a group several times in a row.
+        if one != real && one != mine && one != all[len(all) - 1] { all.Push(one) }
+    }
+    all
+}
+
+// Finds a user by name, or by number when the name is one.
+fn findPerson(word kernel.Block) Option<kernel.User> {
+    if !word.IsEmpty() && word[0] != 43 {
+        match kernel.FindUser(word) {
+            Some(found): { return .Some($found) }
+            None: {}
+        }
+    }
+    const from usize = 1 if !word.IsEmpty() && word[0] == 43 else 0
+    if from == len(word) return .None
+    var value u64 = 0
+    for index in from..len(word) {
+        if !isDigit(word[index]) || value > 0xffffffff return .None
+        value = value * 10 + u64.From(word[index] - 48)
+    }
+    if value >= 0xffffffff return .None
+    const number = u32.From(value) else { return .None }
+    kernel.UserOf(number)
+}
+
+fn noSuchUser(&call base.Call, word kernel.Block) void {
+    var text = call.Word(word)
+    text.AddText(": no such user")
+    if word.IsEmpty() { text.AddText(": No such file or directory") }
+    call.Warn(text)
+}
+
+// Prints the names of groups.
+fn Groups(&call base.Call, words [String]) i32 {
+    const opening = base.Opened(&call, words, $base.NoOptions(), groupsHelp, 1)
+    if opening.Over return opening.Code
+    var print = sheet { named = true failed = false }
+    if opening.Words.Names.IsEmpty() {
+        const groups = groupsOfMe()
+        print.addGroups(&call, groups, 32)
+        call.Byte(10)
+    }
+    for word in opening.Words.Names {
+        const person = kernel.FindUser(word) else {
+            var text = call.Word(word)
+            text.AddText(": no such user")
+            call.Warn(text)
+            print.failed = true
+            continue
+        }
+        call.Text(word)
+        call.Text(kernel.FromText(" : "))
+        const groups = kernel.GroupsOf(person.Name, person.Group)
+        print.addGroups(&call, groups, 32)
+        call.Byte(10)
+    }
+    call.EndLines(1 if print.failed else 0)
+}
+
+struct idWish {
+    user bool
+    group bool
+    groups bool
+    real bool
+    zero bool
+}
+
+// Prints who a user is.
+fn Id(&call base.Call, words [String]) i32 {
+    var known = base.NoOptions()
+    known.Push(base.Known { Key = 97 Short = 97 Long = "" Value = base.No })
+    known.Push($base.Letter(90, "context", base.No))
+    known.Push($base.Letter(103, "group", base.No))
+    known.Push($base.Letter(71, "groups", base.No))
+    known.Push($base.Letter(110, "name", base.No))
+    known.Push($base.Letter(114, "real", base.No))
+    known.Push($base.Letter(117, "user", base.No))
+    known.Push($base.Letter(122, "zero", base.No))
+    known.Push($base.Long(base.HelpKey, "help", base.No))
+    known.Push($base.Long(base.VersionKey, "version", base.No))
+    const read = base.Read(words, known)
+    var wish = idWish { user = false group = false groups = false real = false zero = false }
+    var print = sheet { named = false failed = false }
+    for given in read.Options {
+        match given.Key {
+            base.Wrong: {
+                call.Misused(given.Value)
+                return 1
+            }
+            base.HelpKey: { return call.Help(idHelp, "", 1) }
+            base.VersionKey: { return call.SayVersion(1) }
+            90: {
+                call.WarnText("--context (-Z) works only on an SELinux-enabled kernel")
+                return 1
+            }
+            103: { wish.group = true }
+            71: { wish.groups = true }
+            110: { print.named = true }
+            114: { wish.real = true }
+            117: { wish.user = true }
+            122: { wish.zero = true }
+            _: {}
+        }
+    }
+    const asked = (1 if wish.user else 0) + (1 if wish.group else 0) + (1 if wish.groups else 0)
+    if asked > 1 {
+        call.WarnText("cannot print \"only\" of more than one choice")
+        return 1
+    }
+    if asked == 0 && (wish.real || print.named) {
+        call.WarnText("printing only names or real IDs requires -u, -g, or -G")
+        return 1
+    }
+    if asked == 0 && wish.zero {
+        call.WarnText("option --zero not permitted in default format")
+        return 1
+    }
+    if read.Names.IsEmpty() {
+        const user = kernel.RealMe()
+        const group = kernel.MyRealGroup()
+        const groups = groupsOfMe()
+        addPerson(&call, &print, wish, [user, kernel.Me()], [group, kernel.MyGroup()], groups, 1)
+    }
+    for word in read.Names {
+        const person = findPerson(word) else {
+            noSuchUser(&call, word)
+            print.failed = true
+            continue
+        }
+        const groups = kernel.GroupsOf(person.Name, person.Group)
+        addPerson(
+            &call, &print, wish, [person.Number, person.Number], [person.Group, person.Group], groups, len(read.Names)
+        )
+    }
+    call.EndLines(1 if print.failed else 0)
+}
+
+// Adds one user. The numbers are the real one and the one in use.
+fn addPerson(
+    &call base.Call, &print sheet, wish idWish, users [2]u32, group [2]u32, groups [u32], people usize
+) void {
+    const end u8 = 0 if wish.zero else 10
+    if wish.user { print.addUser(&call, users[0] if wish.real else users[1]) } else {
+        if wish.group { print.addGroup(&call, group[0] if wish.real else group[1]) } else {
+            if wish.groups {
+                print.addGroups(&call, groups, 0 if wish.zero else 32)
+                // Two zeros tell where the groups of a user end.
+                if wish.zero && people > 1 { call.Byte(0) }
+            } else {
+                addWhole(&call, users, group, groups)
+            }
+        }
+    }
+    call.Byte(end)
+}
+
+fn addWhole(&call base.Call, users [2]u32, group [2]u32, groups [u32]) void {
+    addBoth(&call, "uid=", users[0], kernel.UserName(users[0]))
+    addBoth(&call, " gid=", group[0], kernel.GroupName(group[0]))
+    if users[1] != users[0] { addBoth(&call, " euid=", users[1], kernel.UserName(users[1])) }
+    if group[1] != group[0] { addBoth(&call, " egid=", group[1], kernel.GroupName(group[1])) }
+    for index in 0..len(groups) {
+        addBoth(&call, " groups=" if index == 0 else ",", groups[index], kernel.GroupName(groups[index]))
+    }
+}
+
+fn addBoth(&call base.Call, what String, number u32, name kernel.Block) void {
+    call.Text(kernel.FromText(what))
+    addNumberOf(&call, number)
+    if name.IsEmpty() return
+    call.Byte(40)
+    call.Text(name)
+    call.Byte(41)
+}

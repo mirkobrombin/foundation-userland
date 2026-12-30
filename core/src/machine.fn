@@ -1,0 +1,193 @@
+package userland.core
+
+import std.array
+import userland.base
+import userland.kernel
+
+const allKey i32 = 301
+const ignoreKey i32 = 302
+
+const nprocHelp String = " [OPTION]...\nPrints how many processors this process may use. The variables OMP_NUM_THREADS and OMP_THREAD_LIMIT can\nlower the number.\n\n      --all       print how many the computer has\n      --ignore=N  leave out N of them, as long as one stays\n      --help      show this help\n      --version   show the version\n"
+
+const unameHelp String = " [OPTION]...\nPrints what the system says of itself, or its name without an OPTION.\n\n  -a, --all                print all of it, in this order, without -p and -i when they are not known\n  -s, --kernel-name        print the name of the kernel\n  -n, --nodename           print the name of the computer in the network\n  -r, --kernel-release     print the release of the kernel\n  -v, --kernel-version     print the version of the kernel\n  -m, --machine            print the kind of machine\n  -p, --processor          print the kind of processor\n  -i, --hardware-platform  print the kind of hardware\n  -o, --operating-system   print the name of the system\n      --help               show this help\n      --version            show the version\n"
+
+const archHelp String = " [OPTION]\nPrints the kind of machine, as uname -m does.\n\n      --help     show this help\n      --version  show the version\n"
+
+const hostidHelp String = " [OPTION]\nPrints the number of this computer in base 16.\n\n      --help     show this help\n      --version  show the version\n"
+
+const ttyHelp String = " [OPTION]\nPrints the name of the terminal that the input comes from.\n\n  -s, --silent, --quiet  print nothing, and only give the exit code\n      --help             show this help\n      --version          show the version\n"
+
+// The number at the start of a variable for OpenMP, or 0.
+fn threadsIn(name String) u64 {
+    const text = kernel.VariableBytes(name)
+    var at usize = 0
+    while at < len(text) && (text[at] == 32 || text[at] >= 9 && text[at] <= 13) { at += 1 }
+    if at == len(text) || !isDigit(text[at]) return 0
+    var value u64 = 0
+    while at < len(text) && isDigit(text[at]) {
+        if value < 1000000000000000 { value = value * 10 + u64.From(text[at] - 48) }
+        at += 1
+    }
+    while at < len(text) && (text[at] == 32 || text[at] >= 9 && text[at] <= 13) { at += 1 }
+    if at < len(text) && text[at] != 44 return 0
+    value
+}
+
+// Prints how many processors there are.
+fn Nproc(&call base.Call, words [String]) i32 {
+    var known = base.NoOptions()
+    known.Push($base.Long(allKey, "all", base.No))
+    known.Push($base.Long(ignoreKey, "ignore", base.Must))
+    known.Push($base.Long(base.HelpKey, "help", base.No))
+    known.Push($base.Long(base.VersionKey, "version", base.No))
+    const read = base.Read(words, known)
+    var all = false
+    var ignored u64 = 0
+    for given in read.Options {
+        match given.Key {
+            base.Wrong: {
+                call.Misused(given.Value)
+                return 1
+            }
+            base.HelpKey: { return call.Help(nprocHelp, "", 1) }
+            base.VersionKey: { return call.SayVersion(1) }
+            allKey: { all = true }
+            _: {
+                const number = base.WholeNumber(given.Value) else {
+                    base.WrongWord(&call, "invalid number: ", given.Value)
+                    return 1
+                }
+                if number.Below {
+                    base.WrongWord(&call, "invalid number: ", given.Value)
+                    return 1
+                }
+                ignored = number.Value
+            }
+        }
+    }
+    if !read.Names.IsEmpty() {
+        base.ExtraWord(&call, read.Names[0])
+        return 1
+    }
+    var count u64 = 0
+    if all { count = u64.From(kernel.AllCores()) } else {
+        const limit = threadsIn("OMP_THREAD_LIMIT")
+        count = threadsIn("OMP_NUM_THREADS")
+        if count == 0 { count = u64.From(kernel.Cores()) }
+        if limit > 0 && limit < count { count = limit }
+    }
+    count = count - ignored if ignored < count else 1
+    var out = kernel.New()
+    out.AddNumber(count, 1)
+    out.Push(10)
+    call.Say(out, 1)
+}
+
+const unameLetters String = "snrvmpio"
+
+// Prints what the system says of itself.
+fn Uname(&call base.Call, words [String]) i32 {
+    var known = base.NoOptions()
+    known.Push($base.Letter(97, "all", base.No))
+    known.Push($base.Letter(115, "kernel-name", base.No))
+    known.Push(base.Known { Key = 115 Short = 0 Long = "sysname" Value = base.No })
+    known.Push($base.Letter(110, "nodename", base.No))
+    known.Push($base.Letter(114, "kernel-release", base.No))
+    known.Push(base.Known { Key = 114 Short = 0 Long = "release" Value = base.No })
+    known.Push($base.Letter(118, "kernel-version", base.No))
+    known.Push($base.Letter(109, "machine", base.No))
+    known.Push($base.Letter(112, "processor", base.No))
+    known.Push($base.Letter(105, "hardware-platform", base.No))
+    known.Push($base.Letter(111, "operating-system", base.No))
+    const opening = base.Opened(&call, words, $known, unameHelp, 1)
+    if opening.Over return opening.Code
+    if !opening.Words.Names.IsEmpty() {
+        base.ExtraWord(&call, opening.Words.Names[0])
+        return 1
+    }
+    const names = kernel.SystemNames()
+    if len(names) < 5 {
+        call.WarnText("cannot get system name")
+        return 1
+    }
+    var out = kernel.New()
+    const letters = kernel.FromText(unameLetters)
+    for index in 0..len(letters) {
+        var wanted = opening.Words.Options.IsEmpty() && index == 0
+        for given in opening.Words.Options {
+            if given.Key == i32.From(letters[index]) || given.Key == 97 && index != 5 && index != 6 { wanted = true }
+        }
+        if !wanted { continue }
+        if !out.IsEmpty() { out.Push(32) }
+        if index < 5 { out.Add(names[index]) } else { out.AddText("GNU/Linux" if index == 7 else "unknown") }
+    }
+    out.Push(10)
+    call.Say(out, 1)
+}
+
+// Prints the kind of machine.
+fn Arch(&call base.Call, words [String]) i32 {
+    const opening = base.Opened(&call, words, $base.NoOptions(), archHelp, 1)
+    if opening.Over return opening.Code
+    if !opening.Words.Names.IsEmpty() {
+        base.ExtraWord(&call, opening.Words.Names[0])
+        return 1
+    }
+    const names = kernel.SystemNames()
+    if len(names) < 5 {
+        call.WarnText("cannot get system name")
+        return 1
+    }
+    var out = names[4].Copy()
+    out.Push(10)
+    call.Say(out, 1)
+}
+
+// Prints the number of this computer.
+fn Hostid(&call base.Call, words [String]) i32 {
+    const opening = base.Opened(&call, words, $base.NoOptions(), hostidHelp, 1)
+    if opening.Over return opening.Code
+    if !opening.Words.Names.IsEmpty() {
+        base.ExtraWord(&call, opening.Words.Names[0])
+        return 1
+    }
+    const number = kernel.HostNumber()
+    var out = kernel.New()
+    for step in 0..8 {
+        const shift = u32.From(28 - step * 4) else { 0 }
+        const digit = lowerByte(number >> shift & 15)
+        out.Push(48 + digit if digit < 10 else 87 + digit)
+    }
+    out.Push(10)
+    call.Say(out, 1)
+}
+
+// Prints the name of the terminal.
+fn Tty(&call base.Call, words [String]) i32 {
+    var known = base.NoOptions()
+    known.Push($base.Letter(115, "silent", base.No))
+    known.Push(base.Known { Key = 115 Short = 0 Long = "quiet" Value = base.No })
+    const opening = base.Opened(&call, words, $known, ttyHelp, 2)
+    if opening.Over return 3 if opening.Code == 2 && hasOnlyKnown(opening.Words) else opening.Code
+    if !opening.Words.Names.IsEmpty() {
+        base.ExtraWord(&call, opening.Words.Names[0])
+        return 2
+    }
+    const shows = kernel.IsTerminal(call.In)
+    if !opening.Words.Options.IsEmpty() return 0 if shows else 1
+    if !shows return 3 if call.Say(kernel.FromText("not a tty\n"), 3) != 0 else 1
+    var code i32 = 0
+    var name = kernel.FromText("not a tty")
+    match kernel.TerminalName(call.In) {
+        Ok(found): { name = found.Copy() }
+        Err(_): { code = 4 }
+    }
+    name.Push(10)
+    if call.Say(name, 3) != 0 return 3
+    code
+}
+
+fn hasOnlyKnown(words base.Words) bool {
+    for given in words.Options { if given.Key == base.Wrong return false }
+    true
+}

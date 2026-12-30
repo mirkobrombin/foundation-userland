@@ -1,0 +1,345 @@
+package userland.core
+
+import std.array
+import userland.base
+import userland.kernel
+import userland.numbers
+import userland.regex
+
+const exprHelp String = " EXPRESSION\n   or: expr OPTION\nPrints the value of EXPRESSION. Each part is a word of its own. The parts below come from the loosest to the\ntightest.\n\n  A | B             A when it is not empty and not 0, or else B\n  A & B             A when neither is empty or 0, or else 0\n  A < B, A <= B, A = B, A != B, A >= B, A > B\n                    1 or 0, for two whole numbers or for two texts\n  A + B, A - B      the sum or the difference\n  A * B, A / B, A % B\n                    the product, the quotient or what is left\n  TEXT : PATTERN    what the first group of PATTERN holds at the start of TEXT, or how many characters fit\n  match TEXT PATTERN     the same\n  substr TEXT PLACE SIZE  a part of TEXT; the first PLACE is 1\n  index TEXT LETTERS     the first place of one of LETTERS in TEXT, or 0\n  length TEXT            how many characters TEXT has\n  + WORD                 WORD as a text, even when it means something here\n  ( EXPRESSION )         the value of EXPRESSION\n\nThe exit code is 0, or 1 when the value is empty or 0, or 2 when EXPRESSION is wrong.\n\n      --help     show this help\n      --version  show the version\n"
+
+struct exprReader {
+    words array.Array<kernel.Block>
+    at usize
+    wrong bool
+
+    fn is(self, word String) bool { self.at < len(self.words) && self.words[self.at].Same(kernel.FromText(word)) }
+
+    // Goes on behind a word if it is the next one.
+    fn takes(&self, word String) bool {
+        if self.wrong || !self.is(word) return false
+        self.at += 1
+        true
+    }
+
+    fn fail(&self, &call base.Call, text String) kernel.Block {
+        if !self.wrong { call.WarnText(text) }
+        self.wrong = true
+        kernel.New()
+    }
+
+    fn failAt(&self, &call base.Call, before String, word usize) kernel.Block {
+        if !self.wrong {
+            var text = kernel.FromText("syntax error: ")
+            text.AddText(before)
+            text.Add(call.Word(self.words[word]))
+            call.Warn(text)
+        }
+        self.wrong = true
+        kernel.New()
+    }
+
+    // The next word, whatever it is.
+    fn next(&self, &call base.Call) kernel.Block {
+        if self.wrong return kernel.New()
+        if self.at == len(self.words) return self.failAt(&call, "missing argument after ", self.at - 1)
+        self.at += 1
+        self.words[self.at - 1].Copy()
+    }
+
+    // `counts` is false in a part whose value does not matter, so that it can only be wrong in its form.
+    fn either(&self, &call base.Call, counts bool) kernel.Block {
+        var left = self.both(&call, counts)
+        while self.takes("|") {
+            const needed = isNothing(left)
+            const right = self.both(&call, counts && needed)
+            if needed {
+                left = right.Copy()
+                if isNothing(left) { left = kernel.FromText("0") }
+            }
+        }
+        left
+    }
+
+    fn both(&self, &call base.Call, counts bool) kernel.Block {
+        var left = self.compared(&call, counts)
+        while self.takes("&") {
+            const needed = !isNothing(left)
+            const right = self.compared(&call, counts && needed)
+            if !needed || isNothing(right) { left = kernel.FromText("0") }
+        }
+        left
+    }
+
+    fn compared(&self, &call base.Call, counts bool) kernel.Block {
+        var left = self.added(&call, counts)
+        while true {
+            var kind i32 = 0
+            var found = false
+            for sign in ["<", "<=", "=", "==", "!=", ">=", ">"] {
+                if !found { kind += 1 }
+                if !found && self.takes(sign) { found = true }
+            }
+            if !found return left
+            const right = self.added(&call, counts)
+            if self.wrong return left
+            const a = digitsOfExpr(left)
+            const b = digitsOfExpr(right)
+            var order i32 = 0
+            if !a.IsEmpty() && !b.IsEmpty() { order = orderOfDigits(a, b) } else {
+                const collation = kernel.OpenCollation()
+                order = collation.Order(left, right)
+            }
+            var holds = false
+            match kind {
+                1: { holds = order < 0 }
+                2: { holds = order <= 0 }
+                3: { holds = order == 0 }
+                4: { holds = order == 0 }
+                5: { holds = order != 0 }
+                6: { holds = order >= 0 }
+                _: { holds = order > 0 }
+            }
+            left = kernel.FromText("1" if holds else "0")
+        }
+        left
+    }
+
+    fn added(&self, &call base.Call, counts bool) kernel.Block {
+        var left = self.multiplied(&call, counts)
+        while true {
+            const plus = self.takes("+")
+            if !plus && !self.takes("-") return left
+            const right = self.multiplied(&call, counts)
+            if !counts || self.wrong { continue }
+            var a = signedOf(left)
+            var b = signedOf(right)
+            if !a.good || !b.good return self.fail(&call, "non-integer argument")
+            if !plus { b.minus = !b.minus }
+            left = textOf(sumOf(a, b))
+        }
+        left
+    }
+
+    fn multiplied(&self, &call base.Call, counts bool) kernel.Block {
+        var left = self.matched(&call, counts)
+        while true {
+            var kind i32 = 0
+            if self.takes("*") { kind = 1 }
+            if kind == 0 && self.takes("/") { kind = 2 }
+            if kind == 0 && self.takes("%") { kind = 3 }
+            if kind == 0 return left
+            const right = self.matched(&call, counts)
+            if !counts || self.wrong { continue }
+            const a = signedOf(left)
+            const b = signedOf(right)
+            if !a.good || !b.good return self.fail(&call, "non-integer argument")
+            if kind == 1 {
+                left = textOf(signed { good = true minus = a.minus != b.minus size = a.size.Times(b.size) })
+                continue
+            }
+            if b.size.IsZero() return self.fail(&call, "division by zero")
+            const share = a.size.Over(b.size)
+            left = textOf(
+                signed { good = true minus = a.minus != b.minus size = share.Count.Copy() } if kind == 2 else
+                signed { good = true minus = a.minus size = share.Rest.Copy() }
+            )
+        }
+        left
+    }
+
+    fn matched(&self, &call base.Call, counts bool) kernel.Block {
+        var left = self.special(&call, counts)
+        while self.takes(":") {
+            const pattern = self.special(&call, counts)
+            if !counts || self.wrong { continue }
+            left = self.matches(&call, left, pattern)
+        }
+        left
+    }
+
+    fn special(&self, &call base.Call, counts bool) kernel.Block {
+        if self.takes("+") return self.next(&call)
+        if self.takes("length") {
+            const text = self.special(&call, counts)
+            return numberText(u64.From(lengthOf(&call, text)))
+        }
+        if self.takes("match") {
+            const text = self.special(&call, counts)
+            const pattern = self.special(&call, counts)
+            if !counts || self.wrong return text
+            return self.matches(&call, text, pattern)
+        }
+        if self.takes("index") {
+            const text = self.special(&call, counts)
+            const letters = self.special(&call, counts)
+            return numberText(u64.From(firstOf(&call, text, letters)))
+        }
+        if self.takes("substr") {
+            const text = self.special(&call, counts)
+            const from = self.special(&call, counts)
+            const size = self.special(&call, counts)
+            return partOf(&call, text, from, size)
+        }
+        if self.takes("(") {
+            const value = self.either(&call, counts)
+            if self.wrong return value
+            if self.at == len(self.words) return self.failAt(&call, "expecting ')' after ", self.at - 1)
+            if !self.takes(")") return self.failAt(&call, "expecting ')' instead of ", self.at)
+            return value
+        }
+        if self.is(")") return self.fail(&call, "syntax error: unexpected ')'")
+        self.next(&call)
+    }
+
+    fn matches(&self, &call base.Call, text kernel.Block, pattern kernel.Block) kernel.Block {
+        var patterns = array.New<kernel.Block>()
+        patterns.Push($pattern.Copy())
+        const rules = regex.Rules { Groups = true End = 0 }
+        var made = regex.Compile(patterns, rules, $kernel.OpenLanguage())
+        if !made.Wrong.IsEmpty() {
+            if !self.wrong { call.Warn(made.Wrong) }
+            self.wrong = true
+            return kernel.New()
+        }
+        const span = made.Pattern.Capture(text, 0, len(text), 0)
+        const found = span.Some && span.From == 0
+        if made.Pattern.CountGroups() > 0 {
+            const group = made.Pattern.Group(0)
+            return text.Part(group.From, group.To) if found && group.Some else kernel.New()
+        }
+        if !found return kernel.FromText("0")
+        numberText(u64.From(lengthOf(&call, text.Part(0, span.To))))
+    }
+}
+
+struct signed {
+    good bool
+    minus bool
+    size numbers.Natural
+}
+
+fn digitsOfExpr(word kernel.Block) kernel.Block {
+    // Only a minus may stand before the digits here, and no space.
+    if word.IsEmpty() || word[0] != 45 && !isDigit(word[0]) || !isDigit(word[len(word) - 1]) return kernel.New()
+    var digits = digitPart(word)
+    // A zero has no sign.
+    if len(digits) == 2 && digits[1] == 48 { digits[0] = 43 }
+    digits
+}
+
+fn signedOf(word kernel.Block) signed {
+    const digits = digitsOfExpr(word)
+    if digits.IsEmpty() return signed { good = false minus = false size = numbers.Zero() }
+    signed { good = true minus = digits[0] == 45 size = numbers.FromDigits(digits, 1, len(digits)) }
+}
+
+fn sumOf(a signed, b signed) signed {
+    if a.minus == b.minus return signed { good = true minus = a.minus size = a.size.Add(b.size) }
+    if a.size.Compare(b.size) >= 0 return signed { good = true minus = a.minus size = a.size.Less(b.size) }
+    signed { good = true minus = b.minus size = b.size.Less(a.size) }
+}
+
+fn textOf(value signed) kernel.Block {
+    var out = kernel.New()
+    if value.minus && !value.size.IsZero() { out.Push(45) }
+    value.size.AddDigits(&out)
+    out
+}
+
+fn numberText(value u64) kernel.Block {
+    var out = kernel.New()
+    out.AddNumber(value, 1)
+    out
+}
+
+// Whether a value counts as nothing: it is empty, or a zero of any length.
+fn isNothing(value kernel.Block) bool {
+    if value.IsEmpty() return true
+    const from usize = 1 if value[0] == 45 else 0
+    if from == len(value) return false
+    for index in from..len(value) { if value[index] != 48 return false }
+    true
+}
+
+// How many bytes the character at a place takes.
+fn stepAt(&call base.Call, text kernel.Block, at usize) usize {
+    if !call.IsWide() || text[at] < 128 return 1
+    const rune = kernel.Decode(text, at, len(text))
+    rune.Size if rune.Size > 0 else 1
+}
+
+fn lengthOf(&call base.Call, text kernel.Block) usize {
+    var count usize = 0
+    var at usize = 0
+    while at < len(text) {
+        at += stepAt(&call, text, at)
+        count += 1
+    }
+    count
+}
+
+fn firstOf(&call base.Call, text kernel.Block, letters kernel.Block) usize {
+    var place usize = 0
+    var at usize = 0
+    while at < len(text) {
+        const size = stepAt(&call, text, at)
+        place += 1
+        var other usize = 0
+        while other < len(letters) {
+            const step = stepAt(&call, letters, other)
+            if step == size && kernel.Compare(text, at, at + size, letters, other, other + step) == 0 return place
+            other += step
+        }
+        at += size
+    }
+    0
+}
+
+fn partOf(&call base.Call, text kernel.Block, from kernel.Block, size kernel.Block) kernel.Block {
+    const first = base.WholeNumber(from) else { return kernel.New() }
+    const count = base.WholeNumber(size) else { return kernel.New() }
+    if first.Below || count.Below || first.Value == 0 || digitsOfExpr(from).IsEmpty() || digitsOfExpr(size).IsEmpty() {
+        return kernel.New()
+    }
+    var out = kernel.New()
+    var place u64 = 0
+    var taken u64 = 0
+    var at usize = 0
+    while at < len(text) && taken < count.Value {
+        const step = stepAt(&call, text, at)
+        place += 1
+        if place >= first.Value {
+            out.AddPart(text, at, at + step)
+            taken += 1
+        }
+        at += step
+    }
+    out
+}
+
+// Prints the value of an expression.
+fn Expr(&call base.Call, words [String]) i32 {
+    if len(words) == 1 {
+        if words[0] == "--help" return call.Help(exprHelp, "", 3)
+        if words[0] == "--version" return call.SayVersion(3)
+    }
+    var from usize = 0
+    if len(words) > 0 && words[0] == "--" { from = 1 }
+    if from == len(words) {
+        base.MissingWord(&call)
+        return 2
+    }
+    var reader = exprReader { words = wordsFrom(words, from) at = 0 wrong = false }
+    const value = reader.either(&call, true)
+    if reader.wrong return 2
+    if reader.at < len(reader.words) {
+        discard reader.failAt(&call, "unexpected argument ", reader.at)
+        return 2
+    }
+    var out = value.Copy()
+    out.Push(10)
+    const code = call.Say(out, 3)
+    if code != 0 return code
+    1 if isNothing(value) else 0
+}

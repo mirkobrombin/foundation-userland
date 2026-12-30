@@ -58,6 +58,21 @@ test "commands run many times in one process" {
     expect(using("true", True, [], "").Code == 0 && using("false", False, [], "").Code == 1)
 }
 
+test "small commands give their text and code back" {
+    var heard = using("printf", Printf, ["%s-%03d|", "a", "7", "b"], "")
+    expect(heard.Code == 0 && said(heard.Out, "a-007|b-000|"))
+    heard = using("printf", Printf, ["%d\\n", "x"], "")
+    expect(heard.Code == 1 && said(heard.Out, "0\n") && len(heard.Err) > 0)
+    heard = using("echo", Echo, ["-e", "a\\tb", "c"], "")
+    expect(heard.Code == 0 && said(heard.Out, "a\tb c\n"))
+    heard = using("basename", Basename, ["-s", ".fn", "/a/b.fn", "c"], "")
+    expect(heard.Code == 0 && said(heard.Out, "b\nc\n"))
+    heard = using("dirname", Dirname, ["/a/b.fn", "c"], "")
+    expect(heard.Code == 0 && said(heard.Out, "/a\n.\n"))
+    heard = using("dirname", Dirname, [], "")
+    expect(heard.Code == 1 && len(heard.Out) == 0 && len(heard.Err) > 0)
+}
+
 test "every file that was opened is closed again" {
     const before = memory()
     discard kernel.Close(before)

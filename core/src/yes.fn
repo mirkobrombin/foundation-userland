@@ -1,0 +1,72 @@
+package userland.core
+
+import userland.base
+import userland.kernel
+import userland.numbers
+
+const yesHelp String = " [WORD]...\n   or: yes OPTION\nPrints a line with every WORD, or with y, again and again until it is stopped.\n\n      --help     show this help\n      --version  show the version\n"
+
+// Prints the same line without an end.
+fn Yes(&call base.Call, words [String]) i32 {
+    const opening = base.Opened(&call, words, $base.NoOptions(), yesHelp, 1)
+    if opening.Over return opening.Code
+    var line = kernel.New()
+    for index in 0..len(opening.Words.Names) {
+        if index > 0 { line.Push(32) }
+        line.Add(opening.Words.Names[index])
+    }
+    if opening.Words.Names.IsEmpty() { line.Push(121) }
+    line.Push(10)
+    // Many lines go out with each call of the system.
+    var out = kernel.WithRoom(131072)
+    while out.IsEmpty() || len(out) + len(line) <= 65536 { out.Add(line) }
+    while true {
+        match kernel.Write(call.Out, out, 0, len(out)) {
+            Ok: {}
+            Err(code): {
+                call.WarnCode("standard output", code)
+                return 1
+            }
+        }
+    }
+    1
+}
+
+const sleepHelp String = " NUMBER[UNIT]...\n   or: sleep OPTION\nWaits for all the times together. A NUMBER may have a point. UNIT is s for seconds, as without it, m for\nminutes, h for hours or d for days.\n\n      --help     show this help\n      --version  show the version\n"
+
+// Waits for some time.
+fn Sleep(&call base.Call, words [String]) i32 {
+    const opening = base.Opened(&call, words, $base.NoOptions(), sleepHelp, 1)
+    if opening.Over return opening.Code
+    if opening.Words.Names.IsEmpty() {
+        base.MissingWord(&call)
+        return 1
+    }
+    var total = numbers.RealOf(0)
+    var wrong = false
+    for word in opening.Words.Names {
+        match numbers.ReadTime(word) {
+            Some(time): { total = total.Plus(time) }
+            None: {
+                base.WrongWord(&call, "invalid time interval ", word)
+                wrong = true
+            }
+        }
+    }
+    if wrong {
+        call.Misused(kernel.New())
+        return 1
+    }
+    waitFor(total)
+    0
+}
+
+fn waitFor(time numbers.Real) void {
+    // Even the shortest time is one nanosecond, and the longest one has no end.
+    const most u64 = 9000000000000000000
+    const nanos = time.Times(numbers.RealOf(1000000000)).Above() else {
+        while true { kernel.Sleep(most) }
+        return
+    }
+    kernel.Sleep(nanos)
+}

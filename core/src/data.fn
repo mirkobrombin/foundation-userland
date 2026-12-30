@@ -376,7 +376,12 @@ methods Copier {
             discard self.keepAttributes(&call, file, out, names, true)
         } else {
             if self.Rules.KeepOwner && step.fresh {
-                const wanted = kernel.PlainRights if self.Rules.DropRights else facts.Rights() & kernel.AllRights
+                var wanted = facts.Rights() & kernel.AllRights
+                if facts.IsFolder() {
+                    // A folder that everyone may write to stays one where only owners remove files.
+                    wanted = facts.Rights() & (kernel.AllRights | 0x200)
+                    if self.Rules.DropRights { wanted = wanted | kernel.AllRights }
+                } else { if self.Rules.DropRights { wanted = kernel.PlainRights } }
                 discard kernel.SetRights(out, wanted & ~kernel.HiddenRights())
             }
         }
@@ -480,8 +485,9 @@ methods Copier {
         }
         if self.Rules.keepsSome() {
             if !self.keepOfFolder(&call, from, to, step) { good = false }
-        } else {
-            if hasLater { discard kernel.SetNameRights(to.Folder, to.Name, later) }
+        }
+        if hasLater && !self.Rules.KeepRights && !self.Rules.KeepOwner {
+            discard kernel.SetNameRights(to.Folder, to.Name, later)
         }
         good
     }

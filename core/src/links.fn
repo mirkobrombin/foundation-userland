@@ -1,0 +1,118 @@
+package userland.core
+
+import userland.base
+import userland.kernel
+
+const linkHelp String = " FILE NAME\n   or: link OPTION\nGives FILE another NAME.\n\n      --help     show this help\n      --version  show the version\n"
+
+const unlinkHelp String = " FILE\n   or: unlink OPTION\nRemoves the name FILE.\n\n      --help     show this help\n      --version  show the version\n"
+
+const syncHelp String = " [OPTION] [FILE]...\nWaits until everything that was written is on the disks, or only what belongs to each FILE.\n\n  -d, --data         wait for what a FILE holds, without what is known about it\n  -f, --file-system  wait for the whole file system that a FILE is on\n      --help         show this help\n      --version      show the version\n"
+
+// Gives a file another name.
+fn Link(&call base.Call, words [String]) i32 {
+    const opening = base.Opened(&call, words, $base.NoOptions(), linkHelp, 1)
+    if opening.Over return opening.Code
+    const count = len(opening.Words.Names)
+    if count == 0 { base.MissingWord(&call) }
+    if count == 1 { base.MissingAfter(&call, opening.Words.Names[0]) }
+    if count > 2 { base.ExtraWord(&call, opening.Words.Names[2]) }
+    if count != 2 return 1
+    const file = opening.Words.Names[0].Copy()
+    const name = opening.Words.Names[1].Copy()
+    match kernel.AddName(call.Folder, file, call.Folder, name, false) {
+        Ok: 0
+        Err(code): {
+            var text = kernel.FromText("cannot create link ")
+            text.Add(call.Quoted(name))
+            text.AddText(" to ")
+            text.Add(call.Quoted(file))
+            warnAbout(&call, text, code)
+            1
+        }
+    }
+}
+
+// Prints a message and what the system says.
+fn warnAbout(&call base.Call, text kernel.Block, code i32) void {
+    var line = text.Copy()
+    line.AddText(": ")
+    line.AddText(kernel.Message(code))
+    call.Warn(line)
+}
+
+// Removes the name of a file.
+fn Unlink(&call base.Call, words [String]) i32 {
+    const opening = base.Opened(&call, words, $base.NoOptions(), unlinkHelp, 1)
+    if opening.Over return opening.Code
+    const count = len(opening.Words.Names)
+    if count == 0 { base.MissingWord(&call) }
+    if count > 1 { base.ExtraWord(&call, opening.Words.Names[1]) }
+    if count != 1 return 1
+    match kernel.Remove(call.Folder, opening.Words.Names[0], false) {
+        Ok: 0
+        Err(code): {
+            var text = kernel.FromText("cannot unlink ")
+            text.Add(call.Quoted(opening.Words.Names[0]))
+            warnAbout(&call, text, code)
+            1
+        }
+    }
+}
+
+// Waits until files are on the disks.
+fn Sync(&call base.Call, words [String]) i32 {
+    var known = base.NoOptions()
+    known.Push($base.Letter(100, "data", base.No))
+    known.Push($base.Letter(102, "file-system", base.No))
+    const opening = base.Opened(&call, words, $known, syncHelp, 1)
+    if opening.Over return opening.Code
+    var data = false
+    var system = false
+    for given in opening.Words.Options { if given.Key == 100 { data = true } else { system = true } }
+    if data && system {
+        call.WarnText("cannot specify both --data and --file-system")
+        return 1
+    }
+    if opening.Words.Names.IsEmpty() {
+        if data {
+            call.WarnText("--data needs at least one argument")
+            return 1
+        }
+        kernel.SyncAll()
+        return 0
+    }
+    var code i32 = 0
+    for name in opening.Words.Names {
+        if !syncOne(&call, name, 1 if data else (2 if system else 0)) { code = 1 }
+    }
+    code
+}
+
+fn syncOne(&call base.Call, name kernel.Block, what i32) bool {
+    var file i32 = 0
+    match kernel.Open(call.Folder, name, kernel.ReadOnly | kernel.NoWait, 0) {
+        Ok(found): { file = found }
+        Err(code): {
+            // A file that may only be written can still be waited for.
+            const other = kernel.Open(call.Folder, name, kernel.WriteOnly | kernel.NoWait, 0) else {
+                var text = kernel.FromText("error opening ")
+                text.Add(call.Quoted(name))
+                warnAbout(&call, text, code)
+                return false
+            }
+            file = other
+        }
+    }
+    const result = kernel.Sync(file, what)
+    discard kernel.Close(file)
+    match result {
+        Ok: true
+        Err(code): {
+            var text = kernel.FromText("error syncing ")
+            text.Add(call.Quoted(name))
+            warnAbout(&call, text, code)
+            false
+        }
+    }
+}

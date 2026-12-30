@@ -1,0 +1,565 @@
+package userland.core
+
+import std.array
+import userland.base
+import userland.kernel
+import userland.numbers
+
+const seqHelp String = " [OPTION]... LAST\n   or: seq [OPTION]... FIRST LAST\n   or: seq [OPTION]... FIRST STEP LAST\nPrints the numbers from FIRST to LAST. FIRST and STEP are 1 without a value. STEP can be below zero to\ncount down. The numbers can have a point.\n\n  -f, --format=FORMAT    print each number as the function printf does, with one of %a %e %f %g %E %F %G %A\n  -s, --separator=TEXT   put TEXT between the numbers and not a new line\n  -w, --equal-width      put zeros before the numbers until all are as wide as the widest\n      --help             show this help\n      --version          show the version\n"
+
+// How a number was written: its value, how wide it is and how many digits stand behind its point.
+struct span {
+    value numbers.Real
+    width usize
+    places usize
+    // The places are not known for a number in base 16 with a point.
+    unknown bool
+    // All of it is digits.
+    plain bool
+}
+
+// The digits of a decimal number: how many stand before the point and behind it.
+fn measure(word kernel.Block, value numbers.Real) span {
+    var at usize = 0
+    while at < len(word) && (word[at] == 32 || word[at] >= 9 && word[at] <= 13 || word[at] == 43) { at += 1 }
+    const from = at
+    var found = span { value = value.Copy() width = 0 places = 0 unknown = false plain = from < len(word) }
+    var point = len(word)
+    var exponent = len(word)
+    var based = false
+    for index in from..len(word) {
+        const byte = word[index]
+        if !isDigit(byte) { found.plain = false }
+        if byte == 46 { point = index }
+        if byte == 120 || byte == 88 { based = true }
+        if (byte == 112 || byte == 80) && based { found.unknown = true }
+        if (byte == 101 || byte == 69) && !based && exponent == len(word) { exponent = index }
+    }
+    if !value.IsNumber() || value.IsEndless() { found.unknown = true }
+    if based && point < len(word) { found.unknown = true }
+    if found.unknown return found
+    // GNU does not count the digits of a hexadecimal number.
+    if based return found
+    const minus = from < len(word) && word[from] == 45
+    const least usize = 2 if minus else 1
+    var before = exponent - from if point > exponent else point - from
+    var behind = exponent - point - 1 if point < exponent else 0
+    if exponent < len(word) {
+        const power = base.WholeNumber(word.Part(exponent + 1, len(word))) else {
+            found.unknown = true
+            return found
+        }
+        const shift = usizeOf(power.Value if power.Value < 20000 else 20000)
+        if power.Below {
+            behind += shift
+        } else {
+            // GNU counts the digits that the exponent moves as if they came on top.
+            before = shift + (before if before > least else least)
+            behind = behind - shift if behind > shift else 0
+        }
+    }
+    if before < least { before = least }
+    found.places = behind
+    found.width = before + (behind + 1 if behind > 0 else 0)
+    found
+}
+
+fn usizeOf(value u64) usize { usize.From(value) }
+
+// What stands before and behind each number, and how it is written.
+struct layout {
+    before kernel.Block
+    behind kernel.Block
+    kind u8
+    shape numbers.Shape
+}
+
+fn numberLayout() layout {
+    layout { before = kernel.New() behind = kernel.New() kind = 0 shape = numbers.Shape { Signs = kernel.NumberSigns() } }
+}
+
+// Reads a format with one number in it. False after a message.
+fn readLayout(&call base.Call, format kernel.Block, &made layout) bool {
+    var at usize = 0
+    const end = len(format)
+    while at < end {
+        const byte = format[at]
+        at += 1
+        if byte != 37 || at < end && format[at] == 37 {
+            if byte == 37 { at += 1 }
+            if made.kind == 0 { made.before.Push(byte) } else { made.behind.Push(byte) }
+            continue
+        }
+        if made.kind != 0 {
+            wrongFormat(&call, format, " has too many % directives")
+            return false
+        }
+        var flags = true
+        while flags && at < end {
+            match format[at] {
+                45: { made.shape.Left = true }
+                43: { made.shape.Plus = true }
+                32: { made.shape.Space = true }
+                35: { made.shape.Whole = true }
+                48: { made.shape.Zeros = true }
+                39: { made.shape.Grouped = true }
+                _: { flags = false }
+            }
+            if flags { at += 1 }
+        }
+        while at < end && isDigit(format[at]) {
+            made.shape.Width = grown(made.shape.Width, format[at])
+            at += 1
+        }
+        if at < end && format[at] == 46 {
+            made.shape.HasPrecision = true
+            at += 1
+            while at < end && isDigit(format[at]) {
+                made.shape.Precision = grown(made.shape.Precision, format[at])
+                at += 1
+            }
+        }
+        if at < end && format[at] == 76 { at += 1 }
+        if at == end {
+            wrongFormat(&call, format, " ends in %")
+            return false
+        }
+        const kind = format[at]
+        at += 1
+        if kernel.Find(kernel.FromText("aefgAEFG"), 0, 8, kind) == 8 {
+            var text = kernel.FromText(" has unknown %")
+            text.Push(kind)
+            text.AddText(" directive")
+            wrongFormatIn(&call, format, text)
+            return false
+        }
+        made.kind = kind
+    }
+    if made.kind == 0 {
+        wrongFormat(&call, format, " has no % directive")
+        return false
+    }
+    true
+}
+
+fn grown(value usize, digit u8) usize { value * 10 + usize.From(digit - 48) if value < 100000000 else value }
+
+fn wrongFormat(&call base.Call, format kernel.Block, what String) void { wrongFormatIn(&call, format, kernel.FromText(what)) }
+
+fn wrongFormatIn(&call base.Call, format kernel.Block, what kernel.Block) void {
+    var text = kernel.FromText("format ")
+    text.Add(call.Word(format))
+    text.Add(what)
+    call.Warn(text)
+}
+
+// Reads one of the numbers. False after a message.
+fn readSpan(&call base.Call, word kernel.Block, &into span) bool {
+    const read = numbers.ReadNumber(word, 0)
+    if read.End == 0 || read.End < len(word) {
+        base.MisusedWord(&call, "invalid floating point argument: ", word)
+        return false
+    }
+    if !read.Value.IsNumber() {
+        var text = kernel.FromText("invalid ")
+        text.Add(call.Word(kernel.FromText("not-a-number")))
+        text.AddText(" argument: ")
+        text.Add(call.Word(word))
+        call.Misused(text)
+        return false
+    }
+    into = measure(word, read.Value)
+    true
+}
+
+// Prints numbers in order.
+fn Seq(&call base.Call, words [String]) i32 {
+    var known = base.NoOptions()
+    known.Push($base.Letter(102, "format", base.Must))
+    known.Push($base.Letter(115, "separator", base.Must))
+    known.Push($base.Letter(119, "equal-width", base.No))
+    // A minus before a digit or a point starts a number and no option.
+    var stop = len(words)
+    var skips = false
+    for index in 0..len(words) {
+        const word = kernel.FromText(words[index])
+        if skips {
+            skips = false
+            continue
+        }
+        const number = len(word) > 1 && word[0] == 45 && (word[1] == 46 || isDigit(word[1]))
+        if number || len(word) == 0 || word[0] != 45 || words[index] == "--" {
+            stop = index
+            break
+        }
+        skips = needsNext(word)
+    }
+    const opening = base.OpenedFirst(&call, words[0..stop], $known, seqHelp, 1)
+    if opening.Over return opening.Code
+    var format = kernel.New()
+    var formatted = false
+    var separator = kernel.FromText("\n")
+    var equal = false
+    for given in opening.Words.Options {
+        if given.Key == 102 {
+            format = given.Value.Copy()
+            formatted = true
+        }
+        if given.Key == 115 { separator = given.Value.Copy() }
+        if given.Key == 119 { equal = true }
+    }
+    if stop < len(words) && words[stop] == "--" { stop += 1 }
+    const names = wordsFrom(words, stop)
+    if names.IsEmpty() {
+        base.MissingWord(&call)
+        return 1
+    }
+    if len(names) > 3 {
+        base.ExtraWord(&call, names[3])
+        return 1
+    }
+    var made = numberLayout()
+    if formatted {
+        if !readLayout(&call, format, &made) return 1
+        if equal {
+            call.Misused(kernel.FromText("format string may not be specified when printing equal width strings"))
+            return 1
+        }
+    }
+    var out = base.NewWriter(call.Out)
+    const single = len(separator) == 1
+    if !formatted && !equal && single && isAllDigits(names[0]) && isAllDigits(names[len(names) - 1]) {
+        const step = smallStep(names)
+        if step > 0 {
+            const from = withoutZeros(names[0]) if len(names) > 1 else kernel.FromText("1")
+            countDigits(&out, from, withoutZeros(names[len(names) - 1]), false, step, separator[0])
+            return base.Ended(&call, &out)
+        }
+    }
+    var first = oneSpan()
+    var step = oneSpan()
+    var last = oneSpan()
+    if len(names) == 1 { if !readSpan(&call, names[0], &last) return 1 } else {
+        if !readSpan(&call, names[0], &first) return 1
+        if len(names) == 3 {
+            if !readSpan(&call, names[1], &step) return 1
+            if step.value.IsZero() {
+                base.MisusedWord(&call, "invalid Zero increment value: ", names[1])
+                return 1
+            }
+        }
+        if !readSpan(&call, names[len(names) - 1], &last) return 1
+    }
+    const simple = !formatted && !equal && single && !first.unknown && !step.unknown && first.places == 0 &&
+        step.places == 0 && last.places == 0 && !first.value.Minus && !step.value.Minus
+    if simple {
+        const size = step.value.Above() else 0
+        if size > 0 && size <= 200 && numbers.RealOf(size).Same(step.value) {
+            const endless = last.value.IsEndless()
+            if last.value.Minus && !last.value.IsZero() return 0
+            const stop = kernel.FromText("0") if last.value.IsZero() else wholeText(last.value)
+            countDigits(&out, wholeText(first.value), stop, endless, size, separator[0])
+            return base.Ended(&call, &out)
+        }
+    }
+    const places = first.places if first.places > step.places else step.places
+    if !formatted {
+        const known = !first.unknown && !step.unknown
+        made.kind = 102 if known else 103
+        made.shape.HasPrecision = known
+        made.shape.Precision = places
+        if equal && known && !last.unknown {
+            made.shape.Zeros = true
+            made.shape.Width = widest(first, last, places)
+        }
+        const exact = known && !last.unknown && countPlaces(
+            &out, names, places, made.shape.Width, made.shape.Signs.Point, separator
+        )
+        if exact return base.Ended(&call, &out)
+    }
+    countReals(&out, first.value, step.value, last.value, made, separator)
+    base.Ended(&call, &out)
+}
+
+fn oneSpan() span { span { value = numbers.RealOf(1) width = 1 places = 0 unknown = false plain = true } }
+
+fn isAllDigits(word kernel.Block) bool {
+    for byte in word { if !isDigit(byte) return false }
+    !word.IsEmpty()
+}
+
+fn withoutZeros(word kernel.Block) kernel.Block {
+    var at usize = 0
+    while at + 1 < len(word) && word[at] == 48 { at += 1 }
+    word.Part(at, len(word))
+}
+
+// The step when it is made of digits and small, or 0.
+fn smallStep(names array.Array<kernel.Block>) u64 {
+    if len(names) < 3 return 1
+    if !isAllDigits(names[1]) return 0
+    const read = base.WholeNumber(names[1]) else { return 0 }
+    read.Value if read.Value <= 200 else 0
+}
+
+fn wholeText(value numbers.Real) kernel.Block {
+    var text = kernel.New()
+    if value.IsEndless() return text
+    numbers.AddReal(&text, value, 102, numbers.Shape { HasPrecision = true Signs = kernel.PlainSigns() })
+    text
+}
+
+// How wide all numbers are with the option -w.
+fn widest(first span, last span, places usize) usize {
+    var one = first.width + places - first.places
+    if first.places == 0 && places > 0 { one += 1 }
+    var other = last.width
+    if last.places > 0 { other -= last.places + 1 }
+    if places > 0 { other += places + 1 }
+    one if one > other else other
+}
+
+const thousands usize = 10000
+
+// Prints whole numbers of any size, given as digits, up to the last one.
+fn countDigits(&out base.Writer, from kernel.Block, last kernel.Block, endless bool, step u64, separator u8) void {
+    var now = from.Copy()
+    var any = false
+    while out.Failed == 0 && (endless || !isAbove(now, last)) {
+        any = true
+        const size = len(now)
+        // The last four digits of ten thousand lines are the same again and again, so only the others change.
+        const blocks = step == 1 && size > 4 && len(last) >= size && endsInZeros(now)
+        if blocks && (endless || !isAbove(blockEnd(now), last)) {
+            countBlocks(&out, &now, last, endless, separator)
+            continue
+        }
+        out.Held.Add(now)
+        out.Held.Push(separator)
+        out.Pass()
+        addTo(&now, step)
+    }
+    if !any return
+    // The last number has a new line behind it.
+    if separator != 10 {
+        if out.Held.IsEmpty() return
+        out.Held.Truncate(len(out.Held) - 1)
+        out.Held.Push(10)
+    }
+}
+
+fn isAbove(a kernel.Block, b kernel.Block) bool {
+    if len(a) != len(b) return len(a) > len(b)
+    kernel.Compare(a, 0, len(a), b, 0, len(b)) > 0
+}
+
+fn endsInZeros(digits kernel.Block) bool {
+    for index in len(digits) - 4..len(digits) { if digits[index] != 48 return false }
+    true
+}
+
+fn blockEnd(digits kernel.Block) kernel.Block {
+    var end = digits.Copy()
+    for index in len(end) - 4..len(end) { end[index] = 57 }
+    end
+}
+
+// Adds a small number to digits.
+fn addTo(&digits kernel.Block, step u64) void {
+    var carry = step
+    var at = len(digits)
+    while carry > 0 && at > 0 {
+        at -= 1
+        const sum = u64.From(digits[at] - 48) + carry
+        digits[at] = 48 + digitByte(sum % 10)
+        carry = sum / 10
+    }
+    if carry == 0 return
+    var longer = kernel.New()
+    longer.AddNumber(carry, 1)
+    longer.Add(digits)
+    digits = longer.Copy()
+}
+
+fn digitByte(value u64) u8 {
+    const digit = u8.From(value) else { return 0 }
+    digit
+}
+
+// Prints ten thousand numbers at a time while their count of digits stays the same.
+fn countBlocks(&out base.Writer, &now kernel.Block, last kernel.Block, endless bool, separator u8) void {
+    const size = len(now)
+    const stride = size + 1
+    var block = kernel.WithRoom(stride * thousands)
+    var line = now.Copy()
+    for index in 0..thousands {
+        block.Add(line)
+        block.Push(separator)
+        addTo(&line, 1)
+    }
+    out.Flush()
+    while out.Failed == 0 {
+        const more = !isAbove(blockEnd(line), last) || endless
+        const goes = len(line) == size && more
+        if !goes {
+            // The rest goes through the usual way, so that the last separator can change.
+            out.Held.Add(block)
+            now = line.Copy()
+            return
+        }
+        out.Send(block)
+        var first = size - 4
+        while first > 0 && line[first - 1] == now[first - 1] { first -= 1 }
+        for place in 0..size - 4 {
+            if line[place] != now[place] { block.SetEach(place, stride, line[place]) }
+        }
+        now = line.Copy()
+        line = blockEnd(line)
+        addTo(&line, 1)
+    }
+}
+
+// The value of a decimal number in units of its last place, or of a smaller or larger one. A place that is
+// cut off lets the value go down, or up when `up` is set. Without a value it is too long or no such number.
+fn scaled(word kernel.Block, places usize, up bool) Option<i64> {
+    var at usize = 0
+    while at < len(word) && (word[at] == 32 || word[at] == 43) { at += 1 }
+    const minus = at < len(word) && word[at] == 45
+    if minus { at += 1 }
+    var value i64 = 0
+    var behind usize = 0
+    var isBehind = false
+    var cut = false
+    while at < len(word) {
+        const byte = word[at]
+        at += 1
+        if byte == 46 && !isBehind {
+            isBehind = true
+            continue
+        }
+        if !isDigit(byte) return .None
+        if isBehind && behind == places {
+            if byte != 48 { cut = true }
+            continue
+        }
+        if isBehind { behind += 1 }
+        if value >= 10000000000000000 return .None
+        value = value * 10 + i64.From(byte - 48)
+    }
+    while behind < places {
+        if value >= 10000000000000000 return .None
+        value = value * 10
+        behind += 1
+    }
+    if minus {
+        // A zero below zero keeps its sign, which only the other way knows.
+        if value == 0 return .None
+        value = 0 - value
+    }
+    if cut {
+        if up && !minus { value += 1 }
+        if !up && minus { value -= 1 }
+    }
+    .Some(value)
+}
+
+// Prints numbers of few digits, counted in the smallest unit that is shown. False when there are too many
+// digits for that.
+fn countPlaces(
+    &out base.Writer, names array.Array<kernel.Block>, places usize, width usize, point kernel.Block, separator kernel.Block
+) bool {
+    const one = kernel.FromText("1")
+    const count = len(names)
+    const first = scaled(names[0].Copy() if count > 1 else one.Copy(), places, false) else { return false }
+    const step = scaled(names[1].Copy() if count == 3 else one, places, false) else { return false }
+    const last = scaled(names[count - 1], places, step < 0) else { return false }
+    if step > 0 && first > last || step < 0 && first < last return true
+    var now = first
+    while out.Failed == 0 {
+        addPlaced(&out.Held, now, places, width, point)
+        out.Pass()
+        now += step
+        if step > 0 && now > last || step < 0 && now < last { break }
+        out.Held.Add(separator)
+    }
+    out.Held.Push(10)
+    true
+}
+
+fn addPlaced(&out kernel.Block, value i64, places usize, width usize, point kernel.Block) void {
+    var digits [24]u8 = [48; 24]
+    var left = u64OfWide(0 - value if value < 0 else value)
+    var at usize = 24
+    while left > 0 {
+        at -= 1
+        digits[at] = 48 + digitByte(left % 10)
+        left = left / 10
+    }
+    // One digit stands before the point at least.
+    const room usize = 24
+    var size = room - at
+    if size < places + 1 { size = places + 1 }
+    const minus usize = 1 if value < 0 else 0
+    var all = size + minus
+    if places > 0 { all += len(point) }
+    if minus == 1 { out.Push(45) }
+    if width > all { numbers.AddMany(&out, 48, width - all) }
+    while size > 24 {
+        out.Push(48)
+        size -= 1
+        if size == places { out.Add(point) }
+    }
+    while size > 0 {
+        out.Push(digits[room - size])
+        size -= 1
+        if size == places && places > 0 { out.Add(point) }
+    }
+}
+
+fn countReals(
+    &out base.Writer, first numbers.Real, step numbers.Real, last numbers.Real, made layout, separator kernel.Block
+) void {
+    var now = first.Copy()
+    if isBeyond(now, step, last) return
+    var turn u64 = 0
+    var old = kernel.New()
+    while out.Failed == 0 {
+        var text = kernel.New()
+        numbers.AddReal(&text, now, made.kind, made.shape)
+        if turn > 0 { out.Held.Add(separator) }
+        out.Held.Add(made.before)
+        out.Held.Add(text)
+        out.Held.Add(made.behind)
+        out.Pass()
+        turn += 1
+        const next = first.Plus(numbers.RealOf(turn).Times(step))
+        if isBeyond(next, step, last) {
+            // A small error can take the last number past the end. It counts when it is written like the end.
+            var other = kernel.New()
+            numbers.AddReal(&other, next, made.kind, made.shape)
+            const read = numbers.ReadNumber(other, 0)
+            const same = read.End == len(other) && read.Value.Same(last) && !other.Same(text)
+            if same {
+                out.Held.Add(separator)
+                out.Held.Add(made.before)
+                out.Held.Add(other)
+                out.Held.Add(made.behind)
+            }
+            break
+        }
+        now = next.Copy()
+    }
+    out.Held.Push(10)
+}
+
+fn isBeyond(now numbers.Real, step numbers.Real, last numbers.Real) bool {
+    now.Below(last) if step.Minus else last.Below(now)
+}
+
+// Whether the value of an option is the next word.
+fn needsNext(word kernel.Block) bool {
+    if word[1] == 45 return kernel.Find(word, 0, len(word), 61) == len(word) && (word[2] == 102 || word[2] == 115)
+    const letter = word[len(word) - 1]
+    for index in 1..len(word) - 1 { if word[index] == 102 || word[index] == 115 return false }
+    letter == 102 || letter == 115
+}

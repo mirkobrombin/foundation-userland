@@ -1,0 +1,430 @@
+package userland.core
+
+import std.array
+import userland.base
+import userland.kernel
+
+const testHelp String = " EXPRESSION\n   or: test\n   or: [ EXPRESSION ]\n   or: [ OPTION\nGives the exit code 0 when EXPRESSION is true, 1 when it is false or missing, and 2 when it is wrong.\n\n  ( E )         E is true\n  ! E           E is false\n  E -a F        both are true\n  E -o F        one of them is true\n\n  -n TEXT, TEXT  TEXT has at least one byte\n  -z TEXT       TEXT is empty\n  A = B         the texts are the same; also ==\n  A != B        the texts are not the same\n  A < B, A > B  A comes before or after B in the order of the language\n\n  A -eq B       the numbers are equal; also -ne -lt -le -gt -ge\n                -l TEXT stands for the length of TEXT\n\n  A -ef B       both names lead to the same file\n  A -nt B       A was changed later than B\n  A -ot B       A was changed earlier than B\n\n  -e FILE       FILE exists\n  -f FILE       it is a regular file\n  -d FILE       it is a folder\n  -h FILE       it is a symbolic link; also -L\n  -b -c -p -S   it is a block device, a character device, a pipe or a socket\n  -s FILE       it is not empty\n  -r -w -x      this process may read it, write it, or run it or enter it\n  -g -u -k      it has the set group bit, the set user bit or the sticky bit\n  -O -G         this user or this group owns it\n  -N FILE       it was changed since it was last read\n  -t N          the open file N is a terminal\n\n      --help     show this help, only for [\n      --version  show the version, only for [\n"
+
+// Reads an expression from left to right. After a message it is wrong, and nothing more is told.
+struct tester {
+    words array.Array<kernel.Block>
+    at usize
+    wrong bool
+    // The words stood before a closing bracket.
+    bracket bool
+
+    fn left(self) usize { len(self.words) - self.at }
+
+    fn is(self, index usize, word String) bool {
+        self.at + index < len(self.words) && self.words[self.at + index].Same(kernel.FromText(word))
+    }
+
+    fn fail(&self, &call base.Call, before String, word kernel.Block, after String) void {
+        if self.wrong return
+        self.wrong = true
+        var text = kernel.FromText(before)
+        text.Add(call.Word(word))
+        text.AddText(after)
+        call.Warn(text)
+    }
+
+    // The word that is read now, which must be there.
+    fn step(&self, &call base.Call) void {
+        self.at += 1
+        self.need(&call)
+    }
+
+    fn need(&self, &call base.Call) void {
+        if self.at >= len(self.words) {
+            const shown = self.words[len(self.words) - 1].Copy()
+            self.fail(&call, "missing argument after ", shown, "")
+        }
+    }
+
+    // Reads as many words as are given, with the rules for so few of them.
+    fn few(&self, &call base.Call, count usize) bool {
+        match count {
+            1: self.one()
+            2: self.two(&call)
+            3: self.three(&call)
+            4: {
+                if self.is(0, "!") {
+                    self.at += 1
+                    return !self.three(&call)
+                }
+                if self.is(0, "(") && self.is(3, ")") {
+                    self.at += 1
+                    const found = self.two(&call)
+                    self.at += 1
+                    return found
+                }
+                self.whole(&call)
+            }
+            _: self.whole(&call)
+        }
+    }
+
+    fn one(&self) bool {
+        self.at += 1
+        !self.words[self.at - 1].IsEmpty()
+    }
+
+    fn two(&self, &call base.Call) bool {
+        if self.is(0, "!") {
+            self.at += 1
+            return !self.one()
+        }
+        const word = self.words[self.at].Copy()
+        if len(word) == 2 && word[0] == 45 {
+            if isUnary(word) return self.unary(&call)
+            self.fail(&call, "", word, ": unary operator expected")
+            return false
+        }
+        self.at += 1
+        self.lacks(&call)
+        false
+    }
+
+    fn lacks(&self, &call base.Call) void {
+        const shown = self.words[len(self.words) - 1].Copy()
+        self.fail(&call, "missing argument after ", shown, "")
+    }
+
+    fn three(&self, &call base.Call) bool {
+        if isBinary(self.words[self.at + 1]) return self.binary(&call)
+        if self.is(0, "!") {
+            self.at += 1
+            return !self.two(&call)
+        }
+        if self.is(0, "(") && self.is(2, ")") {
+            self.at += 1
+            const found = self.one()
+            self.at += 1
+            return found
+        }
+        if self.is(1, "-a") || self.is(1, "-o") || self.is(1, ">") || self.is(1, "<") return self.whole(&call)
+        const shown = self.words[self.at + 1].Copy()
+        self.fail(&call, "", shown, ": binary operator expected")
+        false
+    }
+
+    fn whole(&self, &call base.Call) bool {
+        self.need(&call)
+        if self.wrong return false
+        self.either(&call)
+    }
+
+    fn either(&self, &call base.Call) bool {
+        var found = false
+        while true {
+            if self.both(&call) { found = true }
+            if self.wrong || !self.is(0, "-o") return found
+            self.at += 1
+        }
+        found
+    }
+
+    fn both(&self, &call base.Call) bool {
+        var found = true
+        while true {
+            if !self.term(&call) { found = false }
+            if self.wrong || !self.is(0, "-a") return found
+            self.at += 1
+        }
+        found
+    }
+
+    fn term(&self, &call base.Call) bool {
+        var turned = false
+        while self.is(0, "!") {
+            self.step(&call)
+            if self.wrong return false
+            turned = !turned
+        }
+        self.need(&call)
+        if self.wrong return false
+        self.factor(&call) != turned
+    }
+
+    fn factor(&self, &call base.Call) bool {
+        if self.is(0, "(") {
+            self.step(&call)
+            if self.wrong return false
+            // Few words up to the bracket follow the rules for few words.
+            var count usize = 1
+            while self.at + count < len(self.words) && !self.is(count, ")") {
+                if count == 4 {
+                    count = self.left()
+                    break
+                }
+                count += 1
+            }
+            const found = self.few(&call, count)
+            if self.wrong return false
+            if self.left() == 0 {
+                var text = kernel.FromText(" expected")
+                if self.bracket {
+                    text.AddText(", found ")
+                    text.Add(call.Word(kernel.FromText("]")))
+                }
+                self.failAfter(&call, text)
+                return false
+            }
+            if !self.is(0, ")") {
+                var text = kernel.FromText(" expected, found ")
+                text.Add(call.Word(self.words[self.at]))
+                self.failAfter(&call, text)
+                return false
+            }
+            self.at += 1
+            return found
+        }
+        const left = self.left()
+        if left >= 4 && self.is(0, "-l") && isBinary(self.words[self.at + 2]) return self.compare(&call, true)
+        if left >= 3 && isBinary(self.words[self.at + 1]) return self.binary(&call)
+        const word = self.words[self.at].Copy()
+        if len(word) == 2 && word[0] == 45 {
+            if isUnary(word) return self.unary(&call)
+            self.fail(&call, "", word, ": unary operator expected")
+            return false
+        }
+        self.one()
+    }
+
+    fn failAfter(&self, &call base.Call, after kernel.Block) void {
+        if self.wrong return
+        self.wrong = true
+        var text = call.Word(kernel.FromText(")"))
+        text.Add(after)
+        call.Warn(text)
+    }
+
+    fn unary(&self, &call base.Call) bool {
+        const letter = self.words[self.at][1]
+        self.step(&call)
+        if self.wrong return false
+        const word = self.words[self.at].Copy()
+        self.at += 1
+        match letter {
+            110: { return !word.IsEmpty() }
+            122: { return word.IsEmpty() }
+            116: {
+                const number = self.number(&call, word)
+                if self.wrong || number.Below || number.Value > 1000000000 return false
+                return kernel.IsTerminal(i32From(number.Value))
+            }
+            114: { return kernel.May(call.Folder, word, 4) }
+            119: { return kernel.May(call.Folder, word, 2) }
+            120: { return kernel.May(call.Folder, word, 1) }
+            _: {}
+        }
+        const link = letter == 104 || letter == 76
+        const facts = kernel.AboutName(call.Folder, word, !link) else { return false }
+        match letter {
+            101: true
+            102: facts.IsFile()
+            100: facts.IsFolder()
+            104: facts.IsLink()
+            76: facts.IsLink()
+            115: facts.Size > 0
+            98: facts.Kind() == 0x6000
+            99: facts.Kind() == 0x2000
+            112: facts.IsPipe()
+            83: facts.Kind() == 0xc000
+            103: (facts.Rights() & 0x400) != 0
+            117: (facts.Rights() & 0x800) != 0
+            107: (facts.Rights() & 0x200) != 0
+            79: facts.User == kernel.Me()
+            71: facts.Group == kernel.MyGroup()
+            _: isLater(facts.Written, facts.Read)
+        }
+    }
+
+    fn number(&self, &call base.Call, word kernel.Block) base.Whole {
+        var end = len(word)
+        while end > 0 && (word[end - 1] == 32 || word[end - 1] == 9) { end -= 1 }
+        match base.WholeNumber(word.Part(0, end)) {
+            Some(value): { return value }
+            None: {}
+        }
+        self.fail(&call, "invalid integer ", word, "")
+        base.Whole { Value = 0 Below = false Large = false }
+    }
+
+    fn binary(&self, &call base.Call) bool {
+        if self.is(0, "-l") && self.left() > 3 && isBinary(self.words[self.at + 2]) return self.compare(&call, true)
+        self.compare(&call, false)
+    }
+
+    fn compare(&self, &call base.Call, leftLength bool) bool {
+        if leftLength { self.at += 1 }
+        const a = self.words[self.at].Copy()
+        const sign = self.words[self.at + 1].Copy()
+        const counted = sign[0] == 45 && isCounted(sign)
+        // On the right side too, -l gives a length.
+        const rightLength = self.is(2, "-l") && self.left() > 3
+        const b = self.words[self.at + (3 if rightLength else 2)].Copy()
+        self.at += 4 if rightLength else 3
+        if counted {
+            const order = self.order(&call, a, leftLength, b, rightLength)
+            if self.wrong return false
+            const kind = sign.Part(1, 3)
+            if kind.Same(kernel.FromText("eq")) return order == 0
+            if kind.Same(kernel.FromText("ne")) return order != 0
+            if kind.Same(kernel.FromText("lt")) return order < 0
+            if kind.Same(kernel.FromText("le")) return order <= 0
+            if kind.Same(kernel.FromText("gt")) return order > 0
+            return order >= 0
+        }
+        if sign[0] == 45 {
+            if leftLength || rightLength {
+                var text = sign.Copy()
+                text.AddText(" does not accept -l")
+                call.Warn(text)
+                self.wrong = true
+                return false
+            }
+            return self.files(call, a, sign[1], b)
+        }
+        // With a length on the right side, GNU compares the sign itself with the text behind it.
+        const one = sign.Copy() if rightLength else a
+        if sign[0] == 33 return !one.Same(b)
+        if sign[0] == 61 return one.Same(b)
+        const collation = kernel.OpenCollation()
+        const order = collation.Order(one, b)
+        order < 0 if sign[0] == 60 else order > 0
+    }
+
+    fn order(&self, &call base.Call, a kernel.Block, leftLength bool, b kernel.Block, rightLength bool) i32 {
+        const one = digitPart(a) if !leftLength else lengthDigits(a)
+        const other = digitPart(b) if !rightLength else lengthDigits(b)
+        if one.IsEmpty() {
+            self.fail(&call, "invalid integer ", a, "")
+            return 0
+        }
+        if other.IsEmpty() {
+            self.fail(&call, "invalid integer ", b, "")
+            return 0
+        }
+        orderOfDigits(one, other)
+    }
+
+    fn files(self, call base.Call, a kernel.Block, kind u8, b kernel.Block) bool {
+        var first = kernel.NoFacts()
+        var second = kernel.NoFacts()
+        const hasFirst = factsOf(call, a, &first)
+        const hasSecond = factsOf(call, b, &second)
+        if kind == 101 return hasFirst && hasSecond && first.SameFile(second)
+        if kind == 110 return hasFirst && (!hasSecond || isLater(first.Written, second.Written))
+        hasSecond && (!hasFirst || isLater(second.Written, first.Written))
+    }
+}
+
+fn factsOf(call base.Call, name kernel.Block, &facts kernel.Facts) bool {
+    match kernel.AboutName(call.Folder, name, true) {
+        Ok(found): {
+            facts = found
+            true
+        }
+        Err(_): false
+    }
+}
+
+fn isLater(one kernel.Moment, other kernel.Moment) bool {
+    one.Seconds > other.Seconds || one.Seconds == other.Seconds && one.Nanos > other.Nanos
+}
+
+// A sign and digits without zeros before them, or nothing when a word is no whole number.
+fn digitPart(word kernel.Block) kernel.Block {
+    var at usize = 0
+    var end = len(word)
+    while end > 0 && (word[end - 1] == 32 || word[end - 1] == 9) { end -= 1 }
+    while at < end && (word[at] == 32 || word[at] >= 9 && word[at] <= 13) { at += 1 }
+    var out = kernel.New()
+    if at < end && (word[at] == 45 || word[at] == 43) {
+        out.Push(word[at])
+        at += 1
+    } else {
+        out.Push(43)
+    }
+    if at == end return kernel.New()
+    while at < end {
+        if !isDigit(word[at]) return kernel.New()
+        if len(out) > 1 || word[at] != 48 { out.Push(word[at]) }
+        at += 1
+    }
+    if len(out) == 1 {
+        out.Clear()
+        out.AddText("+0")
+    }
+    out
+}
+
+fn lengthDigits(word kernel.Block) kernel.Block {
+    var out = kernel.FromText("+")
+    out.AddNumber(u64.From(len(word)), 1)
+    out
+}
+
+fn orderOfDigits(a kernel.Block, b kernel.Block) i32 {
+    if a[0] != b[0] return -1 if a[0] == 45 else 1
+    const turned = a[0] == 45
+    var order i32 = 0
+    if len(a) != len(b) { order = -1 if len(a) < len(b) else 1 } else {
+        order = kernel.Compare(a, 0, len(a), b, 0, len(b))
+    }
+    0 - order if turned else order
+}
+
+fn isUnary(word kernel.Block) bool {
+    len(word) == 2 && word[0] == 45 && kernel.Find(kernel.FromText("bcdefghkLnOGprsStuwxzN"), 0, 22, word[1]) < 22
+}
+
+fn isCounted(word kernel.Block) bool { len(word) == 3 && word[0] == 45 && isOneOf(word, ["-eq", "-ne", "-lt", "-le", "-gt", "-ge"]) }
+
+fn isBinary(word kernel.Block) bool {
+    isOneOf(word, ["=", "!=", "==", "<", ">", "-nt", "-ot", "-ef"]) || isCounted(word)
+}
+
+fn isOneOf(word kernel.Block, all [String]) bool {
+    for one in all { if word.Same(kernel.FromText(one)) return true }
+    false
+}
+
+// Tells by its exit code whether an expression is true.
+fn Test(&call base.Call, words [String]) i32 { tested(&call, wordsFrom(words, 0), false) }
+
+// The same as Test, with a bracket at the end.
+fn Bracket(&call base.Call, words [String]) i32 {
+    if len(words) == 1 {
+        if words[0] == "--help" {
+            call.Command = "test"
+            return call.Help(testHelp, "", 2)
+        }
+        if words[0] == "--version" return call.SayVersion(2)
+    }
+    if len(words) == 0 || words[len(words) - 1] != "]" {
+        var text = kernel.FromText("missing ")
+        text.Add(call.Word(kernel.FromText("]")))
+        call.Warn(text)
+        return 2
+    }
+    var all = wordsFrom(words, 0)
+    discard all.Pop()
+    tested(&call, $all, true)
+}
+
+fn tested(&call base.Call, $words array.Array<kernel.Block>, bracket bool) i32 {
+    const count = len(words)
+    if count == 0 return 1
+    var test = tester { words = $words at = 0 wrong = false bracket = bracket }
+    const found = test.few(&call, count)
+    if test.wrong return 2
+    if test.left() > 0 {
+        const shown = test.words[test.at].Copy()
+        test.fail(&call, "extra argument ", shown, "")
+        return 2
+    }
+    0 if found else 1
+}

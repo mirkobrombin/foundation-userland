@@ -1,0 +1,242 @@
+package userland.core
+
+import std.array
+import userland.base
+import userland.kernel
+
+const printenvHelp String = " [OPTION]... [NAME]...\nPrints the value of each variable NAME, or all variables with their names.\n\n  -0, --null     end each line with a zero byte\n      --help     show this help\n      --version  show the version\n"
+
+const niceHelp String = " [OPTION] [COMMAND [WORD]...]\nRuns COMMAND with another niceness, or prints the niceness without a COMMAND. It goes from -20, which gets\nthe most time of the processors, to 19.\n\n  -n, --adjustment=N  add N to the niceness, and not 10\n      --help          show this help\n      --version       show the version\n"
+
+const nohupHelp String = " COMMAND [WORD]...\n   or: nohup OPTION\nRuns COMMAND so that it goes on when the terminal is closed. Output for the terminal goes to the file\nnohup.out, here or in the home folder, and the input is empty.\n\n      --help     show this help\n      --version  show the version\n"
+
+// Prints variables of the environment.
+fn Printenv(&call base.Call, words [String]) i32 {
+    var known = base.NoOptions()
+    known.Push($base.Letter(48, "null", base.No))
+    const opening = base.OpenedFirst(&call, words, $known, printenvHelp, 2)
+    if opening.Over return opening.Code
+    const end u8 = 10 if opening.Words.Options.IsEmpty() else 0
+    const variables = kernel.Environment()
+    var out = kernel.New()
+    if opening.Words.Names.IsEmpty() {
+        for one in variables {
+            out.Add(one)
+            out.Push(end)
+        }
+        return call.Say(out, 2)
+    }
+    var missing = false
+    for name in opening.Words.Names {
+        var found = false
+        if kernel.Find(name, 0, len(name), 61) == len(name) {
+            for one in variables {
+                if !found && names(one, name) {
+                    out.AddPart(one, len(name) + 1, len(one))
+                    out.Push(end)
+                    found = true
+                }
+            }
+        }
+        if !found { missing = true }
+    }
+    const code = call.Say(out, 2)
+    1 if missing && code == 0 else code
+}
+
+// Whether a variable has this name.
+fn names(variable kernel.Block, name kernel.Block) bool {
+    const size = len(name)
+    len(variable) > size && variable[size] == 61 && kernel.Compare(variable, 0, size, name, 0, size) == 0
+}
+
+// Starts a program for a command that changed something before. It comes back only when that failed, with
+// the exit code.
+fn start(&call base.Call, words array.Array<kernel.Block>, variables array.Array<kernel.Block>, what String) i32 {
+    const code = base.Launch(words[0], words, variables)
+    var text = kernel.FromText(what)
+    text.Add(call.Word(words[0]) if what == "" else call.Quoted(words[0]))
+    warnAbout(&call, text, code)
+    call.Leave(127 if code == kernel.NoEntry else 126)
+}
+
+// Whether a word is an old form of an adjustment: -5, --5 or -+5.
+fn isAdjustment(word kernel.Block) bool {
+    if len(word) < 2 || word[0] != 45 return false
+    if isDigit(word[1]) return true
+    len(word) > 2 && (word[1] == 45 || word[1] == 43) && isDigit(word[2])
+}
+
+// Runs a command that gets more or less time.
+fn Nice(&call base.Call, words [String]) i32 {
+    var asked = kernel.New()
+    var given = false
+    var at usize = 0
+    while at < len(words) {
+        const word = kernel.FromText(words[at])
+        if isAdjustment(word) {
+            asked = word.Part(1, len(word))
+            given = true
+            at += 1
+            continue
+        }
+        if len(word) < 2 || word[0] != 45 { break }
+        if word.Same(kernel.FromText("--")) {
+            at += 1
+            break
+        }
+        // Each option is read alone, since an old form may follow it.
+        var pair = array.New<String>()
+        pair.Push(words[at] + "")
+        if at + 1 < len(words) { pair.Push(words[at + 1] + "") }
+        var known = base.NoOptions()
+        known.Push($base.Letter(110, "adjustment", base.Must))
+        known.Push($base.Long(base.HelpKey, "help", base.No))
+        known.Push($base.Long(base.VersionKey, "version", base.No))
+        const read = base.ReadFirst(pair, known)
+        const code = base.AnswerTo(&call, read.Options[0], niceHelp, 125)
+        if code >= 0 return code
+        asked = read.Options[0].Value.Copy()
+        given = true
+        // The value stands in the same word or is the next one.
+        at += read.Options[0].Word
+    }
+    var change i32 = 10
+    if given {
+        const number = base.WholeNumber(asked) else {
+            base.WrongWord(&call, "invalid adjustment ", asked)
+            return 125
+        }
+        // More than the whole range makes no difference.
+        const size i32 = 39 if number.Value > 39 else i32From(number.Value)
+        change = 0 - size if number.Below else size
+    }
+    if at == len(words) {
+        if given {
+            call.Misused(kernel.FromText("a command must be given with an adjustment"))
+            return 125
+        }
+        const now = kernel.Niceness()
+        var out = kernel.New()
+        if now < 0 { out.Push(45) }
+        out.AddNumber(u64Of(0 - now if now < 0 else now), 1)
+        out.Push(10)
+        return call.Say(out, 125)
+    }
+    match call.Apart() {
+        Some(code): { return code }
+        None: {}
+    }
+    match kernel.SetNiceness(kernel.Niceness() + change) {
+        Ok: {}
+        Err(code): { call.WarnCode("cannot set niceness", code) }
+    }
+    start(&call, wordsFrom(words, at), kernel.Environment(), "")
+}
+
+fn i32From(value u64) i32 {
+    const number = i32.From(value) else { return 0 }
+    number
+}
+
+fn u64Of(value i32) u64 {
+    const number = u64.From(value) else { return 0 }
+    number
+}
+
+fn wordsFrom(words [String], from usize) array.Array<kernel.Block> {
+    var all = array.New<kernel.Block>()
+    for index in from..len(words) { all.Push($kernel.FromText(words[index])) }
+    all
+}
+
+
+// Runs a command that goes on without the terminal.
+fn Nohup(&call base.Call, words [String]) i32 {
+    const failed i32 = 127 if kernel.HasVariable("POSIXLY_CORRECT") else 125
+    const opening = base.OpenedFirst(&call, words, $base.NoOptions(), nohupHelp, failed)
+    if opening.Over return opening.Code
+    if opening.Words.Names.IsEmpty() {
+        base.MissingWord(&call)
+        return failed
+    }
+    match call.Apart() {
+        Some(code): { return code }
+        None: {}
+    }
+    const noInput = kernel.IsTerminal(0)
+    const showsOutput = kernel.IsTerminal(1)
+    const showsErrors = kernel.IsTerminal(2)
+    if noInput {
+        // The file is open to write only, so that a program that reads gets an error.
+        const empty = kernel.Open(kernel.Here, kernel.FromText("/dev/null"), kernel.WriteOnly, 0) else code {
+            call.WarnCode("failed to render standard input unusable", code)
+            return call.Leave(failed)
+        }
+        discard kernel.Duplicate(empty, 0)
+        if empty != 0 { discard kernel.Close(empty) }
+        if !showsOutput && !showsErrors { call.WarnText("ignoring input") }
+    }
+    if showsOutput || showsErrors && !isOpen(1) {
+        const flags = kernel.WriteOnly | kernel.Create | kernel.Append
+        const name = kernel.FromText("nohup.out")
+        var used = name.Copy()
+        var file i32 = -1
+        match kernel.Open(kernel.Here, name, flags, 0x180) {
+            Ok(found): { file = found }
+            Err(code): {
+                var other = kernel.VariableBytes("HOME")
+                if other.IsEmpty() {
+                    const lost = failedToOpen(&call, name)
+                    warnAbout(&call, lost, code)
+                    return call.Leave(failed)
+                }
+                other.Push(47)
+                other.Add(name)
+                match kernel.Open(kernel.Here, other, flags, 0x180) {
+                    Ok(found): { file = found }
+                    Err(second): {
+                        const missed = failedToOpen(&call, name)
+                        warnAbout(&call, missed, code)
+                        const lost = failedToOpen(&call, other)
+                        warnAbout(&call, lost, second)
+                        return call.Leave(failed)
+                    }
+                }
+                used = other.Copy()
+            }
+        }
+        if showsOutput {
+            discard kernel.Duplicate(file, 1)
+            if file != 1 { discard kernel.Close(file) }
+        }
+        var text = kernel.FromText("ignoring input and " if noInput else "")
+        text.AddText("appending output to ")
+        text.Add(call.Quoted(used))
+        call.Warn(text)
+    }
+    if showsErrors {
+        if !showsOutput {
+            call.WarnText("ignoring input and redirecting stderr to stdout" if noInput else "redirecting stderr to stdout")
+        }
+        // What goes wrong from here on still belongs on the terminal.
+        const kept = kernel.Aside(2) else { 2 }
+        call.Err = kept
+        discard kernel.Duplicate(1, 2)
+    }
+    discard kernel.SetSignal(kernel.HangUp, kernel.IgnoreSignal)
+    start(&call, opening.Words.Names, kernel.Environment(), "failed to run command ")
+}
+
+fn failedToOpen(&call base.Call, name kernel.Block) kernel.Block {
+    var text = kernel.FromText("failed to open ")
+    text.Add(call.Quoted(name))
+    text
+}
+
+fn isOpen(file i32) bool {
+    match kernel.FlagsOf(file) {
+        Ok(_): true
+        Err(_): false
+    }
+}

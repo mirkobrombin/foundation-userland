@@ -444,8 +444,8 @@ methods Lister {
         for place in 0..len(files.Order) {
             const item = files.Items[files.Order[place]]
             var line = out.Total + u64.From(len(out.Held))
-            if self.Dired { out.Held.AddText("  ") }
             colors.AddNormal(&out.Held)
+            if self.Dired { out.Held.AddText("  ") }
             self.addFront(files, &out, item, widths, true)
             addMode(&out.Held, item, files.AnyMark)
             out.Held.Push(32)

@@ -1,0 +1,121 @@
+package userland.core
+
+import userland.base
+import userland.kernel
+
+const echoHelp String = " [-neE] [WORD]...\n   or: echo --help | --version\nPrints each WORD with a space between them and a new line at the end.\n\n  -n             print no new line at the end\n  -e             read what stands behind a \\ in the list below\n  -E             print every \\ as it is, as usual\n      --help     show this help\n      --version  show the version\n\nWith -e:\n\n  \\\\      a \\\n  \\a      a bell\n  \\b      one place back\n  \\c      print nothing more\n  \\e      the escape character\n  \\f      a new page\n  \\n      a new line\n  \\r      the start of the line\n  \\t      a tabulator\n  \\v      a tabulator downwards\n  \\0NNN   the byte with this number, up to three digits in base 8\n  \\xHH    the byte with this number, up to two digits in base 16\n"
+
+// Prints its words.
+fn Echo(&call base.Call, words [String]) i32 {
+    const strict = kernel.HasVariable("POSIXLY_CORRECT")
+    if !strict && len(words) == 1 {
+        if words[0] == "--help" return call.Help(echoHelp, "", 1)
+        if words[0] == "--version" return call.SayVersion(1)
+    }
+    var ends = true
+    var escapes = strict
+    var at usize = 0
+    if !strict || len(words) > 0 && words[0] == "-n" {
+        while at < len(words) {
+            const word = kernel.FromText(words[at])
+            if len(word) < 2 || word[0] != 45 { break }
+            var known = true
+            for index in 1..len(word) {
+                if word[index] != 110 && word[index] != 101 && word[index] != 69 { known = false }
+            }
+            if !known { break }
+            for index in 1..len(word) {
+                if word[index] == 110 { ends = false }
+                if word[index] == 101 { escapes = true }
+                if word[index] == 69 { escapes = strict }
+            }
+            at += 1
+        }
+    }
+    var out = kernel.New()
+    const first = at
+    while at < len(words) {
+        if at > first { out.Push(32) }
+        if escapes {
+            if addEchoed(&out, kernel.FromText(words[at])) return call.Say(out, 1)
+        } else {
+            out.AddText(words[at])
+        }
+        at += 1
+    }
+    if ends { out.Push(10) }
+    call.Say(out, 1)
+}
+
+// The byte that a letter stands for behind a backslash, or 0.
+fn escapeByte(letter u8) u8 {
+    match letter {
+        97: 7
+        98: 8
+        101: 27
+        102: 12
+        110: 10
+        114: 13
+        116: 9
+        118: 11
+        92: 92
+        _: 0
+    }
+}
+
+fn isOctal(byte u8) bool { byte >= 48 && byte <= 55 }
+
+// Adds a word whose backslashes have a meaning. It is true when nothing more is to be printed.
+fn addEchoed(&out kernel.Block, word kernel.Block) bool {
+    var at usize = 0
+    const end = len(word)
+    while at < end {
+        const next = kernel.Find(word, at, end, 92)
+        out.AddPart(word, at, next)
+        at = next
+        if at == end { break }
+        if at + 1 == end {
+            out.Push(92)
+            break
+        }
+        const letter = word[at + 1]
+        at += 2
+        if letter == 99 return true
+        const plain = escapeByte(letter)
+        if plain != 0 {
+            out.Push(plain)
+            continue
+        }
+        if letter == 120 && at < end && hexadecimal(word[at]) < 16 {
+            var value = hexadecimal(word[at])
+            at += 1
+            if at < end && hexadecimal(word[at]) < 16 {
+                value = value * 16 + hexadecimal(word[at])
+                at += 1
+            }
+            out.Push(value)
+            continue
+        }
+        if isOctal(letter) {
+            // A zero may stand before the three digits.
+            var value u32 = u32.From(letter - 48)
+            const most usize = 3 if letter == 48 else 2
+            var taken usize = 0
+            while taken < most && at < end && isOctal(word[at]) {
+                value = value * 8 + u32.From(word[at] - 48)
+                at += 1
+                taken += 1
+            }
+            out.Push(lowerByte(value))
+            continue
+        }
+        out.Push(92)
+        out.Push(letter)
+    }
+    false
+}
+
+fn lowerByte(value u32) u8 {
+    const byte = u8.From(value & 255) else { return 0 }
+    byte
+}

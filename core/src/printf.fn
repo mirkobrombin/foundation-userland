@@ -1,0 +1,552 @@
+package userland.core
+
+import std.array
+import userland.base
+import userland.kernel
+import userland.numbers
+
+const printfHelp String = " FORMAT [WORD]...\n   or: printf OPTION\nPrints each WORD in the way that FORMAT says, which works like that of the C function printf.\n\nIn FORMAT these stand for one byte or character:\n\n  \\\"      a quote                      \\n      a new line\n  \\\\      a \\                          \\r      the start of the line\n  \\a      a bell                       \\t      a tabulator\n  \\b      one place back               \\v      a tabulator downwards\n  \\c      print nothing more           \\NNN    the byte with this number in base 8\n  \\e      the escape character         \\xHH    the byte with this number in base 16\n  \\f      a new page\n  \\uHHHH  \\UHHHHHHHH                   the Unicode character with this number\n\n  %%      a %\n  %b      WORD with its backslashes read as above, where a number in base 8 looks like \\0NNN\n  %q      WORD in quotes when a shell needs them\n\nAnd so do all of %d %i %o %u %x %X %f %F %e %E %g %G %a %A %c %s with their signs, width and precision, which\ncan be * to take a WORD. %N$ takes the WORD number N. FORMAT is used again while words are left.\n\n      --help     show this help\n      --version  show the version\n"
+
+// A whole number as the C library reads it, in base 10, 8, 16 or 2.
+struct wholeWord {
+    value u64
+    minus bool
+    // It does not fit in 64 bits.
+    large bool
+    // Where it ends. It is 0 when there is no number.
+    end usize
+}
+
+fn wholeOf(word kernel.Block) wholeWord {
+    var found = wholeWord { value = 0 minus = false large = false end = 0 }
+    var at usize = 0
+    while at < len(word) && (word[at] == 32 || word[at] >= 9 && word[at] <= 13) { at += 1 }
+    if at < len(word) && (word[at] == 45 || word[at] == 43) {
+        found.minus = word[at] == 45
+        at += 1
+    }
+    var unit u64 = 10
+    if at < len(word) && word[at] == 48 {
+        unit = 8
+        const letter = upper(word[at + 1]) if at + 1 < len(word) else 0
+        if letter == 88 && at + 2 < len(word) && hexadecimal(word[at + 2]) < 16 {
+            unit = 16
+            at += 2
+        }
+        if letter == 66 && at + 2 < len(word) && (word[at + 2] == 48 || word[at + 2] == 49) {
+            unit = 2
+            at += 2
+        }
+    }
+    while at < len(word) {
+        const digit = u64.From(hexadecimal(word[at]))
+        if digit >= unit { break }
+        if found.value > (0xffffffffffffffff - digit) / unit { found.large = true }
+        if !found.large { found.value = found.value * unit + digit }
+        at += 1
+        found.end = at
+    }
+    if found.large { found.value = 0xffffffffffffffff }
+    found
+}
+
+const fine i32 = 0
+const noValue i32 = 1
+const unread i32 = 2
+const outOfRange i32 = 3
+
+// Prints with a format and the words it takes.
+struct printer {
+    words array.Array<kernel.Block>
+    // The first word of this turn, the next one, and the one behind the last that was used.
+    start usize
+    next usize
+    used usize
+    out base.Writer
+    signs kernel.Signs
+    failed bool
+    // Nothing more is to be printed.
+    over bool
+
+    // Finds the word that a directive asks for: by its number, or the next one.
+    fn take(&self, number usize) Option<kernel.Block> {
+        var place = self.next
+        if number > 0 { place = self.start + number - 1 } else { self.next += 1 }
+        if place + 1 > self.used { self.used = place + 1 }
+        if place >= len(self.words) return .None
+        .Some($self.words[place].Copy())
+    }
+
+    fn warn(&self, &call base.Call, text kernel.Block) void {
+        self.out.Flush()
+        call.Warn(text)
+    }
+
+    // Prints a message after which nothing goes on.
+    fn stop(&self, &call base.Call, text kernel.Block) void {
+        self.warn(&call, text)
+        self.failed = true
+        self.over = true
+    }
+
+    // Tells what is wrong with a number. The printing goes on.
+    fn judge(&self, &call base.Call, word kernel.Block, state i32) void {
+        if state == fine return
+        self.failed = true
+        var text = call.Word(word)
+        text.AddText(
+            ": expected a numeric value" if state == noValue else
+            (": Numerical result out of range" if state == outOfRange else ": value not completely converted")
+        )
+        self.warn(&call, text)
+    }
+
+    // The number of a letter behind a quote, or below zero for another word.
+    fn letter(&self, &call base.Call, word kernel.Block) i64 {
+        if len(word) < 2 || word[0] != 39 && word[0] != 34 return -1
+        var size usize = 1
+        var code = i64.From(word[1])
+        if call.IsWide() && word[1] > 127 {
+            const rune = kernel.Decode(word, 1, len(word))
+            if rune.Size > 0 {
+                size = rune.Size
+                code = i64.From(rune.Code)
+            }
+        }
+        if size + 1 < len(word) {
+            var text = kernel.FromText("warning: ")
+            text.AddPart(word, size + 1, len(word))
+            text.AddText(": character(s) following character constant have been ignored")
+            self.warn(&call, text)
+        }
+        code
+    }
+
+    // A number for %d, as its size and its sign. Without a sign, numbers below zero turn around.
+    fn whole(&self, &call base.Call, number usize, hasSign bool) wholeWord {
+        const nothing = wholeWord { value = 0 minus = false large = false end = 0 }
+        const word = self.take(number) else { return nothing }
+        const code = self.letter(&call, word)
+        if code >= 0 return wholeWord { value = u64OfWide(code) minus = false large = false end = 0 }
+        var found = wholeOf(word)
+        var far = found.large
+        if hasSign {
+            const most u64 = 0x8000000000000000 if found.minus else 0x7fffffffffffffff
+            if found.value > most {
+                found.value = most
+                far = true
+            }
+        } else {
+            if found.minus && !far && found.value > 0 { found.value = 0xffffffffffffffff - found.value + 1 }
+            found.minus = false
+        }
+        var state = fine
+        if found.end < len(word) { state = unread }
+        if found.end == 0 { state = noValue }
+        if far { state = outOfRange }
+        self.judge(&call, word, state)
+        found
+    }
+
+    fn real(&self, &call base.Call, number usize) numbers.Real {
+        const word = self.take(number) else { return numbers.RealOf(0) }
+        const code = self.letter(&call, word)
+        if code >= 0 return numbers.RealOf(u64OfWide(code))
+        const read = numbers.ReadNumber(word, 0)
+        var state = fine
+        if read.End < len(word) { state = unread }
+        if read.End == 0 { state = noValue }
+        if read.Far { state = outOfRange }
+        self.judge(&call, word, state)
+        read.Value.Copy()
+    }
+
+    // Reads `*` or `*N$` for a width or a precision. The result is below the range of C when it is wrong.
+    fn star(&self, &call base.Call, format kernel.Block, &at usize, width bool) i64 {
+        at += 1
+        const named = numberBefore(format, at)
+        const number = named.value
+        at = named.end
+        const before = self.next
+        const place = self.start + number - 1 if number > 0 else before
+        const found = self.whole(&call, number, true)
+        // A precision below zero is as good as none, whatever its size.
+        if found.value > 0x7fffffff && (width || !found.minus) {
+            var text = kernel.FromText("invalid ")
+            text.AddText("field width" if width else "precision")
+            text.AddText(": ")
+            text.Add(call.Word(self.words[place]))
+            self.stop(&call, text)
+            return 0
+        }
+        const size = wideOf(found.value if found.value <= 0x7fffffff else 1)
+        0 - size if found.minus else size
+    }
+
+    // Prints the format once.
+    fn run(&self, &call base.Call, format kernel.Block) void {
+        var at usize = 0
+        const end = len(format)
+        while at < end && !self.over && self.out.Failed == 0 {
+            const byte = format[at]
+            if byte == 92 {
+                at = self.escape(&call, format, at, false)
+                continue
+            }
+            if byte != 37 {
+                self.out.Held.Push(byte)
+                at += 1
+                continue
+            }
+            if at + 1 < end && format[at + 1] == 37 {
+                self.out.Held.Push(37)
+                at += 2
+                continue
+            }
+            at = self.directive(&call, format, at)
+            self.out.Pass()
+        }
+    }
+
+    // Prints one directive and returns the place behind it.
+    fn directive(&self, &call base.Call, format kernel.Block, from usize) usize {
+        const end = len(format)
+        var at = from + 1
+        const named = numberBefore(format, at)
+        const number = named.value
+        at = named.end
+        if at < end && (format[at] == 98 || format[at] == 113) {
+            const word = self.take(number)
+            if format[at] == 98 {
+                match word {
+                    Some(text): {
+                        var place usize = 0
+                        while place < len(text) && !self.over {
+                            if text[place] == 92 { place = self.escape(&call, text, place, true) } else {
+                                self.out.Held.Push(text[place])
+                                place += 1
+                            }
+                        }
+                    }
+                    None: {}
+                }
+            } else {
+                match word {
+                    Some(text): { discard call.AddStyled(&self.out.Held, text, 0, len(text), base.ShellEscape, kernel.New(), false) }
+                    None: {}
+                }
+            }
+            return at + 1
+        }
+        var shape = numbers.Shape { Signs = kernel.PlainSigns() }
+        var flags = true
+        // The conversions that a sign rules out.
+        var ruled = kernel.New()
+        while flags && at < end {
+            match format[at] {
+                45: { shape.Left = true }
+                43: { shape.Plus = true }
+                32: { shape.Space = true }
+                35: {
+                    shape.Whole = true
+                    ruled.AddText("cdisu")
+                }
+                48: {
+                    shape.Zeros = true
+                    ruled.AddText("cs")
+                }
+                39: {
+                    shape.Grouped = true
+                    ruled.AddText("aAceEosxX")
+                }
+                73: { ruled.AddText("aAceEosxX") }
+                _: { flags = false }
+            }
+            if flags { at += 1 }
+        }
+        if at < end && format[at] == 42 {
+            const width = self.star(&call, format, &at, true)
+            if self.over return end
+            if width < 0 { shape.Left = true }
+            shape.Width = countOf(width if width >= 0 else 0 - width)
+        } else {
+            while at < end && isDigit(format[at]) {
+                shape.Width = grown(shape.Width, format[at])
+                at += 1
+            }
+        }
+        if at < end && format[at] == 46 {
+            ruled.Push(99)
+            at += 1
+            shape.HasPrecision = true
+            if at < end && format[at] == 42 {
+                const precision = self.star(&call, format, &at, false)
+                if self.over return end
+                // Below zero it is as if there was none.
+                if precision < 0 { shape.HasPrecision = false } else { shape.Precision = countOf(precision) }
+            } else {
+                while at < end && isDigit(format[at]) {
+                    shape.Precision = grown(shape.Precision, format[at])
+                    at += 1
+                }
+            }
+        }
+        while at < end && kernel.Find(kernel.FromText("lLhjtz"), 0, 6, format[at]) < 6 { at += 1 }
+        const kind = format[at] if at < end else 0
+        const all = kernel.FromText("diouxXfFeEgGaAcs")
+        if kind == 0 || kernel.Find(all, 0, len(all), kind) == len(all) || kernel.Find(ruled, 0, len(ruled), kind) < len(ruled) {
+            var text = format.Part(from, at + 1 if at < end else end)
+            text.AddText(": invalid conversion specification")
+            self.stop(&call, text)
+            return end
+        }
+        // The C library gives up on a number that it cannot count.
+        if shape.Width >= 0x7fffffff || shape.Precision >= 0x7fffffff {
+            self.stop(&call, kernel.FromText("write error"))
+            return end
+        }
+        self.convert(&call, kind, number, $shape)
+        at + 1
+    }
+
+    fn convert(&self, &call base.Call, kind u8, number usize, $given numbers.Shape) void {
+        var shape = $given
+        if kind == 115 || kind == 99 {
+            const word = self.take(number)
+            var text = kernel.New()
+            match word {
+                Some(found): { text = found.Copy() }
+                None: {}
+            }
+            if kind == 99 {
+                // A word without a letter gives the zero at its end.
+                if text.IsEmpty() { text.Push(0) }
+                text.Truncate(1)
+            }
+            if shape.HasPrecision { text.Truncate(shape.Precision) }
+            numbers.AddPlaced(&self.out.Held, kernel.New(), text, shape, false)
+            return
+        }
+        shape.Signs = self.signs.Copy()
+        const small = kind if kind >= 97 else kind + 32
+        if kernel.Find(kernel.FromText("aefg"), 0, 4, small) < 4 {
+            const value = self.real(&call, number)
+            numbers.AddReal(&self.out.Held, value, kind, shape)
+            return
+        }
+        const hasSign = kind == 100 || kind == 105
+        const found = self.whole(&call, number, hasSign)
+        var digits = kernel.New()
+        if found.value > 0 || !shape.HasPrecision || shape.Precision > 0 {
+            match kind {
+                111: { addBased(&digits, found.value, 3, 87) }
+                120: { addBased(&digits, found.value, 4, 87) }
+                88: { addBased(&digits, found.value, 4, 55) }
+                _: { digits.AddNumber(found.value, 1) }
+            }
+        }
+        var body = kernel.New()
+        if shape.HasPrecision && shape.Precision > len(digits) { numbers.AddMany(&body, 48, shape.Precision - len(digits)) }
+        body.Add(digits)
+        if kind == 111 && shape.Whole && (body.IsEmpty() || body[0] != 48) {
+            var longer = kernel.FromText("0")
+            longer.Add(body)
+            body = longer.Copy()
+        }
+        if shape.Grouped {
+            var grouped = kernel.New()
+            numbers.AddGrouped(&grouped, body, self.signs)
+            body = grouped.Copy()
+        }
+        var sign = kernel.New()
+        if hasSign {
+            if found.minus && found.value > 0 { sign.Push(45) } else {
+                if shape.Plus { sign.Push(43) } else { if shape.Space { sign.Push(32) } }
+            }
+        }
+        if shape.Whole && small == 120 && found.value > 0 { sign.AddText("0x" if kind == 120 else "0X") }
+        numbers.AddPlaced(&self.out.Held, sign, body, shape, shape.Zeros && !shape.HasPrecision)
+    }
+
+    // Prints what a backslash stands for and returns the place behind it. In a word for %b a zero may stand
+    // before the three digits of a byte.
+    fn escape(&self, &call base.Call, text kernel.Block, from usize, zero bool) usize {
+        const end = len(text)
+        var at = from + 1
+        if at == end {
+            self.out.Held.Push(92)
+            return at
+        }
+        const letter = text[at]
+        if letter == 120 {
+            at += 1
+            var value u8 = 0
+            var count usize = 0
+            while count < 2 && at < end && hexadecimal(text[at]) < 16 {
+                value = value * 16 + hexadecimal(text[at])
+                at += 1
+                count += 1
+            }
+            if count == 0 { self.stop(&call, kernel.FromText("missing hexadecimal number in escape")) } else {
+                self.out.Held.Push(value)
+            }
+            return at
+        }
+        if isOctal(letter) {
+            var value u32 = 0
+            var count usize = 0
+            if zero && letter == 48 { at += 1 }
+            while count < 3 && at < end && isOctal(text[at]) {
+                value = value * 8 + u32.From(text[at] - 48)
+                at += 1
+                count += 1
+            }
+            self.out.Held.Push(lowerByte(value))
+            return at
+        }
+        at += 1
+        if letter == 99 {
+            // This also forgets what went wrong before.
+            self.over = true
+            self.failed = false
+            return end
+        }
+        if letter == 34 {
+            self.out.Held.Push(34)
+            return at
+        }
+        const plain = escapeByte(letter)
+        if plain != 0 {
+            self.out.Held.Push(plain)
+            return at
+        }
+        if letter == 117 || letter == 85 {
+            var code u64 = 0
+            const most usize = 4 if letter == 117 else 8
+            for count in 0..most {
+                if at == end || hexadecimal(text[at]) >= 16 {
+                    self.stop(&call, kernel.FromText("missing hexadecimal number in escape"))
+                    return end
+                }
+                code = code * 16 + u64.From(hexadecimal(text[at]))
+                at += 1
+            }
+            if code >= 0xd800 && code <= 0xdfff {
+                var line = kernel.FromText("invalid universal character name ")
+                line.AddPart(text, from, from + 2)
+                var digits = kernel.New()
+                addBased(&digits, code, 4, 87)
+                numbers.AddMany(&line, 48, most - len(digits))
+                line.Add(digits)
+                self.stop(&call, line)
+                return end
+            }
+            self.addCode(&call, code)
+            return at
+        }
+        self.out.Held.Push(92)
+        self.out.Held.Push(letter)
+        at
+    }
+
+    fn addCode(&self, &call base.Call, code u64) void {
+        if code < 128 || call.IsWide() && code <= 0x10ffff {
+            const rune = u32.From(code) else { return }
+            kernel.AddRune(&self.out.Held, rune)
+            return
+        }
+        // The language has no such character, so its number is shown.
+        var digits = kernel.New()
+        addBased(&digits, code, 4, 55)
+        const width usize = 4 if code < 0x10000 else 8
+        self.out.Held.AddText("\\u" if width == 4 else "\\U")
+        numbers.AddMany(&self.out.Held, 48, width - len(digits))
+        self.out.Held.Add(digits)
+    }
+}
+
+// The number of a word, and where the text goes on.
+struct wordNumber {
+    value usize
+    end usize
+}
+
+// Reads digits and a dollar sign. The value is 0, and the place stays, when they are not there.
+fn numberBefore(format kernel.Block, from usize) wordNumber {
+    var stop = from
+    var value usize = 0
+    while stop < len(format) && isDigit(format[stop]) {
+        value = grown(value, format[stop])
+        stop += 1
+    }
+    if value == 0 || stop == len(format) || format[stop] != 36 return wordNumber { value = 0 end = from }
+    wordNumber { value = value end = stop + 1 }
+}
+
+// Adds a number in base 8 or 16. `letter` is what a digit above nine starts from.
+fn addBased(&out kernel.Block, value u64, bits u64, letter u8) void {
+    var digits [22]u8 = [0; 22]
+    var at usize = 22
+    var left = value
+    const one u64 = 1
+    const mask = (one << bits) - 1
+    while at == 22 || left > 0 {
+        at -= 1
+        const digit = digitByte(left & mask)
+        digits[at] = 48 + digit if digit < 10 else letter + digit
+        left = left >> bits
+    }
+    while at < 22 {
+        out.Push(digits[at])
+        at += 1
+    }
+}
+
+fn u64OfWide(value i64) u64 {
+    const number = u64.From(value) else { return 0 }
+    number
+}
+
+fn wideOf(value u64) i64 {
+    const number = i64.From(value) else { return 0 }
+    number
+}
+
+fn countOf(value i64) usize {
+    const number = usize.From(value) else { return 0 }
+    number
+}
+
+// Prints words in the way that a format says.
+fn Printf(&call base.Call, words [String]) i32 {
+    if len(words) == 1 {
+        if words[0] == "--help" return call.Help(printfHelp, "", 1)
+        if words[0] == "--version" return call.SayVersion(1)
+    }
+    const from usize = 1 if len(words) > 0 && words[0] == "--" else 0
+    if from == len(words) {
+        base.MissingWord(&call)
+        return 1
+    }
+    const format = kernel.FromText(words[from])
+    var print = printer {
+        words = wordsFrom(words, from + 1) start = 0 next = 0 used = 0 out = base.NewWriter(call.Out)
+        signs = kernel.NumberSigns() failed = false over = false
+    }
+    var again = true
+    while again {
+        const before = print.used
+        print.run(&call, format)
+        const took = print.used > before
+        again = took && print.used < len(print.words) && !print.over && print.out.Failed == 0
+        print.start = print.used
+        print.next = print.used
+        if !took && !print.over && before == 0 && len(print.words) > 0 {
+            var text = kernel.FromText("warning: ignoring excess arguments, starting with ")
+            text.Add(call.Word(print.words[0]))
+            print.warn(&call, text)
+        }
+    }
+    const code = base.Ended(&call, &print.out)
+    1 if print.failed || code != 0 else 0
+}
