@@ -3,6 +3,8 @@
 import os
 import subprocess
 
+import group
+
 PIECES = [
     b"a", b"word", b" ", b"  ", b"\t", b"\n", b"\n\n", b"\n\n\n", b"\r", b"\r\n", b"\x00", b"\x01", b"\x0b",
     b"\x0c", b"\x1b", b"\x7f", b"\x80", b"\xa0", b"\xff", b"\xc3", b"\xe2\x82", b"\xf0\x9f", b"\xed\xa0\x80",
@@ -47,10 +49,10 @@ def show_part(part, one, two):
 def both(sets, folder, environment, name, words, language, given=None, show=True):
     seen = []
     for programs in sets:
-        done = subprocess.run(
+        done = group.run(
             [name] + words, executable=os.path.join(programs, name), cwd=folder,
-            env=environment(programs, language), input=given if given is not None else b"",
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60,
+            env=environment(programs, language), given=given if given is not None else b"",
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )
         seen.append((done.returncode, done.stdout, done.stderr))
     if seen[0] == seen[1]:

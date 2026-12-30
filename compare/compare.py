@@ -21,6 +21,7 @@ import sys
 import tempfile
 import threading
 
+import group
 import randomly
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -78,14 +79,13 @@ def clean(folder):
 def run(programs, folder, line, language, together):
     # Some lines wait for ever, such as those that read a pipe without another end.
     try:
-        done = subprocess.run(
+        done = group.run(
             ["bash", "-c", "umask 022; " + line],
+            limit=10,
             cwd=folder,
             env=environment(programs, language),
-            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT if together else subprocess.PIPE,
-            timeout=10,
         )
     except subprocess.TimeoutExpired:
         return "never ends", b"", b""
