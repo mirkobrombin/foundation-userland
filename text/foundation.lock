@@ -3,7 +3,7 @@ root userland.text 0.1.0
 target linux
 package userland.base 0.1.0 sha256:987177b9680eedc5facf84f69be177b2e42a32497f6e3dcd9762dc8d5f5fd0b8 path ../base
 package userland.kernel 0.1.0 sha256:71e936270862a501357bf7e27841da371767c7864f1f977cfcd7aa4a65a261ad path ../kernel
-package userland.regex 0.1.0 sha256:75490f7786ac68397645f78104e5056573709b51a819bad3b1f802e12b67e455 path ../regex
+package userland.regex 0.1.0 sha256:43a63edbfe34c8d2e672ce6dff1b106c3dd7a75cbd6f8cca3cde87b10d24293d path ../regex
 edge userland.base userland.kernel
 edge userland.regex userland.kernel
 edge userland.text userland.base

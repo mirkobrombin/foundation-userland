@@ -161,7 +161,12 @@ methods Regex {
                 checkPlace: { good = placeHolds(one.what, self.sideBefore(text, start, at), self.sideAfter(text, at, end)) }
                 saveHere: { self.trail.save(one.what, at) }
                 markLoop: { self.trail.save(self.groups * 2 + one.what, at) }
-                checkLoop: { good = self.trail.saves[self.groups * 2 + one.what] != at }
+                checkLoop: {
+                    if self.trail.saves[self.groups * 2 + one.what] == at {
+                        place = one.other
+                        continue
+                    }
+                }
                 takeAgain: {
                     const size = self.sameAgain(text, at, end, one.what)
                     good = size != nowhere

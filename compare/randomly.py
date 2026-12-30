@@ -282,7 +282,8 @@ def pattern(source, extended, depth=0, repeated=False):
             line = "^" + line
         if source.random() < 0.15:
             line += "$"
-        if source.random() < 0.08 and mark + "(" in line:
+        if source.random() < 0.08 and mark + "(" in line and "{" not in line and mark + "+" not in line:
+            # GNU does not ask for the last repetition of these, but for one at a fixed place.
             line += "\\1"
     return line
 

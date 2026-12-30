@@ -47,6 +47,9 @@ differs is a bug.
   are found only after trying a shorter one. This `grep` shows them.
 - With `-x` and `-w` together, GNU counts the end of the line as a part of the match, so `-o` prints an
   empty line after each. This `grep` does not.
+- When a group repeats a counted number of times, `\1` stands for its last repetition here. GNU looks only at
+  the last one that the count allows, so `^(ab|x?){0,3}F\1$` matches neither `F` nor `abFab` there. After `+`
+  it does not see a last repetition that is empty.
 - `\B{2}` and other repetitions of `\B` count as one `\B`.
 - A range that starts or ends with a name, such as `[[.a.]-c]`, follows the order of the language like
   `[a-c]`. GNU takes other characters into it, or refuses it, in languages with an order of their own.

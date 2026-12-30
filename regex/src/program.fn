@@ -135,7 +135,8 @@ methods program {
             const loop = self.loops
             if empty {
                 self.loops += 1
-                back = self.add(step { op = checkLoop what = loop next = again })
+                // A turn that took nothing is the last one.
+                back = self.add(step { op = checkLoop what = loop next = again other = after })
             }
             var body = self.build(nodes, node.A, back, saves)
             if empty { body = self.add(step { op = markLoop what = loop next = body }) }

@@ -394,7 +394,7 @@ methods seeker {
                     break
                 }
             } else {
-                if place < limit { self.take(&out, &pattern, name, from, to) }
+                if place < limit { self.take(&out, &pattern, name, from, to, false) }
             }
             at = to
         }
@@ -425,13 +425,17 @@ methods seeker {
         var at = from
         while at < to && !self.sheet.done && self.sheet.selected < self.rules.most {
             const end = kernel.Find(self.sheet.text, at, to, self.rules.end) + 1
-            self.take(&out, &pattern, name, at, end)
+            self.take(&out, &pattern, name, at, end, at > from)
             at = end
         }
         at
     }
 
-    fn take(&self, &out base.Writer, &pattern regex.Regex, name kernel.Block, from usize, to usize) void {
+    // Counts a selected line and writes it with those around it. With `follows` the line before it was selected
+    // too, so nothing comes between them, also when that one was no text.
+    fn take(
+        &self, &out base.Writer, &pattern regex.Regex, name kernel.Block, from usize, to usize, follows bool
+    ) void {
         self.sheet.selected += 1
         if self.isPlain && !self.sheet.zeros {
             if !self.sheet.clean && self.isOdd(from, to) return
@@ -450,6 +454,11 @@ methods seeker {
             self.sheet.odd = true
             // With a number of lines, the rest of them is still looked for.
             if self.rules.most == noLimit { self.sheet.done = true }
+            return
+        }
+        if follows {
+            self.line(&out, &pattern, name, from, to, 58)
+            self.sheet.pending = self.rules.after
             return
         }
         self.around(&out, &pattern, name, from)
