@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, arm64]
+    branches: [main, "try/**"]
   pull_request:
 
 permissions:
@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: mirkobrombin/setup-foundation@41a4b0f9cfa5f86025f9b584877daeb69867261b
         with:
-          foundation-version: "1.7.7"
+          foundation-version: "1.7.8"
       - name: Check the format
         run: |
           for package in kernel base core numbers regex text programs/*; do

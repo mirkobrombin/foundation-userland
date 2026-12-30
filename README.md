@@ -8,7 +8,7 @@
 
 ## Build
 
-On Linux x86-64 or ARM64, with the [Foundation SDK](https://lang.foundation/getting-started/) 1.7.7:
+On Linux x86-64 or ARM64, with the [Foundation SDK](https://lang.foundation/getting-started/) 1.7.8:
 
 ```sh
 git clone https://github.com/mirkobrombin/foundation-userland
