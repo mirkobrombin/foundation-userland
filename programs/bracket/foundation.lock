@@ -3,7 +3,7 @@ root userland.program.bracket 0.1.0
 target linux
 package userland.base 0.1.0 sha256:65a6f0ebcddb8e6454b993fd4845301324d4997271dee215e6abd9c39ab0bfd4 path ../../base
 package userland.core 0.1.0 sha256:979c75a5d3e648ad1a1f797d6b81f24cc27a2f3738aeaf9fbcdc1d1e6bb04671 path ../../core
-package userland.kernel 0.1.0 sha256:4811288232a2c0d605948028083ec2b40d2fd23e42bcc883512b0ddd3ba7e42c path ../../kernel
+package userland.kernel 0.1.0 sha256:59179f0a4ec98bfcc737b1e7bafa2ed85145a8a50e721e612982da848b01c7f8 path ../../kernel
 package userland.numbers 0.1.0 sha256:c6687967bdfca8db4e054a66b117d2a5a7c7dbabbe0a62ad4dc0ed5a9eeff965 path ../../numbers
 package userland.regex 0.1.0 sha256:5eaaec41308b821a2550b70fb889593bf28b4c4246d768e19eda3b2938e44732 path ../../regex
 edge userland.base userland.kernel

@@ -109,7 +109,7 @@ numbers within a row only.
 
 | | GNU | Foundation | uutils |
 | --- | ---: | ---: | ---: |
-| start `echo some words` | 0.45 | 0.31 | 1.35 |
+| start `echo some words` | 0.58 | 0.41 | 1.75 |
 | start `printf %s %d\n a 12` | 0.46 | 0.32 | 1.42 |
 | start `pwd` | 0.42 | 0.30 | 1.28 |
 | start `basename /usr/bin/sort .c` | 0.41 | 0.29 | 1.25 |
@@ -131,8 +131,8 @@ numbers within a row only.
 | start `nice true` | 0.63 | 0.51 | 1.44 |
 | start `test -f /etc/passwd` | 0.38 | 0.28 | 1.17 |
 | start `[ 1 -lt 2 ]` | 0.38 | 0.28 | 1.14 |
-| start `expr 12 * 3` | 0.42 | 0.29 | 1.17 |
-| start `expr abc : a\(.*\)` | 0.45 | 0.40 | 1.29 |
+| start `expr 12 * 3` | 0.69 | 0.46 | 2.16 |
+| start `expr abc : a\(.*\)` | 0.69 | 0.63 | 2.30 |
 | start `comm` | 0.46 | 0.35 | 1.49 |
 | start `cut` | 0.70 | 0.61 | 2.61 |
 | start `fold` | 0.47 | 0.34 | 1.45 |
@@ -172,5 +172,14 @@ numbers within a row only.
 | start `printf '%g' 0.0001234` | 0.89 | 0.71 | 2.90 |
 | `printf '%-16.10g'` with 30000 words | 60 | 32 | 188 |
 | start `printf '%-16.10g' 1234567.891` | 0.88 | 0.57 | 2.47 |
+| start `seq 3` | 0.62 | 0.45 | 1.95 |
+| `seq 100000000` | 1557 | 266 | 1541 |
+| `seq 2 7 100000000` | 324 | 97 | 210 |
+| `seq 0 0.1 1000000` | 3797 | 66 | 2781 |
+| `seq -w 10000000` | 3574 | 66 | 137 |
+| `seq -f %.3f 1000000` | 369 | 8.94 | 254 |
+| `seq 1e-3 1e-3 3000` | 1038 | 21 | 789 |
+| `echo` with 100000 words | 22 | 22 | 36 |
+| `expr` with 100 digits | 0.58 | 0.38 | 1.64 |
 
 `yes` in uutils gives the same memory to the reader again and again, and here it is written each time, as in GNU.

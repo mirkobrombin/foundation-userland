@@ -16,7 +16,7 @@ struct Steps {
 const eachByte u64 = 0x0101010101010101
 
 // A word with the same byte in each of the lowest places.
-fn bytesOf(byte u64, size usize) u64 {
+fn bytesInWord(byte u64, size usize) u64 {
     if size == 0 return 0
     const spare u64 = 8 - u64.From(size)
     byte * eachByte >> spare * 8
@@ -57,14 +57,14 @@ methods Block {
         self.Reserve(count * size + 16)
         const digits = steps.end - steps.from
         const spare u64 = (8 - u64.From(digits)) * 8
-        const nines = bytesOf(0xf6, digits)
-        const ones = bytesOf(0x10, digits)
-        const low = bytesOf(0x0f, digits)
+        const nines = bytesInWord(0xf6, digits)
+        const ones = bytesInWord(0x10, digits)
+        const low = bytesInWord(0x0f, digits)
         var point u8 = 0
         for at in steps.from..steps.end { if line[at] < 48 || line[at] > 57 { point = line[at] } }
-        const shown = bytesOf(0x30, digits) & ~steps.point | steps.point & bytesOf(u64.From(point), digits)
+        const shown = bytesInWord(0x30, digits) & ~steps.point | steps.point & bytesInWord(u64.From(point), digits)
         const hidden = ~steps.point
-        const through = steps.point & bytesOf(9, digits)
+        const through = steps.point & bytesInWord(9, digits)
         const tail = size - steps.end
         var now = steps.now
         // SAFETY: bounds: there is room for all lines and for eight bytes more, and the line has eight bytes
