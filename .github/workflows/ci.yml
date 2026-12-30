@@ -30,15 +30,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: mirkobrombin/setup-foundation@b5c53478b1353a7138d07eb72bd785d2f309b5d3
         with:
-          foundation-version: "1.7.6"
+          foundation-version: "1.7.7"
       - name: Check the format
         run: |
-          for package in kernel base core regex text programs/*; do
+          for package in kernel base core numbers regex text programs/*; do
             foundationc format --check "$package"
           done
       - name: Test
         run: |
-          for package in kernel base core regex text; do
+          for package in kernel base core numbers regex text; do
             foundationc package resolve "$package"
             foundationc test "$package" --backend ${{ matrix.backend }}
           done
