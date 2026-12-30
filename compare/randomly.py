@@ -1,6 +1,7 @@
 """Made up files and options for compare.py."""
 
 import os
+import re
 import subprocess
 
 import group
@@ -322,3 +323,608 @@ def line_grep(source):
         names = source.sample(["a", "b", "d/c", "-", "none", "d"], source.choice((1, 1, 1, 2, 3)))
         parts.append(" ".join(["grep"] + words + names) + " <a; echo $?")
     return "; ".join(parts)
+
+
+def quoted(word):
+    return "'" + word.replace("'", "'\\''") + "'"
+
+
+def several(source, name, make, many=4):
+    """Several calls of one command. The shell has some of them itself, which are turned off."""
+    off = f"enable -n {name}; " if name in ("echo", "printf", "pwd", "test", "[") else ""
+    return off + "; ".join(f"{name} {make(source)}; echo \" $?\"" for _ in range(many)).replace("echo \" $?\"", "env echo \" $?\"")
+
+
+NUMBERS = ["0", "1", "-1", "+1", "2", "7", "10", "42", "-42", "007", "0x1f", "-0x10", "0b101", "1.5", "-1.5", ".5", "5.", "1e3", "1e-3",
+           "2.5e2", "9223372036854775807", "9223372036854775808", "-9223372036854775808", "-9223372036854775809",
+           "18446744073709551615", "18446744073709551616", "99999999999999999999999", "0x1p3", "0x.8", "inf", "-inf", "nan",
+           "", " 3", "3 ", "x", "3x", "'a", "\"b", "'\u00e9", "'ab", "'", "1e400", "1e-400", "0.1", "0.3", "123456.789", "2.5", "3.5",
+           "1e15", "1e16", "1e17", "1e21", "123456789012345678", "0.000012345", "1,5", "--", "-", "4.9e-324", "0x1.fffffffffffffp1023"]
+TEXTS = ["a", "ab c", "", "\u00e9", "it's", "a\\tb", "\\101", "\\0101", "\\x41", "\\cx", "$x", "~", "#a", "a\nb", "-n", "%", "\\\\", "\\u00e9",
+         "\\e[1m", "*", "=", "a=b", "\\q", "\\8", "\\400", "\t"]
+
+
+def made_format(source):
+    text = ""
+    for _ in range(source.randrange(1, 5)):
+        turn = source.random()
+        if turn < 0.25:
+            text += source.choice(TEXTS + ["%%", " ", ":", "\\n"])
+            continue
+        text += "%"
+        if source.random() < 0.05:
+            text += source.choice(("1$", "2$", "3$", "0$", "12$"))
+        kind = source.choice("ddiouxXfFeEgGaAcsbqs")
+        if source.random() < 0.03:
+            kind = source.choice("zkn%$ ")
+        if kind not in "bq" or source.random() < 0.05:
+            text += "".join(source.choice("-+ #0'") for _ in range(source.choice((0, 0, 1, 1, 2, 3))))
+            text += source.choice(("", "", "", "1", "5", "12", "30", "*", "*2$" if source.random() < 0.1 else ""))
+            text += source.choice(("", "", "", ".", ".0", ".1", ".3", ".10", ".25", ".*"))
+            text += source.choice(("", "", "", "", "", "l", "ll", "h", "hh", "j", "L", "z", "t"))
+        text += kind
+    return text + source.choice(("", "|", "\\n", "\\n"))
+
+
+def printf_words(source):
+    words = [made_format(source)]
+    for _ in range(source.randrange(0, 6)):
+        words.append(source.choice(NUMBERS) if source.random() < 0.7 else source.choice(TEXTS))
+    return " ".join(quoted(word) for word in words)
+
+
+def line_printf(source):
+    return several(source, "printf", printf_words)
+
+
+def line_echo(source):
+    def make(source):
+        words = [source.choice(("-e", "-n", "-E", "-ne", "-nE", "-ex", "--")) for _ in range(source.randrange(3))]
+        words += ["".join(source.choice(TEXTS) for _ in range(source.randrange(3))) for _ in range(source.randrange(4))]
+        return " ".join(quoted(word) for word in words)
+    return ("export POSIXLY_CORRECT=1; " if source.random() < 0.1 else "") + several(source, "echo", make)
+
+
+def decimal(source, small=False):
+    turn = source.random()
+    if turn < 0.55:
+        return str(source.randrange(-20, 30) if small else source.randrange(-200, 200))
+    if turn < 0.85:
+        return f"{source.uniform(-20, 20):.{source.randrange(4)}f}"
+    if turn < 0.9:
+        return source.choice(("1e1", "1e-1", "1.5e1", "0x1f", "+3", "007", " 4", ".5", "-.25", "2.", "1E0", "0x.8", "-0", "00", "1.50"))
+    if turn < 0.95:
+        return str(source.randrange(10 ** source.randrange(1, 25)))
+    return source.choice(("x", "", "nan", "1x", "0", "0.0"))
+
+
+def line_seq(source):
+    def make(source):
+        words = []
+        if source.random() < 0.25:
+            words.append("-w")
+        if source.random() < 0.2:
+            words += ["-s", source.choice((",", "", ", ", "\\n", "\n", "\u00e9"))]
+        if source.random() < 0.2:
+            words += ["-f", source.choice(("%g", "%.2f", "%05.1f", "%e", "%a", "x%gy%%", "%-8.3g|", "%+f", "%'.1f", "%.0f", "%#g", "%d", "%", "x",
+                                           "% g", "%Lg", "%10G", "%g%g"))]
+        count = source.choice((1, 2, 2, 3, 3, 3))
+        numbers = [decimal(source) for _ in range(count)]
+        if count == 3:
+            numbers[1] = decimal(source, True)
+        return " ".join(quoted(word) for word in words + numbers) + " 2>&1 | head -40"
+    return several(source, "seq", make)
+
+
+def line_factor(source):
+    def number(source):
+        turn = source.random()
+        if turn < 0.3:
+            return source.randrange(1000)
+        if turn < 0.6:
+            return source.randrange(1 << source.randrange(1, 65))
+        if turn < 0.75:
+            found = 1
+            while source.random() < 0.8 and found < 1 << 90:
+                found *= source.choice((2, 3, 5, 7, 11, 2039, 2053, 65537, 1000003, 4294967291, 4294967311))
+            return found
+        if turn < 0.9:
+            return source.choice((4294967291, 1000003, 65537, 998244353)) * source.choice((4294967291, 1000033, 2147483647)) + \
+                source.choice((0, 0, 0, 1, 2))
+        return source.choice(("x", "", "-3", "+7", " 8", "1.0", "0x3", "0009"))
+
+    def make(source):
+        words = ["-h"] if source.random() < 0.2 else []
+        return " ".join(quoted(str(word)) for word in words + [number(source) for _ in range(source.randrange(1, 9))])
+    many = " ".join(str(source.randrange(1 << source.randrange(1, 50))) for _ in range(source.choice((3, 30))))
+    return several(source, "factor", make, 3) + f"; echo '{many}' | factor"
+
+
+EXPRESSION = ["1", "2", "-3", "0", "", "a", "abc", "00", "-0", "10", "99999999999999999999", "-99999999999999999999", "\u00e9a", "1x", "+", "-", "*",
+              "/", "%", "+", "-", "*", "|", "&", "<", "<=", "=", "==", "!=", ">=", ">", ":", "(", ")", "match", "substr", "index", "length",
+              "a\\(b\\)c", ".*", "a", "[0-9]*", "\\(.\\)", "^a", "b$"]
+
+
+def line_expr(source):
+    def value(source, depth=0):
+        turn = source.random()
+        if depth > 2 or turn < 0.45:
+            return [source.choice(EXPRESSION[:14])]
+        if turn < 0.8:
+            return value(source, depth + 1) + [source.choice(EXPRESSION[14:31])] + value(source, depth + 1)
+        if turn < 0.9:
+            return ["("] + value(source, depth + 1) + [")"]
+        return source.choice((["length"], ["index", "abc"], ["substr", "abcdef", "2"], ["match", "abc"], ["+"])) + value(source, depth + 1)
+
+    def make(source):
+        words = value(source) if source.random() < 0.8 else [source.choice(EXPRESSION) for _ in range(source.randrange(6))]
+        return " ".join(quoted(word) for word in words)
+    return several(source, "expr", make, 6)
+
+
+TESTED = ["a", "", "1", "2", "-1", " 1", "x", "f", "d", "l", "none", "(", ")", "!", "-a", "-o", "=", "==", "!=", "<", ">", "-eq", "-ne", "-lt", "-ge",
+          "-nt", "-ot", "-ef", "-f", "-d", "-e", "-s", "-r", "-x", "-L", "-h", "-z", "-n", "-t", "-l", "-G", "-O", "-S", "-b"]
+
+
+def tested(source):
+    turn = source.random()
+    if turn < 0.5:
+        words = [source.choice(TESTED) for _ in range(source.randrange(6))]
+    else:
+        words = []
+        for _ in range(source.randrange(1, 4)):
+            if words:
+                words.append(source.choice(("-a", "-o")))
+            if source.random() < 0.2:
+                words.append("!")
+            words += source.choice((
+                [source.choice(TESTED[:11])], [source.choice(TESTED[28:]), source.choice(TESTED[:11])],
+                [source.choice(TESTED[:11]), source.choice(TESTED[16:28]), source.choice(TESTED[:11])],
+                ["(", source.choice(TESTED[:11]), ")"],
+            ))
+    return " ".join(quoted(word) for word in words)
+
+
+def line_test(source):
+    return "echo x >f; mkdir d; ln -s f l; touch -d @1000000000 x f; " + several(source, "test", tested, 8)
+
+
+def line_bracket(source):
+    return "echo x >f; mkdir d; ln -s f l; touch -d @1000000000 f; " + several(source, "[", lambda one: tested(one) + source.choice((" ]", " ]", " ]", "")), 6)
+
+
+PATHS = ["a", "b.c", "/", "//", "a/", "/a", "a//b", "//a", ".", "..", "", "a/b.c", ".c", "a b", "/a/b/", "///", "c.c.c"]
+
+
+def line_basename(source):
+    def make(source):
+        words = source.sample(["-a", "-z", "-s", "--multiple", "--suffix=.c"], source.choice((0, 0, 1, 2)))
+        words = [one for word in words for one in ([word, source.choice((".c", "c", "", "b.c"))] if word == "-s" else [word])]
+        return " ".join(quoted(word) for word in words + [source.choice(PATHS) for _ in range(source.randrange(4))]) + " | od -c"
+    return several(source, "basename", make, 6)
+
+
+def line_dirname(source):
+    def make(source):
+        words = ["-z"] if source.random() < 0.2 else []
+        return " ".join(quoted(word) for word in words + [source.choice(PATHS) for _ in range(source.randrange(4))]) + " | od -c"
+    return several(source, "dirname", make, 6)
+
+
+def line_env(source):
+    def make(source):
+        pieces = ["a", " ", "  ", "\\_", "\\t", "\\n", "\"", "'", "${V}", "${NO}", "\\$", "\\\\", "#", "\\#", "\\c", "b=1", "\\\"", "$", "\\q", "\u00e9", "-i ",
+                  "x", "y"]
+        text = "".join(source.choice(pieces) for _ in range(source.randrange(1, 9)))
+        return quoted("-Sprintf [%s] " + text) + source.choice(("", " z", " 'c d'"))
+    return "export V='v w'; " + several(source, "env", make, 5)
+
+
+TEXT = [b"a", b"b", b"ab", b"B", b"word", b" ", b" ", b"  ", b"\t", b",", b":", b"1", b"12", b"-3", b"\\", b"\\n", b".", b"\r", b"\x0b", b"\x08",
+        b"\x0c", "\u00e8".encode(), "\u20ac".encode(), "\u3042".encode(), "e\u0301".encode(), "\u2003".encode(), b"longer words here",
+        b"\\:", b"\\:\\:", b"\\:\\:\\:"]
+BROKEN = [b"\xff", b"\xc3", b"\0", b"\xed\xa0\x80", b"\x80"]
+
+
+def text(source, joint=None, order=False, large=True):
+    """Lines of words. They repeat often, since many commands look at lines that are equal."""
+    if source.random() < 0.05:
+        return b""
+    pieces = source.sample(TEXT, source.randrange(1, 9)) + (source.sample(BROKEN, 1) if source.random() < 0.15 else [])
+    made = []
+    for _ in range(source.choice((1, 3, 9, 25))):
+        if made and source.random() < 0.3:
+            made.append(source.choice(made[-2:]))
+            continue
+        some = [source.choice(pieces) for _ in range(source.randrange(6))]
+        made.append((source.choice((b"", b" ", b"\t")) if joint is None else joint).join(some))
+    if order:
+        made.sort()
+    whole = b"\n".join(made) + (b"\n" if source.random() < 0.85 else b"")
+    if large and source.random() < 0.04 and len(whole) > 2:
+        # More than what a program reads at once.
+        whole = whole * (300000 // len(whole) + 1)
+    return whole
+
+
+def maybe(source, chance, *words):
+    """Some words, or none at all. A word that is a list stands for one of its parts."""
+    if source.random() >= chance:
+        return []
+    return [str(source.choice(word)) if isinstance(word, (list, tuple, range)) else word for word in words]
+
+
+def on_text(source, sets, folder, environment, name, words, least=0, most=3, order=False, joint=None, large=True, code=None):
+    names = []
+    for index in range(source.randrange(least, most + 1)):
+        put(folder, f"f{index}", text(source, joint, order, large))
+        names.append(f"f{index}")
+    if names and least < 2 and source.random() < 0.1:
+        names[source.randrange(len(names))] = "-"
+    if names and source.random() < 0.03:
+        names[source.randrange(len(names))] = "none"
+    return both(sets, folder, environment, name, words + names, code or language(source), text(source, joint, order, large))
+
+
+COUNTS = ("0", "1", "2", "3", "7", "20", "100", "1K", "1b", "+2", "+0", "-1", "-2", "-9", "-1K", "70000", "x", "")
+
+
+def make_head(source, sets, folder, environment):
+    words = maybe(source, 0.8, ["-n", "-c", "-n", "-c", "--lines", "--bytes"], COUNTS) + maybe(source, 0.2, ["-q", "-v", "-z", "-qv"])
+    return on_text(source, sets, folder, environment, "head", words)
+
+
+def make_tail(source, sets, folder, environment):
+    words = maybe(source, 0.8, ["-n", "-c", "-n", "-c", "--lines", "--bytes"], COUNTS) + maybe(source, 0.2, ["-q", "-v", "-z", "-qv"])
+    return on_text(source, sets, folder, environment, "tail", words)
+
+
+def make_tac(source, sets, folder, environment):
+    words = maybe(source, 0.3, "-b")
+    if source.random() < 0.3:
+        # Patterns that can match in more than one way are in the written cases. GNU has no memory left for long texts.
+        words += maybe(source, 1, "-r", "-s", ["a", "[ab]", "[0-9]", "\\.", "b\\|,", " \\+", "ab*", "a\\?b", "\n", "[^a-z]"])
+    else:
+        words += maybe(source, 0.4, "-s", ["a", "ab", " ", "  ", "\t", ":", "aa", "", "\u00e8"])
+    return on_text(source, sets, folder, environment, "tac", words, large="-r" not in words and ("-s" not in words or words[-1] in ("a", ":", "\t")))
+
+
+PLACES = ("1", "2", "3", "1-", "2-", "-2", "-1", "2-3", "1,3", "3,1", "1-2,2-4", "5-,2", "4-9", "1 3", "0", "3-1", "", "-", "x", "1,,2", "2-2",
+          "99999999999", "1-99999999999999999999")
+
+
+def make_cut(source, sets, folder, environment):
+    kind = source.choice(("-b", "-c", "-f", "-f", "-f"))
+    words = [kind, source.choice(PLACES)]
+    if kind == "-f" or source.random() < 0.05:
+        words += maybe(source, 0.7, "-d", [" ", ",", ":", "a", "", "\n", "ab", "\u00e8"]) + maybe(source, 0.3, "-s")
+    words += maybe(source, 0.2, "--complement") + maybe(source, 0.15, "-z") + maybe(source, 0.1, "-n")
+    words += maybe(source, 0.25, ["--output-delimiter=", "--output-delimiter=::", "--output-delimiter=\u20ac"])
+    return on_text(source, sets, folder, environment, "cut", words)
+
+
+def make_paste(source, sets, folder, environment):
+    words = maybe(source, 0.4, "-s") + maybe(source, 0.15, "-z")
+    words += maybe(source, 0.6, "-d", [",", ",;", "\\n", "\\0", "a\\0b", "\\t\\\\", "", "\\", "\u00e8:", ":\\n-", "\\r\\v"])
+    return on_text(source, sets, folder, environment, "paste", words, 0, 4)
+
+
+SIGNS = ("a", "ab", "abc", "a-z", "A-Z", "0-9", "[:lower:]", "[:upper:]", "[:alpha:]", "[:digit:]", "[:space:]", "[:punct:]", "[:alnum:]", "[:blank:]",
+         "[:cntrl:]", "[:print:]", "[:graph:]", "[:xdigit:]", "\\n", "\\t ", "\\\\", "\\012", "\\303", "[=a=]", "[x*]", "[x*3]", "[y*010]b", "-a", "a-", "z-a",
+         "b-a", "[a-c]", "\u00e8", " ", "", "a-c,", "\\0-\\377", "[:bad:]", "[=ab=]", "a\\", "\\8", "[x*]y", "[:lower:]1", "xy[:upper:]")
+
+
+def make_tr(source, sets, folder, environment):
+    words = maybe(source, 0.6, ["-d", "-s", "-c", "-C", "-t", "-ds", "-cd", "-cs", "-ct", "-cds", "-dt"])
+    words += [source.choice(SIGNS) for _ in range(source.choice((1, 2, 2, 2)))]
+    return on_text(source, sets, folder, environment, "tr", words, 0, 0)
+
+
+def make_uniq(source, sets, folder, environment):
+    words = maybe(source, 0.5, ["-c", "-d", "-u", "-D", "-cd", "-du", "-cu"]) + maybe(source, 0.3, "-i") + maybe(source, 0.1, "-z")
+    words += maybe(source, 0.2, "-f", ["1", "2", "0"]) + maybe(source, 0.2, "-s", ["1", "2", "9"]) + maybe(source, 0.2, "-w", ["1", "2", "3", "0"])
+    words += maybe(source, 0.1, ["--group", "--group=both", "--group=prepend", "--group=append", "--all-repeated=separate", "--all-repeated=prepend"])
+    # In UTF-8 GNU looks behind the end of a line when -w asks for more than there is.
+    return on_text(source, sets, folder, environment, "uniq", words, 0, 1, code="C" if "-w" in words else None)
+
+
+def make_comm(source, sets, folder, environment):
+    words = maybe(source, 0.6, ["-1", "-2", "-3", "-12", "-13", "-23", "-123"]) + maybe(source, 0.3, "--total") + maybe(source, 0.1, "-z")
+    words += maybe(source, 0.2, ["--check-order", "--nocheck-order"]) + maybe(source, 0.2, ["--output-delimiter=,", "--output-delimiter=::"])
+    return on_text(source, sets, folder, environment, "comm", words, 2, 2, source.random() < 0.7)
+
+
+STYLES = ("a", "t", "n", "pa", "p^a", "p[0-9]", "p", "x")
+
+
+def make_nl(source, sets, folder, environment):
+    words = maybe(source, 0.4, "-b", STYLES) + maybe(source, 0.2, "-h", STYLES) + maybe(source, 0.2, "-f", STYLES) + maybe(source, 0.15, "-p")
+    words += maybe(source, 0.2, "-i", ["2", "0", "-1", "x"]) + maybe(source, 0.2, "-v", ["5", "-3", "0", "x"]) + maybe(source, 0.2, "-l", ["1", "2", "3"])
+    words += maybe(source, 0.2, "-w", ["1", "3", "9", "0"]) + maybe(source, 0.2, "-n", ["ln", "rn", "rz", "x"])
+    words += maybe(source, 0.15, "-s", ["", ":", "  "]) + maybe(source, 0.15, "-d", ["x", "ab", "", "\\"])
+    return on_text(source, sets, folder, environment, "nl", words)
+
+
+def make_fold(source, sets, folder, environment):
+    words = maybe(source, 0.8, "-w", ["1", "2", "3", "8", "9", "20", "0", "x"]) + maybe(source, 0.4, "-s") + maybe(source, 0.3, ["-b", "-c"])
+    return on_text(source, sets, folder, environment, "fold", words)
+
+
+STOPS = ("1", "2", "3", "4", "8", "2,5", "1,2,9", "3 6", "2,/3", "4,+5", "/4", "5,2", "0", "x", "")
+
+
+def make_expand(source, sets, folder, environment):
+    words = maybe(source, 0.6, "-t", STOPS) + maybe(source, 0.3, "-i")
+    return on_text(source, sets, folder, environment, "expand", words)
+
+
+def make_unexpand(source, sets, folder, environment):
+    words = maybe(source, 0.6, "-t", STOPS) + maybe(source, 0.4, ["-a", "--first-only"])
+    return on_text(source, sets, folder, environment, "unexpand", words, joint=source.choice((None, b"  ", b"   ")))
+
+
+def make_join(source, sets, folder, environment):
+    words = maybe(source, 0.2, ["-a1", "-a2", "-v1", "-v2"]) + maybe(source, 0.1, "-a2") + maybe(source, 0.15, "-i") + maybe(source, 0.1, "-z")
+    words += maybe(source, 0.3, ["-t,", "-t:", "-t ", "-t", "-ta"]) + maybe(source, 0.2, ["-1", "-2", "-j"], ["1", "2", "3", "0"])
+    words += maybe(source, 0.2, "-o", ["0", "1.1,2.1", "0,1.2,2.2", "auto", "1.0", "x"]) + maybe(source, 0.2, "-e", ["", "none"])
+    words += maybe(source, 0.2, ["--header", "--check-order", "--nocheck-order"])
+    if words and words[-1] == "-t":
+        words[-1] = "-t\t"
+    return on_text(source, sets, folder, environment, "join", words, 2, 2, source.random() < 0.8)
+
+
+def coded(source, sets, folder, environment, name, kinds):
+    words = maybe(source, 1, kinds) if kinds else []
+    data = source.randbytes(source.choice((0, 1, 2, 3, 4, 5, 8, 57, 200)))
+    if source.random() < 0.5:
+        words += ["-d"] + maybe(source, 0.3, "-i")
+        done = group.run([os.path.join(sets[0], name)] + words[:1 if kinds else 0], given=data, stdout=subprocess.PIPE)
+        data = bytearray(done.stdout)
+        for _ in range(source.choice((0, 0, 0, 1, 2))):
+            if data:
+                data[source.randrange(len(data))] = source.choice(b"=A z-_+/\n\x80*")
+        if source.random() < 0.2:
+            del data[source.randrange(len(data) + 1):]
+    else:
+        words += maybe(source, 0.4, "-w", ["0", "1", "5", "76", "80", "x"])
+    return both(sets, folder, environment, name, words, language(source), bytes(data))
+
+
+def make_base64(source, sets, folder, environment):
+    return coded(source, sets, folder, environment, "base64", [])
+
+
+def make_base32(source, sets, folder, environment):
+    return coded(source, sets, folder, environment, "base32", [])
+
+
+def make_basenc(source, sets, folder, environment):
+    kinds = ["--base64", "--base64url", "--base32", "--base32hex", "--base16", "--base2msbf", "--base2lsbf", "--z85"]
+    return coded(source, sets, folder, environment, "basenc", kinds)
+
+
+def make_tsort(source, sets, folder, environment):
+    names = source.sample("a b c d e f g h i j k l m".split(), source.randrange(2, 13))
+    # Which word of several loops comes first is not the same, see docs/differences.md.
+    pairs = [tuple(sorted(source.choices(names, k=2), key=names.index)) for _ in range(source.randrange(20))]
+    data = source.choice((" ", "\n")).join(word for pair in pairs for word in pair) + source.choice(("", "\n", "\n", " odd\n"))
+    return both(sets, folder, environment, "tsort", [], language(source), data.encode())
+
+
+def shown_bytes(source):
+    import struct
+    parts = []
+    for _ in range(source.randrange(1, 9)):
+        kind = source.random()
+        if kind < 0.25:
+            parts.append(source.randbytes(source.randrange(60)))
+        elif kind < 0.45:
+            parts.append(bytes([source.choice((0, 0, 65, 255))]) * source.randrange(100))
+        elif kind < 0.6:
+            parts.append(source.choice((b"abc", b"text\0", b"0123456789abcdef", b"\n\t\r\a\b\f\v ")) * source.randrange(12))
+        elif kind < 0.8:
+            values = [round(source.uniform(-1000, 1000), source.randrange(9)) * 10.0 ** source.randrange(-30, 30) for _ in range(8)]
+            parts.append(struct.pack("<8" + source.choice("fd" if max(map(abs, values)) < 3e38 or float("inf") in values else "d"), *values))
+        else:
+            values = [source.choice((1, 3, 5, 0.1, -0.0, float("inf"), 1 << 20)) * 2.0 ** source.randrange(-120, 100) for _ in range(8)]
+            parts.append(struct.pack("<8" + source.choice("fd" if max(map(abs, values)) < 3e38 or float("inf") in values else "d"), *values))
+    whole = b"".join(parts)
+    if source.random() < 0.04:
+        whole = (whole + b"x") * (200000 // (len(whole) + 1))
+    return whole[:source.randrange(len(whole) + 1)] if source.random() < 0.5 else whole
+
+
+def make_od(source, sets, folder, environment):
+    sizes = ("", "1", "2", "4", "8", "C", "S", "I", "L")
+    kinds = ["a", "c"] + [letter + size for letter in "doux" for size in sizes] + ["f" + size for size in ("", "2", "4", "8", "H", "B", "F", "D", "L", "16")]
+    words = []
+    if source.random() < 0.15:
+        words += maybe(source, 1, ["-S3", "-S1", "-S", "-S5"])
+    elif source.random() < 0.3:
+        words += ["-" + "".join(source.sample("abcdefhiloxsBDFHILOX", source.randrange(1, 4)))]
+    else:
+        for _ in range(source.randrange(4)):
+            words += ["-t", "".join(source.choice(kinds) + source.choice(("", "", "", "z")) for _ in range(source.randrange(1, 3)))]
+    words += maybe(source, 0.3, "-A", ["d", "o", "x", "n"]) + maybe(source, 0.2, "-v") + maybe(source, 0.2, "--endian=big")
+    words += maybe(source, 0.3, ["-w1", "-w4", "-w8", "-w", "-w32", "-w48", "-w12", "-w5"])
+    # With -S and -N GNU shows a text that the limit cuts, at a wrong place.
+    words += maybe(source, 0.2, ["-j"] if "-S" in "".join(words) else ["-j", "-N"], ["0", "1", "7", "16", "33", "0x10", "010", "1000", "1b"])
+    names = []
+    for number in range(source.randrange(3)):
+        put(folder, f"f{number}", shown_bytes(source))
+        names.append(f"f{number}")
+    return both(sets, folder, environment, "od", words + names, language(source), shown_bytes(source))
+
+
+def make_shuf(source, sets, folder, environment):
+    put(folder, "dice", source.randbytes(source.choice((5, 4000, 4000, 4000))))
+    words = ["--random-source=dice"] + maybe(source, 0.4, "-n", ["0", "1", "3", "50"]) + maybe(source, 0.1, "-z")
+    if "-n" in words:
+        words += maybe(source, 0.3, "-r")
+    kind = source.random()
+    if kind < 0.3:
+        words += ["-i", source.choice(("1-10", "0-0", "5-300", "1-100000", "3-2", "7-1"))]
+        if "-n" not in words:
+            words += ["-n", "20"]
+        return both(sets, folder, environment, "shuf", words, language(source))
+    if kind < 0.5:
+        return both(sets, folder, environment, "shuf", words + ["-e"] + source.sample("a b c d e f".split(), source.randrange(7)), language(source))
+    return on_text(source, sets, folder, environment, "shuf", words, 0, 1)
+
+
+def summed(source, sets, folder, environment, name, words):
+    for index in range(3):
+        put(folder, f"f{index}", text(source))
+    if name != "sum" and source.random() < 0.4:
+        done = group.run([name] + words + ["f0", "f1", "f2"], executable=os.path.join(sets[0], name), cwd=folder, stdout=subprocess.PIPE)
+        data = bytearray(done.stdout)
+        for _ in range(source.choice((0, 0, 1, 2))):
+            if data:
+                data[source.randrange(len(data))] = source.choice(b"0a \n*)\\")
+        words = ["-c"] + maybe(source, 0.4, ["--quiet", "--status", "--strict", "-w", "--ignore-missing"])
+        return both(sets, folder, environment, name, words, language(source), bytes(data))
+    names = source.sample(["f0", "f1", "f2", "-", "none", "."], source.randrange(5))
+    return both(sets, folder, environment, name, words + names, language(source), text(source))
+
+
+def make_sum(source, sets, folder, environment):
+    return summed(source, sets, folder, environment, "sum", maybe(source, 0.6, ["-r", "-s"]))
+
+
+def make_md5sum(source, sets, folder, environment):
+    return summed(source, sets, folder, environment, "md5sum", maybe(source, 0.4, ["-b", "-t", "--tag", "-z"]))
+
+
+def make_b2sum(source, sets, folder, environment):
+    words = maybe(source, 0.3, "-l", ["8", "128", "256", "512", "0"]) + maybe(source, 0.4, ["-b", "--tag", "-z"])
+    return summed(source, sets, folder, environment, "b2sum", words)
+
+
+def line_tee(source):
+    data = "".join(source.choice(("a", "b\\n", " ", "\\0", "\\303\\250")) for _ in range(source.randrange(9)))
+    words = source.sample(["-a", "-p", "x", "y", "d", "none/x", "-", "--output-error=warn", "--output-error=exit"], source.randrange(5))
+    return f"mkdir d; echo old >x; printf '{data}' | tee " + " ".join(words) + "; echo $?"
+
+
+def line_split(source):
+    data = "".join(source.choice(("a", "bcd", "\\n", "\\n", " ", "efghijk")) for _ in range(source.randrange(60)))
+    size = str(source.choice((1, 2, 3, 5, 7, 10, 40)))
+    way = source.choice((["-l", size], ["-b", size], ["-C", size], ["-n", size], ["-n", "l/" + size], ["-n", "r/" + size],
+                         ["-n", "l/2/" + size], ["-n", "r/1/" + size], ["-n", "1/" + size], ["-" + size]))
+    if way[1:] == ["l/" + size] and len(data.replace("\\n", "n")) < int(size):
+        # With fewer bytes than parts GNU makes files until it has no more names.
+        way = ["-l", size]
+    words = way + maybe(source, 0.2, "-a", ["1", "2", "3"]) + maybe(source, 0.3, ["-d", "-x", "--numeric-suffixes=3", "--hex-suffixes=5"])
+    words += maybe(source, 0.2, "-e") + maybe(source, 0.1, "--additional-suffix=.t") + maybe(source, 0.2, "--verbose") + maybe(source, 0.1, "-t", ["a", "' '"])
+    if source.random() < 0.5:
+        return f"printf '{data}' >f; split " + " ".join(words) + " f" + source.choice(("", " p.")) + "; echo $?"
+    return f"printf '{data}' | split " + " ".join(words) + "; echo $?"
+
+
+def line_csplit(source):
+    lines = source.randrange(0, 25)
+    words = []
+    last = 0
+    for _ in range(source.randrange(1, 5)):
+        if source.random() < 0.5:
+            last += source.randrange(0, 8)
+            words.append(str(last))
+        else:
+            mark = source.choice("//%")
+            words.append(quoted(mark + source.choice(("5", ".", "1$", "2", "^1", "x", "[37]", "9$")) + mark + source.choice(("", "", "", "+1", "-1", "+3", "-4", "1"))))
+        words += maybe(source, 0.4, ["'{1}'", "'{2}'", "'{*}'", "'{7}'"])
+    options = maybe(source, 0.2, "-k") + maybe(source, 0.2, "-z") + maybe(source, 0.2, "--suppress-matched") + maybe(source, 0.1, "-s")
+    options += maybe(source, 0.1, "-n", range(4)) + maybe(source, 0.1, "-b", ["%x", "%03d", "%#o", "'%-4d|'", "%.3X", "a%ub"]) + maybe(source, 0.1, "-f", "part")
+    end = source.choice(("", "", "", " | head -c -1"))
+    return f"seq {lines}{end} >f; csplit {' '.join(options)} f {' '.join(words)}; echo $?"
+
+
+def paper(source):
+    """Text with tabs, blanks, form feeds and bytes that cannot be printed, as printf writes it."""
+    pieces = []
+    for _ in range(source.randrange(0, 26)):
+        word = "".join(source.choice(("a", "bc", "def", "word", "7", " ", "  ", "\\t", "\\t", "x", "ghijkl")) for _ in range(source.randrange(0, 7)))
+        if source.random() < 0.12:
+            word += source.choice(("\\b", "\\r", "\\001", "\\177", "\\303\\250", "\\b\\b\\b", "\\033[1m")) + source.choice(("", "z", " y"))
+        pieces.append(word + source.choice(("\\n",) * 12 + ("\\f", "\\n\\f", "\\f\\n", "\\f\\f")))
+    if source.random() < 0.15:
+        pieces.append("end")
+    return "".join(pieces)
+
+
+def line_pr(source):
+    words = maybe(source, 0.4, "-t") + maybe(source, 0.1, "-T") + maybe(source, 0.6, "-l", [1, 2, 3, 5, 10, 11, 12, 13, 15, 20, 30])
+    merge = source.random() < 0.25
+    if merge:
+        words += ["-m"]
+    else:
+        words += maybe(source, 0.6, source.choice(("-1", "-2", "-2", "-2", "-3", "-3", "-4", "-7", "--columns=2"))) + maybe(source, 0.3, "-a")
+    words += maybe(source, 0.15, "-d") + maybe(source, 0.15, "-F") + maybe(source, 0.05, "-r")
+    for option in ("-e", "-i"):
+        words += maybe(source, 0.12, option + source.choice(("", "", "4", "x", ":3", "1", "a6")))
+    words += maybe(source, 0.25, "-n" + source.choice(("", "", "3", ":", ":2", " 4", "1", "x9", "8"))) + maybe(source, 0.1, "-N", [1, 5, 98, -3, 99999])
+    words += maybe(source, 0.2, "-w", [12, 20, 30, 50, 9, 100]) + maybe(source, 0.2, "-W", [10, 20, 33, 50, 9, 90]) + maybe(source, 0.2, "-o", [1, 3, 7, 8, 9, 20])
+    words += maybe(source, 0.15, "-s" + source.choice(("", "", ":", "' '", "'  '", "ab", "$'\\t'"))) + maybe(source, 0.12, "-S" + source.choice(("", ":", "' '", "' | '", "$'\\t'", "$'a\\tb'")))
+    words += maybe(source, 0.1, "-J") + maybe(source, 0.08, "-c") + maybe(source, 0.08, "-v")
+    words += maybe(source, 0.15, source.choice(("+1", "+2", "+1:2", "+2:2", "+2:3", "+3", "--pages=2", "+4:9", "+0", "+2:1", "+x")))
+    words += maybe(source, 0.15, "-h", ["title", "''", "\"it's\"", "èè"]) + ["-D"] + [source.choice(("x", "'%Y %b'", "%s", "''", "%N", "'a longer date'"))]
+    files = [source.choice(("f", "f", "g", "g", "e")) for _ in range(source.choice((1, 1, 1, 2)) if not merge else source.choice((1, 2, 2, 3)))]
+    if source.random() < 0.1:
+        files.append(source.choice(("-", "none", ".")))
+    first, second = paper(source), paper(source)
+    text = " ".join(words)
+    # GNU passes over some form feeds when a short page has several columns, and never ends when no line fits in its column.
+    if merge or re.search(r"-[2-9]|=2", text) and re.search(r"-l \d\b|-l [12]\d", text):
+        first, second = first.replace("\\f", "\\n"), second.replace("\\f", "\\n")
+    if merge:
+        # GNU writes the blanks and the number of the next file once more behind a last line without a new line.
+        first, second = first.removesuffix("end"), second.removesuffix("end")
+        # It also counts the lines of the pages that it passes over wrongly.
+        words = [word for word in words if word[0] != "+" and "--pages" not in word]
+    if "-7" in words or re.search(r"-[wW] (\d\b|[123]\d\b)", text) or re.search(r"-n(9|8|x9)", text) and re.search(r"-[wW]", text):
+        words = [word for word in words if not word.startswith("-n")]
+    if "-" in files or merge:
+        words = ["x" if word in ("%s", "%N") else word for word in words]
+    if re.search(r"-[wW] (\d|[123]\d)\b", text) or "-7" in words or "20" in words:
+        words = [word for word in words if word not in ("-c", "-v")]
+        first, second = first.replace("\\t", " "), second.replace("\\t", " ")
+    return (f"printf '{first}' >f; {source.choice(('seq %d' % source.randrange(130), 'printf ' + chr(39) + second + chr(39)))} >g; : >e; "
+            f"touch -d '2020-01-02 03:04:05' e f g; pr {' '.join(words)} {' '.join(files)} <g; echo $?")
+
+
+def amount(source):
+    kind = source.random()
+    if kind < 0.06:
+        return source.choice(("", "x", "-", ".", "1.", "0x1", "1e3", "+1", "1,5", "K", "5 K", "1KiB"))
+    size = source.choice((1, 1, 2, 3, 3, 4, 5, 6, 9, 12, 15, 17, 18, 19, 20, 24, 28, 32, 33, 34))
+    word = str(source.randrange(10 ** size))
+    if source.random() < 0.2:
+        # Near a border where the unit changes or the last digit is rounded.
+        word = str(max(0, source.choice((1, 10, 15, 95, 99, 100, 999, 1023, 1024)) * source.choice((1000, 1024)) ** source.randrange(6) // source.choice((1, 10)) + source.randrange(-1, 2)))
+    if source.random() < 0.3:
+        word += "." + "".join(source.choice("0123456789995") for _ in range(source.choice((1, 1, 2, 3, 5, 9, 14, 17, 19, 21))))
+    if source.random() < 0.15:
+        word = "-" + word
+    if source.random() < 0.3:
+        word += source.choice(("K", "k", "M", "G", "T", "P", "E", "Z", "Y", "R", "Q", "Ki", "Mi", "Gi", "Ei", "m", "B", "Kx"))
+    return word
+
+
+def make_numfmt(source, sets, folder, environment):
+    words = maybe(source, 0.6, "--to", ["si", "si", "iec", "iec-i", "none"]) + maybe(source, 0.6, "--from", ["si", "auto", "iec", "iec-i"])
+    words += maybe(source, 0.3, "--round", ["up", "down", "from-zero", "towards-zero", "nearest"]) + maybe(source, 0.6, "--invalid", ["fail", "warn", "ignore"])
+    words += maybe(source, 0.2, "--padding", ["5", "-8", "12", "1"]) + maybe(source, 0.15, "--suffix", ["B", "K", "ab"])
+    words += maybe(source, 0.15, "--from-unit", ["512", "1K", "7", "1Mi"]) + maybe(source, 0.15, "--to-unit", ["512", "1K", "7", "3"])
+    words += maybe(source, 0.25, "--format", ["%f", "%.0f", "%.1f", "%.3f", "%10.2f", "%-9f|", "%08.2f", "a%.5fb", "%.12f", "%.18f", "%.25f"])
+    words += maybe(source, 0.05, "--grouping") + maybe(source, 0.1, "--debug") + maybe(source, 0.05, "-z")
+    if source.random() < 0.5:
+        return both(sets, folder, environment, "numfmt", words + ["--"] + [amount(source) for _ in range(source.randrange(1, 9))], language(source))
+    mark = source.choice(("", "", ":", " "))
+    words += maybe(source, 0.6, "--field", ["1", "2", "1,2", "2-", "-", "-2"]) + maybe(source, 0.1, "--header")
+    if mark:
+        words += ["-d", mark]
+    given = []
+    for _ in range(source.randrange(6)):
+        fields = [source.choice(("", "", "", " ", "  ", "\t")) + amount(source) + ("" if mark else source.choice(("", "", "", " "))) for _ in range(source.randrange(1, 4))]
+        given.append((mark or source.choice((" ", "  ", "\t"))).join(fields))
+    return both(sets, folder, environment, "numfmt", words, language(source), "\n".join(given).encode() + source.choice((b"\n", b"\n", b"")))

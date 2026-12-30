@@ -353,3 +353,4 @@ touch img1.jpg IMG2.JPG img3.JpG; LS_COLORS='*.jpg=01;35:*.jpg=01;35;46:*.JPG=01
 mkdir gone; cd gone; rmdir ../gone; ls; echo $?; ls -la; echo $?; ls -R; echo $?
 export TERM=xterm; ln -s /dev/null u; mkdir D; mkfifo P; touch X R; chmod +x X; ln -s D ld; ln -s P lp; ln -s X lx; ln -s R lr; ln -s nn ln; ln -s u lu; ln -s ld ll; mkdir -m 1777 S; ln -s S ls; touch -h -d @981173106 *; for i in "" --group-directories-first -L -p -F --file-type; do ls $i -gn --time-style=+ --color; ls -gn --time-style=+ $i --color l*; done
 mkdir d; ln -s none d/l; ln -s ../a d/b; touch a; ls -L --hyperlink=always d 2>&1 | wc -l; ls --hyperlink d | wc -l; ls -L d; echo $?
+touch -d @1000000000 a b; mkdir -p d/e; touch -d @1000000000 d/e d; export TERM=xterm LS_COLORS='or=0:no=1:cd=41:st=5'; ls -l -D --color a b; ls -lRD --color d; ls -lD a d

@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 import group
 import randomly
@@ -76,12 +77,12 @@ def clean(folder):
     os.mkdir(folder)
 
 
-def run(programs, folder, line, language, together):
+def run(programs, folder, line, language, together, limit):
     # Some lines wait for ever, such as those that read a pipe without another end.
     try:
         done = group.run(
             ["bash", "-c", "umask 022; " + line],
-            limit=10,
+            limit=limit,
             cwd=folder,
             env=environment(programs, language),
             stdout=subprocess.PIPE,
@@ -89,7 +90,9 @@ def run(programs, folder, line, language, together):
         )
     except subprocess.TimeoutExpired:
         return "never ends", b"", b""
-    return done.returncode, done.stdout, done.stderr
+    # Both sets are known by the same name, for commands that show PATH.
+    known = programs.encode()
+    return done.returncode, done.stdout.replace(known, b"PROGRAMS"), (done.stderr or b"").replace(known, b"PROGRAMS")
 
 
 def in_order(result):
@@ -98,11 +101,18 @@ def in_order(result):
 
 
 def same(sets, folder, line, language, together, any_order=False):
-    seen = []
-    for programs in sets:
+    def turn(programs, limit):
         clean(folder)
-        result = run(programs, folder, line, language, together)
-        seen.append(result + (state(folder),))
+        return run(programs, folder, line, language, together, limit) + (state(folder),)
+
+    seen, minute = None, 0
+    # Some commands show the time, so both must run in the same minute.
+    while seen is None or seen[0] != seen[1] and minute != time.time() // 60:
+        minute = time.time() // 60
+        seen = [turn(programs, 10) for programs in sets]
+        # A busy computer can make one of them late.
+        if (seen[0][0] == "never ends") != (seen[1][0] == "never ends"):
+            seen = [turn(programs, 60) for programs in sets]
     # Debian added this warning to the program of GNU.
     note = rb"\S+: warning: behavior of -n is non-portable[^\n]*\n"
     seen = [(one[0],) + tuple(part and re.sub(note, b"", part) for part in one[1:3]) + one[3:] for one in seen]
@@ -176,7 +186,7 @@ def main():
             source = random.Random(given.seed)
             made = getattr(randomly, "make_" + name.replace("[", "bracket"), None)
             # Commands that change files are compared by a whole line and by what it leaves behind.
-            line_of = getattr(randomly, "line_" + name, None)
+            line_of = getattr(randomly, "line_" + name.replace("[", "bracket"), None)
             turns = [(written, line) for line in lines]
             if line_of:
                 turns += [(drawn, line_of(source)) for _ in range(given.random)]

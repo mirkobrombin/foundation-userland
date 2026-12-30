@@ -131,10 +131,114 @@ def cases(folder):
     yield "sort -c, sorted before", ["sort", "-c", os.path.join(folder, "ordered")], null, 1
 
 
+# Commands that read no large file. Most of them only start, print a line and end.
+SHORT = [
+    ["echo", "some", "words"], ["printf", "%s %d\\n", "a", "12"], ["pwd"], ["basename", "/usr/bin/sort", ".c"], ["dirname", "/usr/bin/sort"],
+    ["sleep", "0"], ["env"], ["env", "true"], ["printenv", "PATH"], ["nproc"], ["whoami"], ["id"], ["groups"], ["hostid"], ["uname", "-r"],
+    ["arch"], ["sync", "/"], ["nice"], ["nice", "true"], ["test", "-f", "/etc/passwd"], ["[", "1", "-lt", "2", "]"],
+    ["expr", "12", "*", "3"], ["expr", "abc", ":", "a\\(.*\\)"], ["factor", "720720"], ["seq", "3"],
+]
+
+
+def short_cases(folder):
+    null = os.open(os.devnull, os.O_WRONLY)
+    for words in SHORT:
+        yield "start: " + " ".join(words), words, null, 200
+    yield "yes, 4 GB", ["yes"], 4000000000, 1
+    yield "seq 100000000", ["seq", "100000000"], "pipe", 1
+    yield "seq 2 7 100000000", ["seq", "2", "7", "100000000"], "pipe", 1
+    yield "seq 0 0.1 1000000", ["seq", "0", "0.1", "1000000"], "pipe", 1
+    yield "seq -w 10000000", ["seq", "-w", "10000000"], "pipe", 1
+    yield "seq -f %.3f 1000000", ["seq", "-f", "%.3f", "1000000"], "pipe", 1
+    yield "seq 1e-3 1e-3 3000", ["seq", "1e-3", "1e-3", "3000"], "pipe", 1
+    few, many, large = (os.path.join(folder, name) for name in ("few", "many", "large"))
+    source = random.Random(9)
+    with open(few, "w") as file:
+        file.write("\n".join(map(str, range(1, 1000001))) + "\n")
+    with open(many, "w") as file:
+        file.write("\n".join(str(source.randrange(1 << 64)) for _ in range(3000)) + "\n")
+    with open(large, "w") as file:
+        file.write("\n".join(str(source.randrange(1 << 90)) for _ in range(40)) + "\n")
+    yield "factor of 1 to 1000000", ["factor", "<" + few], "pipe", 1
+    yield "factor of 3000 numbers of 64 bits", ["factor", "<" + many], "pipe", 1
+    yield "factor of 40 numbers of 90 bits", ["factor", "<" + large], "pipe", 1
+    yield "factor of two primes of 40 bits", ["factor", "1208925819615728686333009"], null, 3
+    yield "printf with 100000 words", ["printf", "%s %d %x\\n"] + ["17"] * 100000, "pipe", 5
+    yield "echo with 100000 words", ["echo"] + ["word"] * 100000, "pipe", 5
+    yield "expr with 100 digits", ["expr", "9" * 100, "*", "7" * 100], null, 200
+
+
+# Commands that work through text. A word with a name in braces is a file that text_cases makes.
+TEXT = [
+    ["head", "-n", "500000", "{lines}"], ["head", "-c", "30M", "{lines}"], ["head", "-n", "-10", "{lines}"],
+    ["tail", "{lines}"], ["tail", "-n", "500000", "{lines}"], ["tail", "-n", "+500000", "{lines}"], ["tail", "-n", "10", "<{lines}"],
+    ["tee", "<{lines}"], ["tac", "{lines}"], ["tac", "-s", "e", "{lines}"], ["tac", "-r", "-s", "[xyz]", "{small}"],
+    ["od", "{part}"], ["od", "-tx1", "{part}"], ["od", "-c", "{part}"], ["od", "-tx1z", "{part}"], ["od", "-td4", "{part}"], ["od", "-tx8", "{part}"],
+    ["od", "-tf4", "{small}"], ["od", "-tf8", "{small}"], ["od", "-tfL", "{small}"], ["od", "{zeros}"], ["od", "-S", "8", "{part}"],
+    ["cut", "-c1-20", "{lines}"], ["cut", "-b1-20", "{lines}"], ["cut", "-f2", "{table}"], ["cut", "-f1,3-4", "{table}"], ["cut", "-d ", "-f2", "{lines}"],
+    ["paste", "{lines}", "{table}"], ["paste", "-s", "{lines}"], ["paste", "-d,", "-", "-", "<{lines}"],
+    ["tr", "a-z", "A-Z", "<{lines}"], ["tr", "-d", "e", "<{lines}"], ["tr", "-s", " ", "<{lines}"], ["tr", "-cd", "[:alnum:]", "<{lines}"],
+    ["uniq", "{sorted}"], ["uniq", "-c", "{sorted}"], ["uniq", "-d", "{few}"], ["uniq", "-i", "{few}"],
+    ["comm", "{sorted}", "{other}"], ["comm", "-12", "{sorted}", "{other}"],
+    ["nl", "{lines}"], ["nl", "-ba", "{lines}"], ["fold", "{lines}"], ["fold", "-s", "-w", "40", "{lines}"], ["fold", "-b", "-w", "40", "{lines}"],
+    ["expand", "{table}"], ["unexpand", "-a", "{lines}"], ["join", "{keys}", "{values}"], ["join", "-t,", "-a1", "{keys}", "{values}"],
+    ["base64", "{lines}"], ["base64", "-d", "{coded64}"], ["base32", "{lines}"], ["base32", "-d", "{coded32}"],
+    ["basenc", "--base16", "{lines}"], ["basenc", "--base64url", "{lines}"], ["basenc", "--z85", "{even}"],
+    ["tsort", "{pairs}"], ["shuf", "{lines}"], ["shuf", "-n", "10", "{lines}"], ["shuf", "-i", "1-1000000"], ["shuf", "-r", "-n", "1000000", "{few}"],
+    ["sum", "{lines}"], ["sum", "-s", "{lines}"], ["md5sum", "{lines}"], ["b2sum", "{lines}"],
+    ["split", "-l", "100000", "{lines}", "{folder}/part."], ["split", "-b", "1M", "{lines}", "{folder}/part."],
+    ["split", "-C", "1M", "{lines}", "{folder}/part."], ["split", "-n", "l/20", "{lines}", "{folder}/part."], ["split", "-n", "r/20", "{lines}", "{folder}/part."],
+    ["csplit", "-s", "-f", "{folder}/part.", "{lines}", "100000", "{{3}}"], ["csplit", "-s", "-f", "{folder}/part.", "{lines}", "/^zzz/", "{{*}}"],
+    ["numfmt", "--to=si", "<{amounts}"], ["numfmt", "--from=si", "<{units}"], ["numfmt", "--to=iec", "--field=2", "--format=%.2f", "<{pairs}"],
+    ["pr", "{lines}"], ["pr", "-t", "-n", "{lines}"], ["pr", "-3", "{lines}"], ["pr", "-m", "-t", "{lines}", "{table}"], ["pr", "-e", "-t", "{table}"],
+]
+
+
+def text_cases(folder):
+    import base64
+    source = random.Random(9)
+    data = text(50000000, 50000000)
+    lines = data.split(b"\n")
+    table = b"\n".join(line.replace(b" ", b"\t") for line in lines)
+    ordered = sorted(lines)
+    made = {
+        "lines": data, "table": table, "part": data[:10000000], "small": data[:1000000], "even": data[:49999988], "zeros": bytes(200000000),
+        "sorted": b"\n".join(ordered) + b"\n", "other": b"\n".join(ordered[index] for index in range(0, len(ordered), 3)) + b"\n",
+        "few": b"".join(b"%d words\n" % (number // 5) for number in range(1000000)),
+        "keys": b"".join(b"%08d some words\n" % number for number in range(500000)),
+        "values": b"".join(b"%08d other words\n" % number for number in range(0, 1000000, 2)),
+        "coded64": base64.encodebytes(data), "coded32": b"\n".join(base64.b32encode(data[at:at + 45]) for at in range(0, len(data), 45)) + b"\n",
+        "amounts": b"".join(b"%d\n" % source.randrange(10 ** source.randrange(1, 16)) for _ in range(500000)),
+        "units": b"".join(b"%d.%d%c\n" % (source.randrange(1000), source.randrange(10), source.choice(b"KMGT")) for _ in range(500000)),
+        "pairs": b"".join(b"%d %d\n" % tuple(sorted(source.sample(range(100000), 2))) for _ in range(200000)),
+    }
+    places = {"folder": folder}
+    for name, content in made.items():
+        places[name] = os.path.join(folder, name)
+        with open(places[name], "wb") as file:
+            file.write(content)
+    null = os.open(os.devnull, os.O_WRONLY)
+    for words in TEXT:
+        title = " ".join(words).replace("{folder}/", "").replace("{", "").replace("}", "")
+        yield title, [word.format(**places) if "{" in word else word for word in words], null, 1
+    for name in sorted({words[0] for words in TEXT}):
+        words = {
+            "tr": ["a", "b", "<{small}"], "tee": ["<{small}"], "comm": ["{tiny}", "{tiny}"], "join": ["{tiny}", "{tiny}"], "basenc": ["--base16", "{tiny}"],
+            "split": ["{tiny}", "{folder}/part."], "tsort": ["{tiny}"], "cut": ["-c1", "{tiny}"],
+            "csplit": ["-s", "-f", "{folder}/part.", "{tiny}", "2"], "numfmt": ["--to=si", "1500"],
+        }.get(name, ["{tiny}"])
+        places["tiny"] = places["small"] = os.path.join(folder, "tiny")
+        with open(places["tiny"], "wb") as file:
+            file.write(b"a b\nc d\n")
+        yield "start: " + name, [name] + [word.format(**places) for word in words], null, 200
+
+
 def once(programs, words, out, times):
     program = os.path.join(programs, words[0])
     environment = {"LC_ALL": LANGUAGE, "PATH": "/usr/bin", "TERM": "xterm"}
     reader = None
+    if isinstance(out, int) and out > 1000000:
+        return first_bytes([program] + words[1:], environment, out)
     if out == "fresh":
         # The last word is a folder that must not be there.
         shutil.rmtree(words[-1], ignore_errors=True)
@@ -145,6 +249,9 @@ def once(programs, words, out, times):
     else:
         target = out if isinstance(out, int) else os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
     actions = [(os.POSIX_SPAWN_DUP2, target, 1)]
+    if words[-1].startswith("<"):
+        actions.append((os.POSIX_SPAWN_OPEN, 0, words[-1][1:], os.O_RDONLY, 0))
+        words = words[:-1]
     start = time.perf_counter()
     for _ in range(times):
         child = os.posix_spawn(program, words, environment, file_actions=actions)
@@ -160,6 +267,19 @@ def once(programs, words, out, times):
     return spent / times * 1000
 
 
+def first_bytes(words, environment, count):
+    """The time until so many bytes came from a program that goes on for ever."""
+    start = time.perf_counter()
+    child = subprocess.Popen(words, env=environment, stdout=subprocess.PIPE)
+    null = os.open(os.devnull, os.O_WRONLY)
+    while count > 0:
+        count -= os.splice(child.stdout.fileno(), null, 1 << 20)
+    os.close(null)
+    child.stdout.close()
+    child.wait()
+    return (time.perf_counter() - start) * 1000
+
+
 def main():
     reader = argparse.ArgumentParser()
     reader.add_argument("sets", nargs="+", metavar="NAME=DIR")
@@ -167,6 +287,8 @@ def main():
     reader.add_argument("--core", type=int)
     reader.add_argument("--only", default="")
     reader.add_argument("--language", default="C.UTF-8")
+    reader.add_argument("--short", action="store_true", help="only commands that read no large file")
+    reader.add_argument("--text", action="store_true", help="only commands that work through text")
     given = reader.parse_args()
     global LANGUAGE
     LANGUAGE = given.language
@@ -176,8 +298,10 @@ def main():
     print("| case | " + " | ".join(name for name, _ in sets) + " |")
     print("| --- |" + " ---: |" * len(sets))
     with tempfile.TemporaryDirectory(dir=os.environ.get("TIME_DIR")) as folder:
-        for title, words, out, times in cases(folder):
+        for title, words, out, times in (short_cases if given.short else text_cases if given.text else cases)(folder):
             if given.only not in title:
+                continue
+            if len(sets) > 1 and not any(os.path.exists(os.path.join(place, words[0])) for _, place in sets[1:]):
                 continue
             spent = [[] for _ in sets]
             for turn in range(given.turns):
